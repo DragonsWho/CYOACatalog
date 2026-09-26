@@ -1485,7 +1485,7 @@ func registerShoutboxCommunity(app *pocketbase.PocketBase, g *router.RouterGroup
 		// Creating a topic is itself "new here": highlights are computed from last message time, a new
 		// topic has none (the OP lives on the room record), so without this the dot waited for the first
 		// reply.
-		shoutChans.noteMessage(rec.Id)
+		shoutChans.noteMessage(rec.Id, rec.GetDateTime("created").Time())
 		return c.JSON(http.StatusOK, map[string]any{
 			"room": shoutCommunityFromRecord(rec, shoutCommunityAgg{ID: rec.Id}, authID),
 		})

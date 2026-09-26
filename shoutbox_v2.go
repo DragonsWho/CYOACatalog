@@ -64,11 +64,19 @@ const shoutMentionTTL = 24 * time.Hour
 // Message times kept per channel for the pulse; also the header counter cap ("50+").
 const shoutPulseKeep = 50
 
-func (s *shoutChanState) noteMessage(chID string) {
-	now := time.Now()
+// at = the record's `created`, NOT time.Now(): the browser marks "read up to" by `created`, and
+// Save + shoutboxNotify take ~0.5-1 s, so a now-stamp landed in the NEXT second and the minute ping
+// re-lit the dot on a room the user had just read.
+func (s *shoutChanState) noteMessage(chID string, at time.Time) {
 	s.mu.Lock()
-	s.lastMsg[chID] = now
-	ts := append([]int64{now.Unix()}, s.recent[chID]...)
+	if at.After(s.lastMsg[chID]) {
+		s.lastMsg[chID] = at
+	}
+	ts := append([]int64{at.Unix()}, s.recent[chID]...)
+	// Keep newest-first (newSince stops at the first old one): concurrent saves can note out of order.
+	for i := 0; i+1 < len(ts) && ts[i] < ts[i+1]; i++ {
+		ts[i], ts[i+1] = ts[i+1], ts[i]
+	}
 	if len(ts) > shoutPulseKeep {
 		ts = ts[:shoutPulseKeep]
 	}

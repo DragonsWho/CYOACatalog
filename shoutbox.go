@@ -1085,7 +1085,7 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 			chID := rec.GetString("channel")
 			targeted := shoutboxNotify(app, actorID, text, replyTo, rec.Id, chID)
 			// Channel highlights: all in memory — no DB query, no schema field.
-			shoutChans.noteMessage(chID)
+			shoutChans.noteMessage(chID, rec.GetDateTime("created").Time())
 			// "Where you posted recently" has a 1-min cache, but your own line must appear there
 			// immediately.
 			shoutMine.forget(actorID)

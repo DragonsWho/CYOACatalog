@@ -418,20 +418,20 @@ export default function PipelineReviewPanel() {
       {view === 'split' && splitItems.map((o) => (
         <Paper key={o.id} sx={{
           p: { xs: 1.5, sm: 3 }, my: 3, bgcolor: '#2e2e2e', color: '#e0e0e0', borderRadius: 2,
-          borderLeft: '5px solid', borderLeftColor: 'warning.main',
+          borderLeft: '5px solid', borderLeftColor: o.split_plan ? 'success.main' : 'warning.main',
         }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
             <Chip size="small" color="warning" label={`STATIC · ${o.previews} pages · needs split`} />
             <Typography variant="h6">{o.title || o.slug}</Typography>
             <Typography sx={{ color: '#aaa' }}>by {o.author || 'unknown'}</Typography>
-            {o.split_plan && <Chip size="small" color="info" label="cuts sent — waiting for the pipeline" />}
+            {o.split_plan && <Chip size="small" color="success" label="✓ cuts sent — waiting for the pipeline" />}
           </Box>
           {o.archive_dir && (
             <Typography variant="caption" sx={{ color: '#888', display: 'block', wordBreak: 'break-all' }}>
               {o.archive_dir}{o.version ? ` · ${o.version}` : ''}
             </Typography>
           )}
-          <StaticPagesEditor id={o.id} mode="split" onToast={notify} />
+          <StaticPagesEditor id={o.id} mode="split" onToast={notify} onSplitSent={load} />
           <ModThread kind="review" target={o.id} summary={noteCounts[o.id]} />
         </Paper>
       ))}

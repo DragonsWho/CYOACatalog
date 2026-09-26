@@ -26,6 +26,18 @@ interface RwPagesResp {
 
 type Plan = Record<string, number[]>;
 
+// Part heights of a page after its cuts.
+function segments(h: number, cuts: number[]): number[] {
+  const b = [0, ...cuts, h];
+  return b.slice(1).map((v, i) => v - b[i]);
+}
+
+const samePlan = (a: Plan, b: Plan) => {
+  const ka = Object.keys(a).filter((k) => a[k].length);
+  const kb = Object.keys(b).filter((k) => b[k]?.length);
+  return ka.length === kb.length && ka.every((k) => (b[k] || []).join(',') === a[k].join(','));
+};
+
 // Object URLs of fetched previews, shared by all cards for the page's lifetime (a few MB at most).
 const blobCache = new Map<string, Promise<string>>();
 
@@ -68,19 +80,22 @@ function useLazyFile(id: string, name: string, eager = false) {
   return { ref, url };
 }
 
-function Thumb({ id, page, index, removed, cuts, onOpen, onMove, canMove }: {
-  id: string; page: RwPage; index: number; removed: boolean; cuts: number;
+function Thumb({ id, page, index, removed, cutsList, onOpen, onMove, canMove }: {
+  id: string; page: RwPage; index: number; removed: boolean; cutsList: number[];
   onOpen: () => void; onMove: (d: -1 | 1) => void; canMove: boolean;
 }) {
   const { ref, url } = useLazyFile(id, page.preview);
   const tall = page.h > WEBP_MAX_H;
+  // Orange = still needs a cut; green = every part already fits.
+  const ready = tall && cutsList.length > 0 && segments(page.h, cutsList).every((s) => s <= WEBP_MAX_H);
+  const cuts = cutsList.length;
   return (
     <Box ref={ref} sx={{ position: 'relative', width: { xs: 'calc(33.3% - 6px)', sm: 118 }, opacity: removed ? 0.35 : 1 }}>
       <Box
         onClick={onOpen}
         sx={{
           height: 160, borderRadius: 1, overflow: 'hidden', cursor: 'pointer', bgcolor: '#1c1c1c',
-          border: '2px solid', borderColor: tall ? 'warning.main' : '#555',
+          border: '2px solid', borderColor: ready ? 'success.main' : tall ? 'warning.main' : '#555',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}
       >
@@ -92,8 +107,11 @@ function Thumb({ id, page, index, removed, cuts, onOpen, onMove, canMove }: {
         {index + 1}{removed ? ' ✕' : ''}{cuts ? ` ✂${cuts}` : ''}
       </Box>
       {tall && (
-        <Box sx={{ position: 'absolute', top: 4, right: 4, px: 0.5, borderRadius: 0.5, bgcolor: 'warning.main', color: '#000', fontSize: 11 }}>
-          tall
+        <Box sx={{
+          position: 'absolute', top: 4, right: 4, px: 0.5, borderRadius: 0.5, fontSize: 11, color: '#000',
+          bgcolor: ready ? 'success.main' : 'warning.main',
+        }}>
+          {ready ? '✓ ready' : 'tall'}
         </Box>
       )}
       {canMove && (
@@ -122,7 +140,7 @@ function CutView({ id, page, cuts, onCuts, editing }: {
     if (y > 0 && y < page.h) onCuts([...cuts, y].sort((a, b) => a - b));
   };
   const bounds = [0, ...cuts, page.h];
-  const segs = bounds.slice(1).map((b, i) => b - bounds[i]);
+  const segs = segments(page.h, cuts);
 
   return (
     <Box ref={ref} sx={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
@@ -151,15 +169,15 @@ function CutView({ id, page, cuts, onCuts, editing }: {
           </Box>
         </Box>
       ))}
-      {url && loaded && (
-        <Box sx={{ position: 'absolute', left: 4, top: 4, fontSize: 11, bgcolor: 'rgba(0,0,0,.7)', px: 0.5 }}>
-          {segs.map((s, i) => (
-            <Box key={i} sx={{ color: s > WEBP_MAX_H ? '#ff5252' : '#b9f6ca' }}>
-              part {i + 1}: {s}px{s > WEBP_MAX_H ? ' — too tall' : ''}
-            </Box>
-          ))}
+      {url && loaded && segs.map((s, i) => (
+        <Box key={i} sx={{
+          position: 'absolute', left: 4, top: `calc(${(bounds[i] / page.h) * 100}% + 4px)`, fontSize: 11,
+          bgcolor: 'rgba(0,0,0,.75)', px: 0.5, borderRadius: 0.5, pointerEvents: 'none',
+          color: s > WEBP_MAX_H ? '#ff5252' : '#b9f6ca',
+        }}>
+          part {i + 1}: {s}px{s > WEBP_MAX_H ? ' — cut again' : ''}
         </Box>
-      )}
+      ))}
     </Box>
   );
 }
@@ -293,10 +311,11 @@ function CoverCropper({ id, page, onClose, onSaved }: {
   );
 }
 
-export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueue, onToast }: {
+export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueue, onSplitSent, onToast }: {
   id: string;
   mode: 'review' | 'split';
   onCoverChanged?: () => void;
+  onSplitSent?: () => void;           // split mode: cuts stored — parent refreshes its chips
   onLeftQueue?: () => void;           // item went to rework — drop it from the list
   onToast: (msg: string, sev: 'success' | 'error') => void;
 }) {
@@ -304,6 +323,7 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
   const [order, setOrder] = useState<number[]>([]);
   const [removed, setRemoved] = useState<Set<number>>(new Set());
   const [plan, setPlan] = useState<Plan>({});
+  const [sentPlan, setSentPlan] = useState<Plan>({}); // what the server already holds
   const [viewer, setViewer] = useState<number | null>(null);
   const [cutEdit, setCutEdit] = useState(false);
   const [cover, setCover] = useState<number | null>(null);
@@ -318,6 +338,7 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
       setOrder(res.pages.map((_, i) => i));
       setRemoved(new Set());
       setPlan(res.split_plan || {});
+      setSentPlan(res.split_plan || {});
     } catch {
       onToast('Failed to load pages', 'error');
     }
@@ -330,10 +351,10 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
     [order, removed],
   );
   const cutsTotal = Object.values(plan).reduce((s, c) => s + c.length, 0);
-  const tallLeft = pages.filter((p) => p.h > WEBP_MAX_H).filter((p) => {
-    const b = [0, ...(plan[p.src] || []), p.h];
-    return b.slice(1).some((v, i) => v - b[i] > WEBP_MAX_H);
-  }).length;
+  const sentTotal = Object.values(sentPlan).reduce((s, c) => s + c.length, 0);
+  const planSent = sentTotal > 0 && samePlan(plan, sentPlan);
+  const tallLeft = pages.filter((p) => p.h > WEBP_MAX_H)
+    .filter((p) => segments(p.h, plan[p.src] || []).some((v) => v > WEBP_MAX_H)).length;
   const noPreviews = data && pages.some((p) => !p.preview);
 
   const move = (pos: number, d: -1 | 1) => {
@@ -369,7 +390,7 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
       await pb.send(`/api/review/${id}/split`, { method: 'POST', body: { plan, note: splitNote } });
       onToast('Cuts sent — the pipeline applies them on its next run', 'success');
       if (mode === 'review') onLeftQueue?.();
-      else await load();
+      else { await load(); onSplitSent?.(); }
     } catch {
       onToast('Sending cuts failed', 'error');
     } finally {
@@ -389,6 +410,12 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
           Some pages have no preview yet — they show after the pipeline re-stages the game.
         </Alert>
       )}
+      {mode === 'split' && planSent && (
+        <Alert severity="success" sx={{ mb: 1 }}>
+          ✓ {sentTotal} cut(s) sent to the pipeline. It re-cuts the game on its next run (a few times a day)
+          and the game comes back to the review queue. You can still change the cuts and send again.
+        </Alert>
+      )}
       {mode === 'split' && tallLeft > 0 && (
         <Alert severity="warning" sx={{ mb: 1 }}>
           {tallLeft} page(s) are taller than {WEBP_MAX_H}px. Open each orange page and cut it between cards.
@@ -402,7 +429,7 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
             page={pages[pi]}
             index={pos}
             removed={removed.has(pi)}
-            cuts={(plan[pages[pi].src] || []).length}
+            cutsList={plan[pages[pi].src] || []}
             canMove={mode === 'review'}
             onMove={(d) => move(pos, d)}
             onOpen={() => { setViewer(pos); setCutEdit(false); }}
@@ -421,7 +448,7 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
             </Button>
           </>
         )}
-        {cutsTotal > 0 && (
+        {cutsTotal > 0 && !planSent && (
           <>
             <TextField
               size="small"
@@ -431,7 +458,7 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
               sx={{ minWidth: 200, flex: 1 }}
             />
             <Button size="small" variant="contained" color="warning" disabled={busy || dirty} onClick={sendCuts}>
-              ✂ Send {cutsTotal} cut(s) to pipeline
+              ✂ {sentTotal ? 'Resend' : 'Send'} {cutsTotal} cut(s) to pipeline
             </Button>
           </>
         )}
@@ -444,6 +471,18 @@ export default function StaticPagesEditor({ id, mode, onCoverChanged, onLeftQueu
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
               {vp.w && vp.h ? `${vp.w}×${vp.h}px` : ''}{vp.src ? ` · ${vp.src}` : ''}
             </Typography>
+            {vp.h > WEBP_MAX_H || (plan[vp.src] || []).length ? (
+              <Box sx={{ width: '100%', display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                {segments(vp.h, plan[vp.src] || []).map((s, i) => (
+                  <Box key={i} sx={{
+                    fontSize: 12, px: 0.75, borderRadius: 0.5, color: '#000',
+                    bgcolor: s > WEBP_MAX_H ? 'error.main' : 'success.main',
+                  }}>
+                    {i + 1}: {s}px{s > WEBP_MAX_H ? ' ✂ cut again' : ' ✓'}
+                  </Box>
+                ))}
+              </Box>
+            ) : null}
           </DialogTitle>
           <DialogContent sx={{ textAlign: 'center' }}>
             {cutEdit && (

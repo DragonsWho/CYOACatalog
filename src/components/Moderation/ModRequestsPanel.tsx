@@ -17,6 +17,8 @@ import {
 } from './modRequestsApi';
 import { postComment } from '../CyoaPage/Comments/commentsApi';
 import CommentBody from '../CyoaPage/Comments/CommentBody';
+import ModThread from './ModThread';
+import { fetchModNoteCounts, ModNoteCount } from './modNotesApi';
 
 const StyledPaper = styled(Paper)(({ theme }) => ({
   padding: theme.spacing(2.5),
@@ -92,8 +94,8 @@ export default function ModRequestsPanel() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; sev: 'success' | 'error' } | null>(null);
-  // Local draft of internal notes keyed by ticket id (typing doesn't refetch).
-  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
+  // Moderator threads (mod_notes) replace the single internal note; counts feed the collapsed line.
+  const [noteCounts, setNoteCounts] = useState<Record<string, ModNoteCount>>({});
   const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
   const [groupBusy, setGroupBusy] = useState<string | null>(null);
   const [sort, setSort] = useState<ModRequestSort>('-resolved_at');
@@ -106,16 +108,9 @@ export default function ModRequestsPanel() {
   const actionable = tab === 'open' || tab === 'in_progress';
   const modParam = modFilter === ANY ? undefined : modFilter === NONE ? '' : modFilter;
 
-  // Don't touch an in-progress note: list reloads (tab switch, ticket action) used to wipe the
-  // moderator's unsent text.
-  const mergeNotes = (rows: ModRequest[]) =>
-    setNoteDraft((prev) => ({
-      ...prev,
-      ...Object.fromEntries(rows.map((t) => [t.id, prev[t.id] ?? t.internal_note ?? ''])),
-    }));
-
   const load = useCallback(async () => {
     setLoading(true);
+    fetchModNoteCounts('ticket').then(setNoteCounts);
     try {
       if (tab === 'open' || tab === 'in_progress') {
         // Actionable queues are fetched whole so priority sort is global, not per page.
@@ -132,14 +127,12 @@ export default function ModRequestsPanel() {
         });
         setItems(sorted);
         setTotal(sorted.length);
-        mergeNotes(sorted);
       } else {
         // Archive tabs grow unbounded: server-side sort/filter, paged with "Load more".
         const res = await fetchModRequests(tab, 1, PER_PAGE, sort, modParam);
         setItems(res.items);
         setTotal(res.totalItems);
         setPage(1);
-        mergeNotes(res.items);
       }
     } catch {
       setToast({ msg: 'Failed to load tickets.', sev: 'error' });
@@ -167,7 +160,6 @@ export default function ModRequestsPanel() {
       });
       setTotal(res.totalItems);
       setPage(page + 1);
-      mergeNotes(res.items);
     } catch {
       setToast({ msg: 'Failed to load tickets.', sev: 'error' });
     } finally {
@@ -495,15 +487,15 @@ export default function ModRequestsPanel() {
                 </Stack>
               </Box>
 
-              <TextField
-                fullWidth
-                multiline
-                size="small"
-                label="Internal note (moderators only)"
-                value={noteDraft[t.id] ?? ''}
-                onChange={(e) => setNoteDraft((d) => ({ ...d, [t.id]: e.target.value }))}
-                sx={{ mt: 1.5 }}
-              />
+              <Box sx={{ mt: 1.5 }}>
+                <ModThread
+                  kind="ticket"
+                  target={t.id}
+                  summary={noteCounts[t.id]}
+                  legacyNote={t.internal_note}
+                  onChange={(sm) => setNoteCounts((p) => ({ ...p, [t.id]: sm }))}
+                />
+              </Box>
 
               <Stack direction="row" spacing={1} flexWrap="wrap" gap={1} sx={{ mt: 1.5 }}>
                 {commentLink && (
@@ -516,13 +508,6 @@ export default function ModRequestsPanel() {
                     Go to comment
                   </Button>
                 )}
-                <Button
-                  size="small"
-                  disabled={busy || (noteDraft[t.id] ?? '') === (t.internal_note ?? '')}
-                  onClick={() => patch(t.id, { internal_note: noteDraft[t.id] ?? '' }, 'Note saved.')}
-                >
-                  Save note
-                </Button>
                 {t.status !== 'in_progress' && (
                   <Button
                     size="small"

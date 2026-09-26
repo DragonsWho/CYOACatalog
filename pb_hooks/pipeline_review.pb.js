@@ -9,7 +9,7 @@
 
 /// <reference path="../pb_data/types.d.ts" />
 
-console.log("[pipeline] hook loaded: v10 (2026-09-24, /meta open to queue perm)");
+console.log("[pipeline] hook loaded: v11 (2026-09-26, description column; rework moved to Go review_workbench.go)");
 
 routerAdd("GET", "/api/pipeline/review", (e) => {
   console.log("[pipeline/review] hit; auth?", !!e.auth);
@@ -52,11 +52,18 @@ routerAdd("GET", "/api/pipeline/review", (e) => {
     const items = [];
     for (let i = 0; i < n; i++) {
       const r = recs[i];
+      // The staged `description` column is what gets published; data.metadata is the legacy
+      // interactive-only copy (static games never fill it → "No description.").
       let description = "";
       try {
-        const data = r.get("data");
-        description = (data && data.metadata && data.metadata.description) || "";
+        description = String(r.get("description") || "").replace(/<[^>]*>/g, "").trim();
       } catch (_) {}
+      if (!description) {
+        try {
+          const data = r.get("data");
+          description = (data && data.metadata && data.metadata.description) || "";
+        } catch (_) {}
+      }
 
       // Dedup verdict (baked at s06b) shown so the moderator doesn't blindly approve a likely
       // duplicate. All reads guarded: a missing/typed field must never 500 the list.

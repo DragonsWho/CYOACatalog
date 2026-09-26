@@ -1,6 +1,6 @@
 // Pipeline review queue + link intake form. Lists games in state="awaiting_review" (already
 // uploaded to self-hosting): generated screenshot, description, original link, editable tags, live
-// iframe preview, Approve/Reject. Approve sets state=approved; publication into the catalog is done
+// iframe preview, Approve/Rework/Reject. Approve sets state=approved; publication into the catalog is done
 // by the Go cron publication_queue.go, which copies staged fields (image/tags/description/…) to
 // games. The top "submit game URL" field is for end-to-end testing (creates queued). Backend:
 // pb_hooks/pipeline_review.pb.js (/api/pipeline/*).
@@ -10,11 +10,14 @@ import {
   Container, Typography, Paper, Box, Button, Chip, CircularProgress,
   Collapse, TextField, Snackbar, Alert, Pagination,
 } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext, pb, authedFetch } from '../../pocketbase/pocketbase';
 import GameMetaEditor from '../GameMeta/GameMetaEditor';
 import { pipelineAdapter } from '../GameMeta/adapters';
 import { GameMetaValue } from '../GameMeta/types';
+import StaticPagesEditor from './StaticPagesEditor';
+import ModThread from '../Moderation/ModThread';
+import { fetchModNoteCounts, modNotesSeen, ModNoteCount } from '../Moderation/modNotesApi';
 
 interface ReviewTag { id: string; name: string; }
 
@@ -42,7 +45,28 @@ interface ReviewItem {
   nsfw: boolean;
   community: boolean;  // suggested by a user via /add-next (server sorts these first)
   submitter: string;
+  created: string;
 }
+
+// Light per-item facts from Go /api/review/overview (kind, pages, rework, split) — the JSVM list
+// above doesn't parse `data`. Also carries awaiting_split items, which the JSVM list omits.
+interface OverviewItem {
+  id: string; slug: string; title: string; author: string; state: string;
+  kind: string;  // img | link
+  pages: number; previews: number; created: string;
+  rework?: { note?: string; by?: string; at?: string };
+  split_plan: boolean; version?: string; archive_dir?: string;
+}
+
+type View = 'all' | 'static' | 'interactive' | 'split';
+type Flag = 'community' | 'dedup' | 'discussed' | 'reworked';
+const FLAG_LABEL: Record<Flag, string> = {
+  community: 'Suggested by users',
+  dedup: 'Possible duplicate',
+  discussed: 'Discussed',
+  reworked: 'Back from rework',
+};
+type Sort = 'default' | 'newest' | 'oldest';
 
 const REASON_LABEL: Record<string, string> = {
   url_cross_population: 'same URL, other type (port?)',
@@ -120,8 +144,29 @@ export default function PipelineReviewPanel() {
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
-  const [savingNote, setSavingNote] = useState<string | null>(null);
+  const [overview, setOverview] = useState<Record<string, OverviewItem>>({});
+  const [splitItems, setSplitItems] = useState<OverviewItem[]>([]);
+  const [noteCounts, setNoteCounts] = useState<Record<string, ModNoteCount>>({});
+  const [reworkDraft, setReworkDraft] = useState<Record<string, string | undefined>>({});
+  const [coverVer, setCoverVer] = useState<Record<string, number>>({});
+  const [params, setParams] = useSearchParams();
+  const view = (params.get('view') as View) || 'all';
+  const flags = useMemo(
+    () => new Set((params.get('f') || '').split(',').filter(Boolean) as Flag[]),
+    [params],
+  );
+  const sort = (params.get('sort') as Sort) || 'default';
+  const setParam = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v); else next.delete(k);
+    setParams(next, { replace: true });
+    setPage(1);
+  };
+  const toggleFlag = (f: Flag) => {
+    const n = new Set(flags);
+    if (n.has(f)) n.delete(f); else n.add(f);
+    setParam('f', Array.from(n).join(','));
+  };
 
   const [openEdit, setOpenEdit] = useState<Record<string, boolean>>({});
 
@@ -133,14 +178,39 @@ export default function PipelineReviewPanel() {
   const [search, setSearch] = useState('');
   const [openFrame, setOpenFrame] = useState<Record<string, boolean>>({});
 
+  const isStatic = useCallback(
+    (it: ReviewItem) => (overview[it.id]?.kind ? overview[it.id].kind === 'img' : !it.hosted_url),
+    [overview],
+  );
+  const hasFlag = useCallback((it: ReviewItem, f: Flag) => {
+    if (f === 'community') return it.community;
+    if (f === 'dedup') return (it.review_reasons?.length ?? 0) > 0 || !!it.dedup_note;
+    if (f === 'discussed') return (noteCounts[it.id]?.n ?? 0) > 0 || !!it.moderator_note;
+    return !!overview[it.id]?.rework;
+  }, [noteCounts, overview]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((it) =>
-      (it.title || '').toLowerCase().includes(q)
-      || (it.author || '').toLowerCase().includes(q)
-      || (it.slug || '').toLowerCase().includes(q));
-  }, [items, search]);
+    let out = items.filter((it) => (view === 'static' ? isStatic(it) : view === 'interactive' ? !isStatic(it) : true));
+    flags.forEach((f) => { out = out.filter((it) => hasFlag(it, f)); });
+    if (q) {
+      out = out.filter((it) =>
+        (it.title || '').toLowerCase().includes(q)
+        || (it.author || '').toLowerCase().includes(q)
+        || (it.slug || '').toLowerCase().includes(q));
+    }
+    if (sort !== 'default') {
+      out = [...out].sort((a, b) => (a.created < b.created ? -1 : 1) * (sort === 'newest' ? -1 : 1));
+    }
+    return out;
+  }, [items, search, view, flags, sort, isStatic, hasFlag]);
+
+  const counts = useMemo(() => {
+    const c = { all: items.length, static: 0, interactive: 0, split: splitItems.length } as Record<View, number>;
+    items.forEach((it) => { if (isStatic(it)) c.static += 1; else c.interactive += 1; });
+    return c;
+  }, [items, splitItems, isStatic]);
+  const flagCount = (f: Flag) => items.filter((it) => hasFlag(it, f)).length;
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const safePage = Math.min(page, pageCount);
@@ -152,6 +222,13 @@ export default function PipelineReviewPanel() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    // Overview/counts are extras: the queue must still render if they fail (older backend).
+    pb.send('/api/review/overview', { method: 'GET' }).then((res) => {
+      const list: OverviewItem[] = res?.items ?? [];
+      setOverview(Object.fromEntries(list.map((o) => [o.id, o])));
+      setSplitItems(list.filter((o) => o.state === 'awaiting_split'));
+    }).catch(() => {});
+    fetchModNoteCounts('review').then(setNoteCounts);
     try {
       const res = await pb.send('/api/pipeline/review', { method: 'GET' });
       setItems(res?.items ?? []);
@@ -204,23 +281,28 @@ export default function PipelineReviewPanel() {
     }
   };
 
-  const saveNote = async (id: string) => {
-    setSavingNote(id);
+  // Rework = back to the pipeline with a brief for the fixer (reject is final: a rejected game is
+  // never re-ingested). The brief also lands in the item's thread.
+  const rework = async (id: string) => {
+    const note = (reworkDraft[id] ?? '').trim();
+    if (!note) {
+      setToast({ msg: 'Write what needs fixing first', sev: 'error' });
+      return;
+    }
+    setBusyId(id);
     try {
-      await pb.send(`/api/pipeline/review/${id}/note`, {
-        method: 'POST',
-        body: { note: noteDraft[id] ?? '' },
-      });
-      setItems((prev) => prev.map((it) =>
-        it.id === id ? { ...it, moderator_note: noteDraft[id] ?? '' } : it));
-      setToast({ msg: 'Note saved', sev: 'success' });
+      await pb.send(`/api/review/${id}/rework`, { method: 'POST', body: { note } });
+      setItems((prev) => prev.filter((it) => it.id !== id));
+      setToast({ msg: 'Sent back for rework', sev: 'success' });
     } catch (err) {
-      console.error('save note failed', err);
-      setToast({ msg: 'Failed to save note', sev: 'error' });
+      console.error('rework failed', err);
+      setToast({ msg: 'rework failed – see console', sev: 'error' });
     } finally {
-      setSavingNote(null);
+      setBusyId(null);
     }
   };
+
+  const notify = (msg: string, sev: 'success' | 'error') => setToast({ msg, sev });
 
   const submit = async () => {
     const url = submitUrl.trim();
@@ -287,13 +369,80 @@ export default function PipelineReviewPanel() {
         <Box sx={{ textAlign: 'center', mt: 4 }}><CircularProgress /></Box>
       )}
 
-      {!loading && items.length === 0 && (
+      {/* Views + filters (state in the URL, so a filtered queue can be linked). */}
+      <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mb: 1 }}>
+        {(['all', 'static', 'interactive', 'split'] as View[]).map((v) => (
+          <Chip
+            key={v}
+            clickable
+            color={view === v ? (v === 'static' || v === 'split' ? 'warning' : 'primary') : 'default'}
+            variant={view === v ? 'filled' : 'outlined'}
+            onClick={() => setParam('view', v === 'all' ? '' : v)}
+            label={`${{ all: 'All', static: '🖼 Static', interactive: '🕹 Interactive', split: '✂ Needs split' }[v]} · ${counts[v]}`}
+            sx={{ color: view === v ? undefined : '#ddd', borderColor: '#666' }}
+          />
+        ))}
+      </Box>
+      {view !== 'split' && (
+        <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mb: 2, alignItems: 'center' }}>
+          {(Object.keys(FLAG_LABEL) as Flag[]).map((f) => (
+            <Chip
+              key={f}
+              size="small"
+              clickable
+              color={flags.has(f) ? 'secondary' : 'default'}
+              variant={flags.has(f) ? 'filled' : 'outlined'}
+              onClick={() => toggleFlag(f)}
+              label={`${FLAG_LABEL[f]} · ${flagCount(f)}`}
+              sx={{ color: flags.has(f) ? undefined : '#bbb', borderColor: '#555' }}
+            />
+          ))}
+          <TextField
+            select
+            size="small"
+            value={sort}
+            onChange={(e) => setParam('sort', e.target.value === 'default' ? '' : e.target.value)}
+            SelectProps={{ native: true }}
+            sx={{ ml: 'auto', '& select': { color: '#e0e0e0', py: 0.5 }, '& fieldset': { borderColor: '#666' } }}
+          >
+            <option value="default">Community first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="newest">Newest first</option>
+          </TextField>
+        </Box>
+      )}
+
+      {view === 'split' && splitItems.length === 0 && (
+        <Typography sx={{ textAlign: 'center', color: '#888', mt: 6 }}>Nothing waits for a cut.</Typography>
+      )}
+      {view === 'split' && splitItems.map((o) => (
+        <Paper key={o.id} sx={{
+          p: { xs: 1.5, sm: 3 }, my: 3, bgcolor: '#2e2e2e', color: '#e0e0e0', borderRadius: 2,
+          borderLeft: '5px solid', borderLeftColor: 'warning.main',
+        }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+            <Chip size="small" color="warning" label={`STATIC · ${o.previews} pages · needs split`} />
+            <Typography variant="h6">{o.title || o.slug}</Typography>
+            <Typography sx={{ color: '#aaa' }}>by {o.author || 'unknown'}</Typography>
+            {o.split_plan && <Chip size="small" color="info" label="cuts sent — waiting for the pipeline" />}
+          </Box>
+          {o.archive_dir && (
+            <Typography variant="caption" sx={{ color: '#888', display: 'block', wordBreak: 'break-all' }}>
+              {o.archive_dir}{o.version ? ` · ${o.version}` : ''}
+            </Typography>
+          )}
+          <StaticPagesEditor id={o.id} mode="split" onToast={notify} />
+          <ModThread kind="review" target={o.id} summary={noteCounts[o.id]} />
+        </Paper>
+      ))}
+
+      {view !== 'split' && !loading && items.length === 0 && (
         <Typography sx={{ textAlign: 'center', color: '#888', mt: 6 }}>
           No games awaiting review 🎉
         </Typography>
       )}
 
-      {!loading && items.length > 0 && (
+      {view !== 'split' && !loading && items.length > 0 && (
         <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', mb: 2, flexWrap: 'wrap' }}>
           <TextField
             size="small"
@@ -319,11 +468,26 @@ export default function PipelineReviewPanel() {
         </Box>
       )}
 
-      {pageItems.map((it) => {
+      {view !== 'split' && pageItems.map((it) => {
         const link = it.source_url || it.original_url || '';
+        const ov = overview[it.id];
+        const stat = isStatic(it);
+        const nc = noteCounts[it.id];
         return (
-        <Paper key={it.id} sx={{ p: { xs: 1.5, sm: 3 }, my: 3, bgcolor: '#2e2e2e', color: '#e0e0e0', borderRadius: 2 }}>
+        <Paper key={it.id} sx={{
+          p: { xs: 1.5, sm: 3 }, my: 3, bgcolor: '#2e2e2e', color: '#e0e0e0', borderRadius: 2,
+          borderLeft: '5px solid', borderLeftColor: stat ? 'warning.main' : 'info.main',
+        }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+            <Chip
+              size="small"
+              color={stat ? 'warning' : 'info'}
+              label={stat ? `STATIC${ov?.pages ? ` · ${ov.pages} pages` : ''}` : 'INTERACTIVE'}
+              sx={{ fontWeight: 700 }}
+            />
+            {nc && nc.last > modNotesSeen('review', it.id) && (
+              <Chip size="small" color="error" label={`💬 ${nc.n} new`} />
+            )}
             <Typography variant="h6">{it.title || it.slug}</Typography>
             <Typography sx={{ color: '#aaa' }}>by {it.author || 'unknown'}</Typography>
             <Chip
@@ -342,6 +506,17 @@ export default function PipelineReviewPanel() {
               />
             )}
           </Box>
+
+          {stat && ov?.archive_dir && (
+            <Typography variant="caption" sx={{ color: '#888', display: 'block', mb: 1, wordBreak: 'break-all' }}>
+              Archive: {ov.archive_dir}{ov.version ? ` · ${ov.version}` : ''}
+            </Typography>
+          )}
+          {ov?.rework?.note && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Back from rework{ov.rework.by ? ` (sent by ${ov.rework.by})` : ''}: {ov.rework.note}
+            </Alert>
+          )}
 
           {(it.review_reasons?.length > 0 || it.dedup_note) && (
             <Alert severity="warning" sx={{ mb: 2 }}>
@@ -372,7 +547,7 @@ export default function PipelineReviewPanel() {
             </Alert>
           )}
 
-          {link && (
+          {link && !link.startsWith('local-static://') && (
             <Typography variant="body2" sx={{ color: '#aaa', mb: 1, wordBreak: 'break-all' }}>
               Source:{' '}
               <a href={link} target="_blank" rel="noopener noreferrer" style={{ color: '#90caf9' }}>
@@ -381,7 +556,9 @@ export default function PipelineReviewPanel() {
             </Typography>
           )}
 
-          {it.image && <ReviewScreenshot id={it.id} title={it.title || it.slug} />}
+          {it.image && (
+            <ReviewScreenshot key={`${it.id}-${coverVer[it.id] ?? 0}`} id={it.id} title={it.title || it.slug} />
+          )}
 
           {it.description ? (
             <Box
@@ -442,7 +619,23 @@ export default function PipelineReviewPanel() {
             </Collapse>
           </Box>
 
-          <Box sx={{ my: 2 }}>
+          {stat && (
+            <Box sx={{ my: 2 }}>
+              <Typography variant="subtitle2">Pages</Typography>
+              <Typography variant="caption" sx={{ color: '#888', display: 'block' }}>
+                Tap a page to view it, move it, remove it, make it the cover or cut it.
+              </Typography>
+              <StaticPagesEditor
+                id={it.id}
+                mode="review"
+                onToast={notify}
+                onCoverChanged={() => setCoverVer((p) => ({ ...p, [it.id]: (p[it.id] ?? 0) + 1 }))}
+                onLeftQueue={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
+              />
+            </Box>
+          )}
+
+          {!stat && <Box sx={{ my: 2 }}>
             <Button size="small" href={it.hosted_url} target="_blank" rel="noopener noreferrer">
               Open in new tab ↗
             </Button>
@@ -477,33 +670,43 @@ export default function PipelineReviewPanel() {
                 ▶ Load live preview
               </Box>
             )}
-          </Box>
+          </Box>}
 
-          {/* Moderator note: free text, audit trail for another moderator. */}
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', mb: 2 }}>
-            <TextField
-              fullWidth
-              size="small"
-              multiline
-              maxRows={4}
-              placeholder="Moderator note (optional)…"
-              value={noteDraft[it.id] ?? it.moderator_note ?? ''}
-              onChange={(e) => setNoteDraft((p) => ({ ...p, [it.id]: e.target.value }))}
-              InputProps={{ style: { color: '#e0e0e0' } }}
-              sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
-            />
-            <Button
-              variant="outlined"
-              disabled={savingNote === it.id || (noteDraft[it.id] ?? it.moderator_note ?? '') === (it.moderator_note ?? '')}
-              onClick={() => saveNote(it.id)}
-              startIcon={savingNote === it.id ? <CircularProgress size={16} color="inherit" /> : null}
-              sx={{ whiteSpace: 'nowrap', mt: 0.25 }}
-            >
-              Save note
-            </Button>
-          </Box>
+          <ModThread
+            kind="review"
+            target={it.id}
+            summary={nc}
+            legacyNote={it.moderator_note}
+            onChange={(sm) => setNoteCounts((p) => ({ ...p, [it.id]: sm }))}
+          />
 
-          <Box sx={{ display: 'flex', gap: 2 }}>
+          {reworkDraft[it.id] !== undefined && (
+            <Box sx={{ display: 'flex', gap: 1, my: 1.5, alignItems: 'flex-start' }}>
+              <TextField
+                fullWidth
+                size="small"
+                multiline
+                maxRows={4}
+                autoFocus
+                placeholder="What must the pipeline fix? (goes to the fixer and into the thread)"
+                value={reworkDraft[it.id]}
+                onChange={(e) => setReworkDraft((p) => ({ ...p, [it.id]: e.target.value }))}
+                InputProps={{ style: { color: '#e0e0e0' } }}
+                sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
+              />
+              <Button
+                variant="contained"
+                color="warning"
+                disabled={busyId === it.id || !(reworkDraft[it.id] ?? '').trim()}
+                onClick={() => rework(it.id)}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                Send
+              </Button>
+            </Box>
+          )}
+
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mt: 1.5 }}>
             <Button
               variant="contained"
               color="success"
@@ -511,6 +714,15 @@ export default function PipelineReviewPanel() {
               onClick={() => act(it.id, 'approve')}
             >
               Approve → publish
+            </Button>
+            <Button
+              variant="outlined"
+              color="warning"
+              disabled={busyId === it.id}
+              title="Send back to the pipeline with a note on what to fix (not final, unlike Reject)"
+              onClick={() => setReworkDraft((p) => ({ ...p, [it.id]: p[it.id] === undefined ? '' : undefined }))}
+            >
+              Rework ↺
             </Button>
             <Button
               variant="outlined"

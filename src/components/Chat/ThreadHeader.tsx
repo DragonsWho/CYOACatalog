@@ -12,10 +12,11 @@
 // equals the collapsed height it swaps (invisible, same height) and becomes a sticky strip; near
 // the top it expands again like the topic's first message. Manual toggle via chevron or the author
 // row ("skip to comments" / "show full post", which scrolls to its start).
-// No title and no back arrow here on purpose: both are in the chat bar above (two different arrows
-// side by side were indistinguishable). The author avatar takes the top-left slot.
+// No back arrow here on purpose: it's in the chat bar above (two different arrows side by side
+// were indistinguishable). The bar also shows the title, but truncated, so the expanded post
+// repeats it in full on top.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar, Box, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -210,19 +211,21 @@ export default function ThreadHeader({
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, minWidth: 0 }}>
           {avatar(32)}
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-              <Typography sx={{
+            {/* Tags inline after the title's last word, as in the list row. */}
+            <Typography sx={{
                 fontSize: 14,
                 fontWeight: 700,
+                lineHeight: 1.3,
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
                 overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                wordBreak: 'break-word',
                 minWidth: 0,
               }}>
                 {topic.title}
+                {tags.map((t) => <Fragment key={t}>{' '}<TagWord tag={t} /></Fragment>)}
               </Typography>
-              {tags.map((t) => <TagWord key={t} tag={t} />)}
-            </Stack>
 
             {/*
               Summary two lines; markup deliberately not parsed (emoji are noise; [imgN] without
@@ -235,7 +238,7 @@ export default function ThreadHeader({
                 lineHeight: 1.45,
                 color: 'text.secondary',
                 display: '-webkit-box',
-                WebkitLineClamp: 2,
+                WebkitLineClamp: { xs: 1, sm: 2 },
                 WebkitBoxOrient: 'vertical',
                 overflow: 'hidden',
                 wordBreak: 'break-word',
@@ -320,6 +323,20 @@ export default function ThreadHeader({
       ) : (
         <Box sx={{ minWidth: 0 }}>
           <Box sx={{ minWidth: 0 }}>
+            {/*
+              Full title, unclamped: the chat bar truncates it to ~25 chars on a phone, and this is
+              the only place it can be read whole.
+            */}
+            <Typography component="h2" sx={{
+              fontSize: 16,
+              fontWeight: 800,
+              lineHeight: 1.3,
+              wordBreak: 'break-word',
+              mb: 0.75,
+              px: 0.25,
+            }}>
+              {topic.title}
+            </Typography>
             {/*
               Author row first and bold (people identify the topic by person before tags). Post
               text spans full width below (images are the content; don't lose 42 px to an avatar

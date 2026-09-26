@@ -10,7 +10,7 @@
 // Width and thumbnails per row come from a ResizeObserver on the list itself, not MUI breakpoints:
 // the list sits between two columns, so xs/sm lie.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Avatar, Box, Button, CircularProgress, IconButton, InputBase, Menu, MenuItem,
@@ -150,17 +150,20 @@ export function TagWord({ tag }: { tag: string }) {
       <Box
         component="span"
         sx={{
+          // Tight box, larger text: the chip rides inline after a wrapped title and must not
+          // push the line taller than the title's own.
           display: 'inline-block',
-          px: 0.75,
-          py: 0.1,
+          verticalAlign: 'middle',
+          px: 0.5,
+          py: 0,
           borderRadius: 0.75,
           border: 1,
           borderColor: info.color,
           color: info.color,
-          fontSize: 10,
+          fontSize: 10.5,
           fontWeight: 800,
-          letterSpacing: 0.4,
-          lineHeight: 1.6,
+          letterSpacing: 0.2,
+          lineHeight: 1.35,
           whiteSpace: 'nowrap',
         }}
       >
@@ -997,6 +1000,8 @@ export default function CommunityList({
     const names = opImages(r);
     const shown = names.slice(0, thumbs);
     const extra = names.length - shown.length;
+    // Thumbnails strip width (4 px gaps): the text column floats a spacer of this size.
+    const thumbsW = shown.length ? shown.length * THUMB + (shown.length - 1) * 4 : 0;
     const snippet = r.op_text || r.description || '';
     const blurNsfw = rating === 'sfw' && (r.tags ?? []).includes('nsfw');
     // Unread = "new since my read" OR "never opened" (no mark = unread). Style the READ rows, not
@@ -1124,23 +1129,42 @@ export default function CommunityList({
             textDecoration: 'none',
           }}
         >
-          <Box sx={{ minWidth: 0 }}>
-            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-              <Typography sx={{
+          {/*
+            flow-root contains the spacer float, so the row is never shorter than the thumbnails.
+          */}
+          <Box sx={{ minWidth: 0, display: 'flow-root' }}>
+            {/*
+              Spacer for the absolutely placed thumbnails: blocks beside it narrow, blocks BELOW it
+              (usually the caption under a wrapped title) get the full width. As a flex column the
+              thumbnails narrowed the whole text column, and the caption wrapped under empty
+              space. Width = strip + row gap (10) − this link's right padding (24).
+            */}
+            {thumbsW > 0 && (
+              <Box aria-hidden sx={{ float: 'right', width: thumbsW - 14, height: THUMB + 2 }} />
+            )}
+            {/*
+              Title WRAPS (up to 3 lines) with tags INLINE after its last word: on a phone one line
+              held ~20 chars and the full title was visible nowhere. As flex siblings the tags fell
+              to their own line even when the title's last line had room. The title outranks the
+              summary, which gives a line back on narrow screens.
+            */}
+            <Typography sx={{
                 fontSize: 15,
                 fontWeight: 700,
+                lineHeight: 1.3,
                 // Read → only the title greys out: dimming the whole card (tags, OP images) read as
                 // "hidden by moderator", not "already read".
                 color: unread ? 'text.primary' : 'text.secondary',
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
                 overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                wordBreak: 'break-word',
                 minWidth: 0,
               }}>
                 {r.title}
+                {knownTags(r.tags).map((t) => <Fragment key={t}>{' '}<TagWord tag={t} /></Fragment>)}
               </Typography>
-              {knownTags(r.tags).map((t) => <TagWord key={t} tag={t} />)}
-            </Stack>
 
             {/*
               OP summary — two lines (one truncated line doesn't say what the topic is). Markup
@@ -1154,7 +1178,7 @@ export default function CommunityList({
                 lineHeight: 1.45,
                 color: 'text.secondary',
                 display: '-webkit-box',
-                WebkitLineClamp: 2,
+                WebkitLineClamp: { xs: 1, sm: 2 },
                 WebkitBoxOrient: 'vertical',
                 overflow: 'hidden',
                 wordBreak: 'break-word',
@@ -1225,7 +1249,15 @@ export default function CommunityList({
         {shown.length > 0 && (
           <Box
             onClick={() => onOpen(r)}
-            sx={{ display: 'flex', gap: 0.5, flexShrink: 0, mt: 0.25, cursor: 'pointer' }}
+            sx={{
+              display: 'flex',
+              gap: 0.5,
+              cursor: 'pointer',
+              // Out of the flex flow; the text column reserves the space with a float spacer.
+              position: 'absolute',
+              top: 9,
+              right: { xs: 8, sm: 12 },
+            }}
           >
             {shown.map((_, i) => (
               <Box

@@ -2072,6 +2072,7 @@ func main() {
 	registerStaticBundles(app)
 	registerTranslationDesk(app)
 	registerWorkerHub(app)
+	registerWorkerSchedule(app)
 
 	registerShoutbox(app)
 

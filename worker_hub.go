@@ -145,8 +145,9 @@ func workerEnqueue(app core.App, kind string, payload map[string]any, createdBy 
 }
 
 // workerClaim hands out the oldest queued job of the given kinds, or a running one whose lease
-// ran out. Serialized in-process: one server, SQLite.
-func workerClaim(app core.App, worker string, kinds []string) (*core.Record, error) {
+// ran out. minAge > 0 skips jobs younger than that: a backup worker (the laptop) leaves fresh jobs
+// to the primary one (the Fold). Serialized in-process: one server, SQLite.
+func workerClaim(app core.App, worker string, kinds []string, minAge time.Duration) (*core.Record, error) {
 	workerClaimMu.Lock()
 	defer workerClaimMu.Unlock()
 	now := time.Now().UTC()
@@ -160,6 +161,10 @@ func workerClaim(app core.App, worker string, kinds []string) (*core.Record, err
 	filter := "(status = 'queued' || (status = 'running' && lease_until < {:now}))"
 	if len(kindFilter) > 0 {
 		filter += " && (" + strings.Join(kindFilter, " || ") + ")"
+	}
+	if minAge > 0 {
+		params["cut"] = now.Add(-minAge).Format(trPBTime)
+		filter += " && created <= {:cut}"
 	}
 	rows, err := app.FindRecordsByFilter(workerCollection, filter, "created", 5, 0, params)
 	if err != nil || len(rows) == 0 {
@@ -255,10 +260,11 @@ func registerWorkerHub(app *pocketbase.PocketBase) {
 			return r, nil
 		}
 
-		// {"kinds": ["tr_import"]} → 200 {job} or 204 after workerPollWait.
+		// {"kinds": ["tr_import"], "min_age_s": 30} → 200 {job} or 204 after workerPollWait.
 		g.POST("/claim", wrap(func(e *core.RequestEvent, worker string) error {
 			var req struct {
-				Kinds []string `json:"kinds"`
+				Kinds   []string `json:"kinds"`
+				MinAgeS int      `json:"min_age_s"`
 			}
 			if err := trDecode(e, 16<<10, &req); err != nil {
 				return trErr(e, http.StatusBadRequest, "bad json")
@@ -268,10 +274,15 @@ func registerWorkerHub(app *pocketbase.PocketBase) {
 					return trErr(e, http.StatusBadRequest, "bad kind")
 				}
 			}
+			minAge := time.Duration(min(max(req.MinAgeS, 0), 3600)) * time.Second
+			recheck := 20 * time.Second // expired leases need no wake-up
+			if minAge > 0 {
+				recheck = 5 * time.Second // a job may come of age without any wake-up
+			}
 			deadline := time.After(workerPollWait)
 			for {
 				wake := workerWakeChan()
-				r, err := workerClaim(app, worker, req.Kinds)
+				r, err := workerClaim(app, worker, req.Kinds, minAge)
 				if err != nil {
 					log.Printf("worker: claim: %v", err)
 					return trErr(e, http.StatusInternalServerError, "claim failed")
@@ -282,7 +293,7 @@ func registerWorkerHub(app *pocketbase.PocketBase) {
 				}
 				select {
 				case <-wake:
-				case <-time.After(20 * time.Second): // expired leases need no wake-up
+				case <-time.After(recheck):
 				case <-deadline:
 					return e.NoContent(http.StatusNoContent)
 				case <-e.Request.Context().Done():

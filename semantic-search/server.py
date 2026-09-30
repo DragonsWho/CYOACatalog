@@ -26,7 +26,7 @@ Queries are normalised (trim+lowercase) to lift the disk-cache hit rate, and a
 generous per-IP sliding-window rate limit (RATE_MAX/RATE_WINDOW) keeps scripts
 from burning the paid embed quota.
 
-.env next to this file (or process env): GOOGLE_API_KEY,
+.env next to this file (or process env, incl. the site .env via the unit): GEMINI_API_KEY,
 PB_SUPERUSER_EMAIL/PB_SUPERUSER_PASSWORD (or EMAIL/PASSWORD, as in the old
 system), optional SITE_API_URL (default https://cyoa.cafe/api), INDEX_DIR
 (default ./index). With no index on disk the server starts empty and the first

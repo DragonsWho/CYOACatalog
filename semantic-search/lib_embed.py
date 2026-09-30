@@ -6,8 +6,8 @@ Embedding helper shared by the semantic-search server and offline tools.
   re-run never re-pays for text we've already embedded.
 - Uses batchEmbedContents to amortise round-trips.
 
-Keys (GEMINI_API_KEY / GOOGLE_API_KEY; several = round-robin across quotas) come from the process
-env, a .env next to this file (deployed server), or the file named by EMBED_KEYS_FILE.
+One key (GEMINI_API_KEY, else GOOGLE_API_KEY): process env first (the prod unit loads the site .env),
+then a .env next to this file, then the file named by EMBED_KEYS_FILE. No key rotation.
 EMBED_CACHE_DIR overrides the vector cache location (default: ./cache_vectors).
 """
 from __future__ import annotations
@@ -38,31 +38,25 @@ _last_call = 0.0
 
 
 def _read_keys() -> list[str]:
-    files = [PILOT_DIR / ".env"]                     # deployed server
-    if os.environ.get("EMBED_KEYS_FILE"):
-        files.append(Path(os.environ["EMBED_KEYS_FILE"]))
-    candidates = [(f, n) for f in files for n in ("GEMINI_API_KEY", "GOOGLE_API_KEY")]
-    keys = []
     for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
         if os.environ.get(name):
-            keys.append(os.environ[name])
-    for path, name in candidates:
-        if not path.exists():
-            continue
-        for line in path.read_text().splitlines():
-            m = re.match(rf"\s*{name}\s*=\s*(\S+)", line)
-            if m:
-                k = m.group(1).strip().strip('"').strip("'")
-                if k not in keys:
-                    keys.append(k)
-    if not keys:
-        raise RuntimeError("No GEMINI_API_KEY / GOOGLE_API_KEY found in .env files")
-    return keys
+            return [os.environ[name]]
+    files = [PILOT_DIR / ".env"]
+    if os.environ.get("EMBED_KEYS_FILE"):
+        files.append(Path(os.environ["EMBED_KEYS_FILE"]))
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        for path in files:
+            if not path.exists():
+                continue
+            for line in path.read_text().splitlines():
+                m = re.match(rf"\s*{name}\s*=\s*(\S+)", line)
+                if m:
+                    return [m.group(1).strip().strip('"').strip("'")]
+    raise RuntimeError("No GEMINI_API_KEY / GOOGLE_API_KEY found in env or .env files")
 
 
-# Two keys = two independent Google projects = two independent quotas.
-# Round-robin across them so each key sees a request only every ~2 batches,
-# halving per-minute/token pressure.
+# Single key on purpose: rotating keys across projects to stretch quotas got a
+# project suspended (2026-09).
 _KEYS = _read_keys()
 _key_idx = 0
 

@@ -9,8 +9,8 @@ SERVICE := semantic-search-v2.service
 serve-local:
 	EMBED_MIN_INTERVAL=0.5 python3 -m uvicorn server:app --port 8100
 
-# First time only: venv + systemd unit. Then put .env (GOOGLE_API_KEY, PB_SUPERUSER_EMAIL,
-# PB_SUPERUSER_PASSWORD) into $(REMOTE_DIR). With no index the first sync builds it.
+# First time only: venv + systemd unit. GEMINI_API_KEY comes from the site .env (/root/cyoa-cafe/.env,
+# `make server-env`); PB_SUPERUSER_EMAIL/PASSWORD go into $(REMOTE_DIR).env. With no index the first sync builds it.
 deploy-setup:
 	ssh $(SSH_HOST) "mkdir -p $(REMOTE_DIR)index && python3 -m venv $(REMOTE_DIR)venv && $(REMOTE_DIR)venv/bin/pip install -r /dev/stdin" < requirements.txt
 	scp $(SERVICE) $(SSH_HOST):/etc/systemd/system/

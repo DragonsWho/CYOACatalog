@@ -318,6 +318,8 @@ var noindexPaths = map[string]bool{
 	// so an old link can't lead a bot into a catalog duplicate.
 	"moderator": true,
 	"profile":   true,
+	// Translation desk: invite-only proofreading, not catalog content.
+	"translate": true,
 	// These used to be robots.txt Disallow. That didn't work: Disallow forbids FETCHING the page,
 	// hence reading noindex, and a linked URL still sat in the index as a bare title. Now the bot
 	// enters and reads the noindex.
@@ -1091,6 +1093,9 @@ func main() {
 			ParentID *string `json:"parent_id"`
 			Content  string  `json:"content"`
 			ModKind  *string `json:"mod_kind"`
+			// Static viewer v2 page note: where on which page (fractions of the page). Top-level only;
+			// ignored until comments.anchor exists (PB/add_comment_anchor.py).
+			Anchor *commentAnchor `json:"anchor"`
 		}
 
 		apiGroup.POST("/comments", func(c *core.RequestEvent) error {
@@ -1135,6 +1140,8 @@ func main() {
 
 				if payload.ParentID != nil && *payload.ParentID != "" {
 					newComment.Set("parent", *payload.ParentID)
+				} else if payload.Anchor.valid() && commentsCollection.Fields.GetByName("anchor") != nil {
+					newComment.Set("anchor", payload.Anchor)
 				}
 
 				if err := txApp.Save(newComment); err != nil {
@@ -2060,6 +2067,11 @@ func main() {
 	})
 
 	registerHostingRoutes(app)
+
+	// Static viewer v2 bundles (tiles/text/translations/overlay edits); uses the hosting R2 client.
+	registerStaticBundles(app)
+	registerTranslationDesk(app)
+	registerWorkerHub(app)
 
 	registerShoutbox(app)
 

@@ -29,7 +29,7 @@ const FILTER_EXPR: Record<ThreadFilter, string> = {
 // (email, blocked_tags, …) out of the payload. Author expand trimmed to avatar/name/mod badge.
 // `liked` fetched separately (fetchMyLikedIds).
 const COMMENT_FIELDS =
-  'id,content,author,parent,created,updated,deleted,pinned,kind,likes_count,' +
+  'id,content,author,parent,created,updated,deleted,pinned,kind,likes_count,anchor,' +
   'expand.author.id,expand.author.collectionId,expand.author.collectionName,' +
   'expand.author.username,expand.author.name,expand.author.avatar,expand.author.isModerator';
 

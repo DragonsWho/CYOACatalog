@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -222,11 +223,15 @@ func publishOne(app core.App, q *core.Record, settings *core.Record) (string, er
 	if al := q.GetString("aliases"); al != "" {
 		rec.Set("aliases", al)
 	}
-	orig := q.GetString("source_url")
+	// original_link is public: only real web links. Pipeline-internal keys (local-static://<gid>
+	// for archive statics) must never reach the card; on update keep whatever the card had.
+	orig := publicLink(q.GetString("source_url"))
 	if orig == "" {
-		orig = q.GetString("original_url")
+		orig = publicLink(q.GetString("original_url"))
 	}
-	rec.Set("original_link", orig)
+	if orig != "" || !isUpdate {
+		rec.Set("original_link", orig)
+	}
 	// original_release is a bool field (not a tag): frontend pins and badges "New" by original_release
 	// && created within N days (SearchPage/GameCard).
 	rec.Set("original_release", q.GetBool("original"))
@@ -366,4 +371,14 @@ func clearQueueFiles(q *core.Record) {
 	for _, field := range pqFileFields {
 		q.Set(field, nil)
 	}
+}
+
+// publicLink returns u if it is an http(s) URL, else "".
+func publicLink(u string) string {
+	u = strings.TrimSpace(u)
+	l := strings.ToLower(u)
+	if strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") {
+		return u
+	}
+	return ""
 }

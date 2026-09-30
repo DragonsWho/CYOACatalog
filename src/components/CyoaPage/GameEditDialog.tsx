@@ -88,6 +88,14 @@ export function GameEditDialog({ open, onClose, game, isModerator, isOwner, onSa
 
   const isImgGame = game.img_or_link === 'img';
   const currentPages = useMemo(() => game.cyoa_pages || [], [game]);
+  // Grid thumbs come from the 480px previews (~100x lighter). PB `?thumb=` is NOT an option here:
+  // the size isn't configured on the field, so PB silently serves the full page (10+ MB each).
+  // Previews pair with pages by index (names don't match); after page removals the server doesn't
+  // prune previews, so on a count mismatch fall back to the full page, lazy-loaded.
+  const pagePreviews = useMemo(() => {
+    const prev = game.cyoa_pages_preview || [];
+    return prev.length === currentPages.length ? prev : [];
+  }, [game, currentPages]);
 
   // Self-delete window: owner 1 hour after creation; moderator always.
   const canHide = useMemo(() => {
@@ -289,8 +297,10 @@ export function GameEditDialog({ open, onClose, game, isModerator, isOwner, onSa
                         }}
                       >
                         <img
-                          src={pb.files.getUrl(game, name, { thumb: '160x220' })}
+                          src={pb.files.getUrl(game, pagePreviews[i] || name)}
                           alt={`Page ${i + 1}`}
+                          loading="lazy"
+                          decoding="async"
                           style={{ display: 'block', width: '100%', height: 100, objectFit: 'cover' }}
                         />
                         <Chip

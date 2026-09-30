@@ -5,6 +5,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -19,6 +20,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text724990059",
         "max": 0,
@@ -33,6 +35,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3685223346",
         "max": 0,
@@ -81,6 +84,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -95,6 +99,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2305301528",
         "max": 0,
@@ -109,6 +114,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3899452385",
         "max": 0,
@@ -122,6 +128,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json2716102409",
         "maxSize": 0,
@@ -132,6 +139,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number1493941295",
         "max": null,
@@ -145,6 +153,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3718579978",
         "max": 0,
@@ -160,6 +169,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -171,6 +181,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select587532947",
         "maxSelect": 1,
@@ -188,6 +199,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3485334036",
         "max": 0,
@@ -219,6 +231,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -233,6 +246,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2637361205",
         "max": 0,
@@ -247,6 +261,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3471013732",
         "max": 0,
@@ -261,6 +276,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2166717789",
         "max": 0,
@@ -275,6 +291,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1542800728",
         "max": 0,
@@ -288,6 +305,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3152253650",
         "maxSize": 2000000,
@@ -298,6 +316,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3856735209",
         "maxSize": 2000000,
@@ -308,6 +327,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1148540665",
         "maxSelect": 1,
@@ -326,6 +346,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3262944105",
         "max": 0,
@@ -339,6 +360,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3037078019",
         "name": "reversible",
@@ -386,6 +408,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -400,6 +423,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "akwb6aq2",
         "max": 0,
@@ -414,6 +438,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "xfsxkhyk",
         "max": 0,
@@ -429,6 +454,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "ked5el7d",
         "maxSelect": 2147483647,
@@ -461,6 +487,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1595063097",
         "max": 0,
@@ -489,6 +516,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -503,6 +531,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3518522040",
         "max": 0,
@@ -516,6 +545,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file2359244304",
         "maxSelect": 1,
@@ -537,6 +567,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": true,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -548,6 +579,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2979611598",
         "max": null,
@@ -598,6 +630,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -613,6 +646,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -626,6 +660,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -638,6 +673,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1997877400",
         "max": 0,
@@ -651,6 +687,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3458754147",
         "maxSize": 0,
@@ -661,6 +698,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1001664029",
         "name": "public",
@@ -672,6 +710,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "o3hkcq30y3a4hut",
+        "help": "",
         "hidden": false,
         "id": "relation2490651244",
         "maxSelect": 1,
@@ -720,6 +759,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -734,6 +774,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text590033292",
         "max": 255,
@@ -757,6 +798,7 @@
         "type": "autodate"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2917738473",
         "max": null,
@@ -769,6 +811,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2690268294",
         "max": null,
@@ -781,6 +824,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number1011989763",
         "max": null,
@@ -810,6 +854,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -823,6 +868,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1358543748",
         "name": "enabled",
@@ -832,6 +878,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2438514253",
         "max": null,
@@ -844,6 +891,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number4278095511",
         "max": null,
@@ -856,6 +904,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number3465408521",
         "max": null,
@@ -868,6 +917,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2606269083",
         "max": null,
@@ -880,6 +930,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number3993400851",
         "max": null,
@@ -892,6 +943,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2417157547",
         "max": null,
@@ -904,6 +956,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date2015719798",
         "max": "",
@@ -915,6 +968,7 @@
         "type": "date"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date3693569948",
         "max": "",
@@ -941,6 +995,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -955,6 +1010,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2375276105",
         "max": 255,
@@ -969,6 +1025,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text590033292",
         "max": 255,
@@ -1011,6 +1068,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -1025,6 +1083,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1579384326",
         "max": 32,
@@ -1038,6 +1097,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file2359244304",
         "maxSelect": 1,
@@ -1055,6 +1115,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2547932707",
         "max": 24,
@@ -1069,6 +1130,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1602912115",
         "max": 200,
@@ -1082,6 +1144,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number1361375778",
         "max": null,
@@ -1094,6 +1157,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool2378637015",
         "name": "quick",
@@ -1103,6 +1167,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool2287856061",
         "name": "hidden",
@@ -1112,6 +1177,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1854197715",
         "name": "animated",
@@ -1121,6 +1187,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number476252946",
         "max": null,
@@ -1133,6 +1200,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2439710439",
         "max": null,
@@ -1145,6 +1213,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2979611598",
         "max": null,
@@ -1157,6 +1226,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool143357574",
         "name": "opaque",
@@ -1203,6 +1273,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -1217,6 +1288,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2375276105",
         "max": 0,
@@ -1230,6 +1302,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json298524230",
         "maxSize": 200000,
@@ -1257,6 +1330,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -1272,6 +1346,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation3182418120",
         "maxSelect": 1,
@@ -1283,6 +1358,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1002749145",
         "maxSelect": 1,
@@ -1318,6 +1394,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1733366141",
         "max": 64,
@@ -1332,6 +1409,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3695785457",
         "max": 64,
@@ -1346,6 +1424,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text590033292",
         "max": 64,
@@ -1360,6 +1439,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text419758564",
         "max": 1000,
@@ -1374,6 +1454,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text4274335913",
         "max": 4000,
@@ -1388,6 +1469,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text11490771",
         "max": 1000,
@@ -1419,6 +1501,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -1433,6 +1516,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "qqxaxwhc",
         "max": 30000,
@@ -1448,6 +1532,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "ucrliscb",
         "maxSelect": 1,
@@ -1461,6 +1546,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "o3hkcq30y3a4hut",
+        "help": "",
         "hidden": false,
         "id": "48hxzjpi",
         "maxSelect": 2147483647,
@@ -1474,6 +1560,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "o3hkcq30y3a4hut",
+        "help": "",
         "hidden": false,
         "id": "36nar7nj",
         "maxSelect": 1,
@@ -1487,6 +1574,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "izmavk9t",
         "maxSelect": 1,
@@ -1498,6 +1586,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3946532403",
         "name": "deleted",
@@ -1507,6 +1596,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3844597223",
         "name": "pinned",
@@ -1518,6 +1608,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1237995133",
         "maxSelect": 999,
@@ -1529,6 +1620,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number958785764",
         "max": null,
@@ -1561,6 +1653,7 @@
         "type": "autodate"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1002749145",
         "maxSelect": 1,
@@ -1573,6 +1666,17 @@
           "normal",
           "changelog"
         ]
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json1733366141",
+        "maxSize": 2000,
+        "name": "anchor",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
       }
     ],
     "id": "o3hkcq30y3a4hut",
@@ -1590,6 +1694,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -1605,6 +1710,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -1618,6 +1724,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -1630,6 +1737,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1997877400",
         "max": 100000,
@@ -1643,6 +1751,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3458754147",
         "maxSize": 200000,
@@ -1654,6 +1763,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text724990059",
         "max": 200,
@@ -1668,6 +1778,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text18589324",
         "max": 5000,
@@ -1700,6 +1811,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -1714,6 +1826,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2560465762",
         "max": 0,
@@ -1728,6 +1841,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2176013344",
         "max": 0,
@@ -1742,6 +1856,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2776776943",
         "max": 0,
@@ -1755,6 +1870,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select2744374011",
         "maxSelect": 1,
@@ -1787,6 +1903,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text724990059",
         "max": 0,
@@ -1801,6 +1918,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3182418120",
         "max": 0,
@@ -1815,6 +1933,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2363381545",
         "max": 0,
@@ -1829,6 +1948,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1574812785",
         "max": 0,
@@ -1842,6 +1962,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number3217549156",
         "max": null,
@@ -1855,6 +1976,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text877317344",
         "max": 0,
@@ -1868,6 +1990,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json2918445923",
         "maxSize": 2000000,
@@ -1878,6 +2001,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date577080199",
         "max": "",
@@ -1890,6 +2014,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1906068657",
         "max": 0,
@@ -1905,6 +2030,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -1918,6 +2044,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "pbc_1378219524",
+        "help": "",
         "hidden": false,
         "id": "relation2995741074",
         "maxSelect": 1,
@@ -1929,6 +2056,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date3882452845",
         "max": "",
@@ -1960,6 +2088,7 @@
         "type": "autodate"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file3309110367",
         "maxSelect": 1,
@@ -1981,6 +2110,7 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file3135176583",
         "maxSelect": 300,
@@ -2002,9 +2132,10 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file1950770516",
-        "maxSelect": 99,
+        "maxSelect": 300,
         "maxSize": 5242880,
         "mimeTypes": [],
         "name": "cyoa_pages_preview",
@@ -2017,6 +2148,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1620012222",
         "max": 20000,
@@ -2030,6 +2162,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1186731431",
         "maxSelect": 1,
@@ -2045,6 +2178,7 @@
       },
       {
         "convertURLs": false,
+        "help": "",
         "hidden": false,
         "id": "editor1843675174",
         "maxSize": 0,
@@ -2057,6 +2191,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "ea0bue53xwi3b1w",
+        "help": "",
         "hidden": false,
         "id": "relation2383161937",
         "maxSelect": 2147483647,
@@ -2070,6 +2205,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "4brjhkutwekt5m7",
+        "help": "",
         "hidden": false,
         "id": "relation1874629670",
         "maxSelect": 2147483647,
@@ -2081,6 +2217,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1372365211",
         "name": "nsfw",
@@ -2090,6 +2227,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1172382571",
         "maxSelect": 1,
@@ -2105,6 +2243,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select2305658719",
         "maxSelect": 1,
@@ -2122,6 +2261,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2551916937",
         "max": 0,
@@ -2137,6 +2277,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation4257911251",
         "maxSelect": 1,
@@ -2149,6 +2290,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text936924719",
         "max": 0,
@@ -2163,6 +2305,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": true,
         "id": "text1827739861",
         "max": 20000,
@@ -2178,6 +2321,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1679747138",
         "maxSelect": 1,
@@ -2190,6 +2334,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1595063097",
         "max": 2000,
@@ -2223,6 +2368,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2238,6 +2384,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "6ndbdmmo",
         "maxSelect": 1,
@@ -2251,6 +2398,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "qhorrxyg",
         "maxSelect": 1,
@@ -2262,6 +2410,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "tzwtr8xe",
         "maxSelect": 1,
@@ -2282,6 +2431,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "ua5dpctv",
         "max": null,
@@ -2295,6 +2445,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "1kijkuo3",
         "max": 0,
@@ -2309,6 +2460,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "ttjjkpxh",
         "max": 0,
@@ -2323,6 +2475,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "p5hbzr0l",
         "max": 0,
@@ -2337,6 +2490,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "wlijm3o1",
         "max": 0,
@@ -2385,6 +2539,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2400,6 +2555,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -2413,6 +2569,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation3438408122",
         "maxSelect": 1,
@@ -2424,6 +2581,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select193760810",
         "maxSelect": 1,
@@ -2440,6 +2598,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1204587666",
         "maxSelect": 1,
@@ -2457,6 +2616,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json2750627322",
         "maxSize": 0,
@@ -2467,6 +2627,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json2485088438",
         "maxSize": 0,
@@ -2478,6 +2639,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3485334036",
         "max": 0,
@@ -2519,6 +2681,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2533,6 +2696,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2560465762",
         "max": 0,
@@ -2548,6 +2712,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -2577,6 +2742,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2592,6 +2758,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "lwthhjpq",
         "maxSelect": 1,
@@ -2605,6 +2772,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "4brjhkutwekt5m7",
+        "help": "",
         "hidden": false,
         "id": "3numctgw",
         "maxSelect": 1,
@@ -2616,6 +2784,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "hwirfem9",
         "max": null,
@@ -2628,6 +2797,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "sdl0mshf",
         "maxSize": 2000000,
@@ -2638,6 +2808,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "rsftqxl3",
         "maxSize": 2000000,
@@ -2683,6 +2854,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2698,6 +2870,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -2710,6 +2883,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3571151285",
         "max": 0,
@@ -2724,6 +2898,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text159089901",
         "max": 0,
@@ -2738,6 +2913,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text724990059",
         "max": 0,
@@ -2752,6 +2928,7 @@
       },
       {
         "convertURLs": false,
+        "help": "",
         "hidden": false,
         "id": "editor1843675174",
         "maxSize": 0,
@@ -2762,6 +2939,7 @@
         "type": "editor"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1186731431",
         "maxSelect": 1,
@@ -2777,6 +2955,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1599343023",
         "max": 0,
@@ -2790,6 +2969,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file3135176583",
         "maxSelect": 99,
@@ -2811,6 +2991,7 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file1950770516",
         "maxSelect": 99,
@@ -2825,6 +3006,7 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file3309110367",
         "maxSelect": 1,
@@ -2847,6 +3029,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1620012222",
         "max": 20000,
@@ -2861,6 +3044,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": true,
         "id": "text1827739861",
         "max": 20000,
@@ -2891,6 +3075,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2905,6 +3090,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text590033292",
         "max": 255,
@@ -2918,6 +3104,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2245608546",
         "max": null,
@@ -2957,6 +3144,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -2971,6 +3159,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "lcypgg7b",
         "max": 0,
@@ -2985,6 +3174,7 @@
       },
       {
         "convertURLs": false,
+        "help": "",
         "hidden": false,
         "id": "cu83gesj",
         "maxSize": 0,
@@ -2995,6 +3185,7 @@
         "type": "editor"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "pvjhe7f2",
         "maxSelect": 1,
@@ -3018,6 +3209,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "4brjhkutwekt5m7",
+        "help": "",
         "hidden": false,
         "id": "shwlgjqb",
         "maxSelect": 2147483647,
@@ -3031,6 +3223,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "ea0bue53xwi3b1w",
+        "help": "",
         "hidden": false,
         "id": "fc6zhocv",
         "maxSelect": 2147483647,
@@ -3042,6 +3235,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "7dmc99ij",
         "maxSelect": 1,
@@ -3057,6 +3251,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "hx9oer5s",
         "max": 0,
@@ -3070,6 +3265,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "jdbe5jhg",
         "maxSelect": 300,
@@ -3093,6 +3289,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "7aaffavy",
         "maxSelect": 2147483647,
@@ -3104,6 +3301,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "iwpvxllb",
         "max": null,
@@ -3118,6 +3316,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "o3hkcq30y3a4hut",
+        "help": "",
         "hidden": false,
         "id": "whdfkovg",
         "maxSelect": 2147483647,
@@ -3129,6 +3328,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "slv1cmtc",
         "max": null,
@@ -3143,6 +3343,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "3n4uw9jb",
         "maxSelect": 1,
@@ -3154,6 +3355,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "jewr319i",
         "maxSelect": 300,
@@ -3169,6 +3371,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "rcqfdztx",
         "max": 20000,
@@ -3182,6 +3385,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "hpeoqltl",
         "maxSelect": 99,
@@ -3197,6 +3401,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1020916423",
         "max": 0,
@@ -3210,6 +3415,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date3882452845",
         "max": "",
@@ -3242,6 +3448,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": true,
         "id": "text1827739861",
         "max": 20000,
@@ -3255,6 +3462,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool2287856061",
         "name": "hidden",
@@ -3264,6 +3472,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json4228395561",
         "maxSize": 0,
@@ -3275,6 +3484,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3571151285",
         "max": 0,
@@ -3288,6 +3498,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date949427387",
         "max": "",
@@ -3299,6 +3510,7 @@
         "type": "date"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool415739370",
         "name": "original_release",
@@ -3309,6 +3521,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1595063097",
         "max": 0,
@@ -3323,6 +3536,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2560465762",
         "max": 0,
@@ -3353,6 +3567,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -3368,6 +3583,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -3380,6 +3596,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1579384326",
         "max": 100,
@@ -3394,6 +3611,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": true,
         "id": "text3015464922",
         "max": 64,
@@ -3407,6 +3625,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date846843460",
         "max": "",
@@ -3418,6 +3637,7 @@
         "type": "date"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3181538509",
         "name": "revoked",
@@ -3428,6 +3648,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3978401726",
         "max": 40,
@@ -3442,6 +3663,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text961728715",
         "max": 40,
@@ -3493,6 +3715,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -3508,6 +3731,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -3521,6 +3745,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "pbc_1619317649",
+        "help": "",
         "hidden": false,
         "id": "relation154121870",
         "maxSelect": 1,
@@ -3532,6 +3757,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1002749145",
         "maxSelect": 1,
@@ -3548,6 +3774,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select2063623452",
         "maxSelect": 1,
@@ -3565,6 +3792,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3626513111",
         "maxSize": 100000,
@@ -3575,6 +3803,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json570552902",
         "maxSize": 20000,
@@ -3585,6 +3814,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json325763347",
         "maxSize": 2000000,
@@ -3596,6 +3826,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2403297477",
         "max": 200000,
@@ -3610,6 +3841,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1574812785",
         "max": 2000,
@@ -3661,6 +3893,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -3676,6 +3909,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation3479234172",
         "maxSelect": 1,
@@ -3688,6 +3922,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2560465762",
         "max": 60,
@@ -3702,6 +3937,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text724990059",
         "max": 60,
@@ -3716,6 +3952,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1843675174",
         "max": 0,
@@ -3729,6 +3966,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number3206337475",
         "max": null,
@@ -3741,6 +3979,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number1615430137",
         "max": null,
@@ -3753,6 +3992,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number794489941",
         "max": null,
@@ -3765,6 +4005,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select2063623452",
         "maxSelect": 1,
@@ -3781,6 +4022,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text868192386",
         "max": 0,
@@ -3795,6 +4037,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2498586193",
         "max": 0,
@@ -3809,6 +4052,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3838793595",
         "max": 0,
@@ -3822,6 +4066,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json4251284838",
         "maxSize": 0,
@@ -3869,6 +4114,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -3884,6 +4130,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1148540665",
         "maxSelect": 1,
@@ -3896,6 +4143,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1204587666",
         "max": 64,
@@ -3910,6 +4158,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1181691900",
         "max": 200,
@@ -3925,6 +4174,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -3936,6 +4186,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3627769262",
         "maxSize": 0,
@@ -3946,6 +4197,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json2302955073",
         "maxSize": 0,
@@ -3956,6 +4208,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3037078019",
         "name": "reversible",
@@ -3966,6 +4219,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3485334036",
         "max": 2000,
@@ -3980,6 +4234,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2783163181",
         "max": 64,
@@ -4023,6 +4278,117 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1002749145",
+        "max": 20,
+        "min": 0,
+        "name": "kind",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1181691900",
+        "max": 64,
+        "min": 0,
+        "name": "target",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation3182418120",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "author",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text999008199",
+        "max": 4000,
+        "min": 0,
+        "name": "text",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1675470231",
+    "indexes": [
+      "CREATE INDEX `idx_mod_notes_target` ON `mod_notes` (`kind`, `target`, `created`)"
+    ],
+    "listRule": null,
+    "name": "mod_notes",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4038,6 +4404,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -4049,6 +4416,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json2099419569",
         "maxSize": 4000,
@@ -4060,6 +4428,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3485334036",
         "max": 500,
@@ -4110,6 +4479,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4125,6 +4495,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "o3hkcq30y3a4hut",
+        "help": "",
         "hidden": false,
         "id": "relation2490651244",
         "maxSelect": 1,
@@ -4138,6 +4509,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -4151,6 +4523,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1820765950",
         "maxSelect": 1,
@@ -4162,6 +4535,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1002749145",
         "maxSelect": 1,
@@ -4183,6 +4557,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select2063623452",
         "maxSelect": 1,
@@ -4201,6 +4576,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2090728460",
         "maxSelect": 1,
@@ -4213,6 +4589,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text591227871",
         "max": 0,
@@ -4248,6 +4625,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1475027449",
         "maxSelect": 1,
@@ -4259,6 +4637,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date41356935",
         "max": "",
@@ -4285,6 +4664,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4300,6 +4680,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1745156937",
         "maxSelect": 1,
@@ -4311,6 +4692,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select2363381545",
         "maxSelect": 1,
@@ -4332,6 +4714,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1148540665",
         "maxSelect": 1,
@@ -4345,6 +4728,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "o3hkcq30y3a4hut",
+        "help": "",
         "hidden": false,
         "id": "relation2490651244",
         "maxSelect": 1,
@@ -4358,6 +4742,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -4369,6 +4754,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool2555855207",
         "name": "read",
@@ -4399,6 +4785,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text4290837678",
         "max": 0,
@@ -4413,6 +4800,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3951313558",
         "max": 0,
@@ -4441,6 +4829,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4456,6 +4845,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -4469,6 +4859,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation590033292",
         "maxSelect": 1,
@@ -4517,6 +4908,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4530,6 +4922,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1358543748",
         "name": "enabled",
@@ -4539,6 +4932,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number2890280475",
         "max": null,
@@ -4551,6 +4945,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number924465129",
         "max": null,
@@ -4563,6 +4958,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date3989675215",
         "max": "",
@@ -4574,6 +4970,7 @@
         "type": "date"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date3911354293",
         "max": "",
@@ -4587,6 +4984,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1146421256",
         "maxSelect": 1,
@@ -4613,6 +5011,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4628,6 +5027,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -4640,6 +5040,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3292663675",
         "max": 512,
@@ -4654,6 +5055,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3303707132",
         "max": 128,
@@ -4668,6 +5070,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text4175343705",
         "max": 64,
@@ -4682,6 +5085,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text690278018",
         "max": 256,
@@ -4695,6 +5099,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date387460849",
         "max": "",
@@ -4717,6 +5122,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2546616235",
         "max": 16,
@@ -4748,6 +5154,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4763,6 +5170,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -4776,6 +5184,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation3663063936",
         "maxSelect": 1,
@@ -4814,6 +5223,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4829,6 +5239,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -4842,6 +5253,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "pbc_4067345834",
+        "help": "",
         "hidden": false,
         "id": "relation2734263879",
         "maxSelect": 1,
@@ -4854,6 +5266,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2546616235",
         "max": 16,
@@ -4905,6 +5318,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -4919,6 +5333,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2560465762",
         "max": 32,
@@ -4933,6 +5348,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text724990059",
         "max": 100,
@@ -4947,6 +5363,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1843675174",
         "max": 200,
@@ -4960,6 +5377,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number1361375778",
         "max": null,
@@ -4972,6 +5390,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1358543748",
         "name": "enabled",
@@ -4981,6 +5400,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3292153625",
         "name": "is_private",
@@ -4992,6 +5412,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation1168167679",
         "maxSelect": 2147483647,
@@ -5004,6 +5425,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1833594592",
         "max": 32,
@@ -5037,6 +5459,7 @@
         "type": "autodate"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool2130196376",
         "name": "is_dm",
@@ -5048,6 +5471,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation3479234172",
         "maxSelect": 1,
@@ -5059,6 +5483,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1874629670",
         "maxSelect": 3,
@@ -5078,6 +5503,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation753416581",
         "maxSelect": 2147483647,
@@ -5090,6 +5516,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1262276210",
         "max": 4000,
@@ -5103,6 +5530,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file2118579253",
         "maxSelect": 1,
@@ -5122,6 +5550,7 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file1304645084",
         "maxSelect": 5,
@@ -5141,6 +5570,7 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json1230295357",
         "maxSize": 65536,
@@ -5152,6 +5582,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3273139664",
         "max": 24,
@@ -5166,6 +5597,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2616545560",
         "max": 64,
@@ -5181,6 +5613,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": true,
         "id": "relation4113099311",
         "maxSelect": 1,
@@ -5209,6 +5642,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -5223,6 +5657,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text999008199",
         "max": 1500,
@@ -5238,6 +5673,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -5250,6 +5686,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text2616545560",
         "max": 32,
@@ -5263,6 +5700,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "select1002749145",
         "maxSelect": 1,
@@ -5277,6 +5715,7 @@
         ]
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json1001261735",
         "maxSize": 0,
@@ -5307,6 +5746,7 @@
         "type": "autodate"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json4255696608",
         "maxSize": 0,
@@ -5319,6 +5759,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "pbc_4067345834",
+        "help": "",
         "hidden": false,
         "id": "relation2734263879",
         "maxSelect": 1,
@@ -5331,6 +5772,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": true,
         "id": "text3259797097",
         "max": 128,
@@ -5346,6 +5788,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": true,
         "id": "relation4113099311",
         "maxSelect": 1,
@@ -5357,6 +5800,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "file3309110367",
         "maxSelect": 1,
@@ -5380,6 +5824,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text488824012",
         "max": 32,
@@ -5393,6 +5838,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3844597223",
         "name": "pinned",
@@ -5402,6 +5848,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3268062305",
         "name": "edited",
@@ -5411,6 +5858,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json947093427",
         "maxSize": 0,
@@ -5422,6 +5870,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text3273139664",
         "max": 24,
@@ -5454,6 +5903,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -5469,6 +5919,7 @@
       {
         "cascadeDelete": true,
         "collectionId": "_pb_users_auth_",
+        "help": "",
         "hidden": false,
         "id": "relation2375276105",
         "maxSelect": 1,
@@ -5480,6 +5931,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json18589324",
         "maxSize": 131072,
@@ -5490,6 +5942,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json1058007424",
         "maxSize": 8192,
@@ -5500,6 +5953,7 @@
         "type": "json"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "json3359665329",
         "maxSize": 65536,
@@ -5547,6 +6001,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -5561,6 +6016,119 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2776314621",
+        "max": 64,
+        "min": 0,
+        "name": "bundle",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text822707298",
+        "max": 16,
+        "min": 0,
+        "name": "lang",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text617780269",
+        "max": 16,
+        "min": 0,
+        "name": "para",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json3794507318",
+        "maxSize": 8192,
+        "name": "patch",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3182418120",
+        "max": 32,
+        "min": 0,
+        "name": "author",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_432863051",
+    "indexes": [
+      "CREATE INDEX `idx_static_edits_bundle` ON `static_overlay_edits` (bundle, created)"
+    ],
+    "listRule": null,
+    "name": "static_overlay_edits",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "ulzdyp0f",
         "max": 0,
@@ -5574,6 +6142,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "9romakvk",
         "name": "allow_new_tags",
@@ -5583,6 +6152,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "kii9lggd",
         "max": null,
@@ -5595,6 +6165,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "uawe6txk",
         "max": null,
@@ -5609,6 +6180,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "4brjhkutwekt5m7",
+        "help": "",
         "hidden": false,
         "id": "mzfrcapf",
         "maxSelect": 2147483647,
@@ -5621,6 +6193,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "qdjksddu",
         "max": 0,
@@ -5669,6 +6242,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -5683,6 +6257,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "o3suyurp",
         "max": 0,
@@ -5697,6 +6272,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "rlgfvc4b",
         "max": 0,
@@ -5731,6 +6307,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1595063097",
         "max": 0,
@@ -5752,6 +6329,1042 @@
     "type": "base",
     "updateRule": null,
     "viewRule": ""
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text800313582",
+        "max": 48,
+        "min": 0,
+        "name": "project",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3703245907",
+        "max": 200,
+        "min": 0,
+        "name": "unit",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2167791130",
+        "max": 20,
+        "min": 0,
+        "name": "edit",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select1002749145",
+        "maxSelect": 1,
+        "name": "kind",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "comment",
+          "wish",
+          "image_text",
+          "layout",
+          "unmatched"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text999008199",
+        "max": 4000,
+        "min": 0,
+        "name": "text",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation3182418120",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "author",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "bool3084178383",
+        "name": "resolved",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_2959483304",
+    "indexes": [
+      "CREATE INDEX `idx_tr_comments_project` ON `tr_comments` (`project`, `updated`)",
+      "CREATE INDEX `idx_tr_comments_unit` ON `tr_comments` (`project`, `unit`)"
+    ],
+    "listRule": null,
+    "name": "tr_comments",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text800313582",
+        "max": 48,
+        "min": 0,
+        "name": "project",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3703245907",
+        "max": 200,
+        "min": 0,
+        "name": "unit",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text999008199",
+        "max": 60000,
+        "min": 0,
+        "name": "text",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1001949196",
+        "max": 2000,
+        "min": 0,
+        "name": "reason",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation3182418120",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "author",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select2063623452",
+        "maxSelect": 1,
+        "name": "status",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "open",
+          "accepted",
+          "rejected",
+          "reverted",
+          "superseded"
+        ]
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select1602912115",
+        "maxSelect": 1,
+        "name": "source",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "human",
+          "quick",
+          "pack",
+          "bulk",
+          "llm"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2547932707",
+        "max": 40,
+        "min": 0,
+        "name": "pack",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json1368095439",
+        "maxSize": 200000,
+        "name": "votes",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number848901969",
+        "max": null,
+        "min": null,
+        "name": "score",
+        "onlyInt": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation37346028",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "decided_by",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date1470494098",
+        "max": "",
+        "min": "",
+        "name": "decided_at",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3168962645",
+        "max": 60000,
+        "min": 0,
+        "name": "prev",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_2878773128",
+    "indexes": [
+      "CREATE INDEX `idx_tr_edits_unit` ON `tr_edits` (`project`, `unit`)",
+      "CREATE INDEX `idx_tr_edits_status` ON `tr_edits` (`project`, `status`)",
+      "CREATE INDEX `idx_tr_edits_updated` ON `tr_edits` (`project`, `updated`)"
+    ],
+    "listRule": null,
+    "name": "tr_edits",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text800313582",
+        "max": 48,
+        "min": 0,
+        "name": "project",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select1002749145",
+        "maxSelect": 1,
+        "name": "kind",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "term",
+          "point",
+          "id"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1615078541",
+        "max": 500,
+        "min": 0,
+        "name": "src",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3823445502",
+        "max": 500,
+        "min": 0,
+        "name": "dst",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text667262234",
+        "max": 500,
+        "min": 0,
+        "name": "wrong",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3485334036",
+        "max": 1000,
+        "min": 0,
+        "name": "note",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation3182418120",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "author",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1602075841",
+    "indexes": [
+      "CREATE INDEX `idx_tr_glossary_project` ON `tr_glossary` (`project`)"
+    ],
+    "listRule": null,
+    "name": "tr_glossary",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation2375276105",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "user",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select1466534506",
+        "maxSelect": 1,
+        "name": "role",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "member",
+          "trusted",
+          "coordinator"
+        ]
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json3095643899",
+        "maxSize": 2000,
+        "name": "langs",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1745320636",
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_tr_members_user` ON `tr_members` (`user`)"
+    ],
+    "listRule": null,
+    "name": "tr_members",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text800313582",
+        "max": 48,
+        "min": 0,
+        "name": "project",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation2375276105",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "user",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json2756839960",
+        "maxSize": 2000000,
+        "name": "seen",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date898912840",
+        "max": "",
+        "min": "",
+        "name": "signed_at",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_3455665604",
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_tr_progress_pu` ON `tr_progress` (`project`, `user`)"
+    ],
+    "listRule": null,
+    "name": "tr_progress",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2324736937",
+        "max": 48,
+        "min": 0,
+        "name": "key",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text724990059",
+        "max": 300,
+        "min": 0,
+        "name": "title",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select1002749145",
+        "maxSelect": 1,
+        "name": "kind",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "icc",
+          "static"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text409269896",
+        "max": 16,
+        "min": 0,
+        "name": "src_lang",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text3602839341",
+        "max": 16,
+        "min": 0,
+        "name": "dst_lang",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select2063623452",
+        "maxSelect": 1,
+        "name": "status",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "draft",
+          "active",
+          "frozen",
+          "published",
+          "archived"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1532651968",
+        "max": 10,
+        "min": 0,
+        "name": "week",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date3074913522",
+        "max": "",
+        "min": "",
+        "name": "deadline",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text590033292",
+        "max": 20,
+        "min": 0,
+        "name": "game",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text710391137",
+        "max": 500,
+        "min": 0,
+        "name": "play_url",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1074507369",
+        "max": 64,
+        "min": 0,
+        "name": "static_key",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1704850090",
+        "max": 120,
+        "min": 0,
+        "name": "chat",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text18589324",
+        "max": 5000,
+        "min": 0,
+        "name": "notes",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2367009555",
+        "max": 120,
+        "min": 0,
+        "name": "source_file",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text452786400",
+        "max": 120,
+        "min": 0,
+        "name": "base_file",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json1092079998",
+        "maxSize": 20000,
+        "name": "credits",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_3010135078",
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_tr_projects_key` ON `tr_projects` (`key`)",
+      "CREATE INDEX `idx_tr_projects_status` ON `tr_projects` (`status`)"
+    ],
+    "listRule": null,
+    "name": "tr_projects",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
   },
   {
     "authAlert": {
@@ -5777,6 +7390,7 @@
     "fields": [
       {
         "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
         "hidden": false,
         "id": "text3208210256",
         "max": 15,
@@ -5791,6 +7405,7 @@
       },
       {
         "cost": 10,
+        "help": "",
         "hidden": true,
         "id": "password901924565",
         "max": 0,
@@ -5804,6 +7419,7 @@
       },
       {
         "autogeneratePattern": "[a-zA-Z0-9_]{50}",
+        "help": "",
         "hidden": true,
         "id": "text2504183744",
         "max": 60,
@@ -5818,6 +7434,7 @@
       },
       {
         "exceptDomains": null,
+        "help": "",
         "hidden": false,
         "id": "email3885137012",
         "name": "email",
@@ -5828,6 +7445,7 @@
         "type": "email"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool1547992806",
         "name": "emailVisibility",
@@ -5837,6 +7455,7 @@
         "type": "bool"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool256245529",
         "name": "verified",
@@ -5847,6 +7466,7 @@
       },
       {
         "autogeneratePattern": "users[0-9]{6}",
+        "help": "",
         "hidden": false,
         "id": "text4166911607",
         "max": 60,
@@ -5861,6 +7481,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "users_name",
         "max": 0,
@@ -5874,6 +7495,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "users_avatar",
         "maxSelect": 1,
@@ -5894,6 +7516,7 @@
         "type": "file"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bzgjqalm",
         "name": "isModerator",
@@ -5905,6 +7528,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "4brjhkutwekt5m7",
+        "help": "",
         "hidden": false,
         "id": "y6jym4xj",
         "maxSelect": 2147483647,
@@ -5916,6 +7540,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "pkh9lqgp",
         "name": "blocked_tags_customized",
@@ -5926,6 +7551,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text617659787",
         "max": 60,
@@ -5939,6 +7565,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number3700785233",
         "max": null,
@@ -5951,6 +7578,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number3207849934",
         "max": null,
@@ -5963,6 +7591,7 @@
         "type": "number"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "number1122078364",
         "max": null,
@@ -5976,6 +7605,7 @@
       },
       {
         "autogeneratePattern": "",
+        "help": "",
         "hidden": false,
         "id": "text1622587052",
         "max": 0,
@@ -5989,6 +7619,7 @@
         "type": "text"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool3624639942",
         "name": "is_reserved",
@@ -6000,6 +7631,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "5kxdvx071c10s2t",
+        "help": "",
         "hidden": false,
         "id": "relation1214409421",
         "maxSelect": 999,
@@ -6011,6 +7643,7 @@
         "type": "relation"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "date1280574662",
         "max": "",
@@ -6022,6 +7655,7 @@
         "type": "date"
       },
       {
+        "help": "",
         "hidden": false,
         "id": "bool4018265756",
         "name": "chat_hidden",
@@ -6053,6 +7687,7 @@
       {
         "cascadeDelete": false,
         "collectionId": "ea0bue53xwi3b1w",
+        "help": "",
         "hidden": false,
         "id": "relation937312935",
         "maxSelect": 2147483647,
@@ -6126,5 +7761,221 @@
       "duration": 604800
     },
     "viewRule": ""
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1002749145",
+        "max": 40,
+        "min": 0,
+        "name": "kind",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select2063623452",
+        "maxSelect": 1,
+        "name": "status",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "draft",
+          "queued",
+          "running",
+          "done",
+          "failed",
+          "cancelled"
+        ]
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json1110206997",
+        "maxSize": 1048576,
+        "name": "payload",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json325763347",
+        "maxSize": 1048576,
+        "name": "result",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text570552902",
+        "max": 500,
+        "min": 0,
+        "name": "progress",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1574812785",
+        "max": 4000,
+        "min": 0,
+        "name": "error",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2679291746",
+        "max": 40,
+        "min": 0,
+        "name": "worker",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number3217549156",
+        "max": null,
+        "min": 0,
+        "name": "attempts",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number3470954935",
+        "max": null,
+        "min": 0,
+        "name": "max_attempts",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date35549773",
+        "max": "",
+        "min": "",
+        "name": "lease_until",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date2790239036",
+        "max": "",
+        "min": "",
+        "name": "finished",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation3725765462",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "created_by",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_2477258976",
+    "indexes": [
+      "CREATE INDEX `idx_worker_jobs_status` ON `worker_jobs` (`status`, `kind`, `created`)"
+    ],
+    "listRule": null,
+    "name": "worker_jobs",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
   }
 ]

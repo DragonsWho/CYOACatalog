@@ -125,8 +125,10 @@ func chatMarkRead(app core.App, uid string, messages map[string]string) error {
 				reads[ch] = at
 				changed = true
 			}
+			// Rows whose message was deleted can never be read by cursor; clear them with the room.
 			_, err = tx.DB().NewQuery(`UPDATE notifications SET read=1 WHERE recipient={:u} AND shout_channel={:ch} AND read=0
-    AND shout_message IN (SELECT id FROM shoutbox_messages WHERE channel={:ch} AND created <= {:created})`).Bind(dbx.Params{"u": uid, "ch": ch, "created": msg.GetString("created")}).Execute()
+    AND (shout_message IN (SELECT id FROM shoutbox_messages WHERE channel={:ch} AND created <= {:created})
+    OR shout_message NOT IN (SELECT id FROM shoutbox_messages))`).Bind(dbx.Params{"u": uid, "ch": ch, "created": msg.GetString("created")}).Execute()
 			if err != nil {
 				return err
 			}
@@ -192,6 +194,15 @@ func registerChatAttention(app *pocketbase.PocketBase, g *router.RouterGroup[*co
 			app.Logger().Error("chat read schema", "error", err)
 		}
 	}
+	// A deleted message can't be reached by a read cursor, so its unread notification row would pin
+	// the bell forever. Covers every delete path (own, moderator, retention).
+	app.OnRecordAfterDeleteSuccess(shoutboxCol).BindFunc(func(e *core.RecordEvent) error {
+		if _, err := e.App.DB().NewQuery(`UPDATE notifications SET read=1 WHERE shout_message={:id} AND read=0`).
+			Bind(dbx.Params{"id": e.Record.Id}).Execute(); err != nil {
+			e.App.Logger().Warn("chat attention: clear deleted message notifications", "error", err)
+		}
+		return e.Next()
+	})
 	g.GET("/attention", func(c *core.RequestEvent) error {
 		out, err := chatAttention(app, c.Auth.Id)
 		if err != nil {

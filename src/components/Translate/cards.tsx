@@ -1,0 +1,222 @@
+// Suggestion and comment cards, shared by the unit panel and the wall.
+
+import { useContext, useState } from 'react';
+import { Box, Button, Chip, IconButton, Link, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import ThumbUpAltOutlinedIcon from '@mui/icons-material/ThumbUpAltOutlined';
+import ThumbDownAltOutlinedIcon from '@mui/icons-material/ThumbDownAltOutlined';
+import ThumbUpAltIcon from '@mui/icons-material/ThumbUpAlt';
+import ThumbDownAltIcon from '@mui/icons-material/ThumbDownAlt';
+import CheckIcon from '@mui/icons-material/Check';
+import CloseIcon from '@mui/icons-material/Close';
+import UndoIcon from '@mui/icons-material/Undo';
+import ReplyIcon from '@mui/icons-material/Reply';
+import { AuthContext } from '../../pocketbase/pocketbase';
+import { ApiError, Comment, CommentKind, Edit, trApi } from './api';
+import { Diff } from './diff';
+import { useDesk } from './deskContext';
+import { useT } from './i18n';
+import { readable } from './text';
+import { KIND_ICON, LlmIcon } from './icons';
+
+export function timeAgo(ts: string): string {
+  const t = Date.parse(ts.replace(' ', 'T'));
+  if (Number.isNaN(t)) return '';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+const STATUS_COLOR: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info'> = {
+  open: 'info', accepted: 'success', rejected: 'default', reverted: 'warning', superseded: 'default',
+};
+
+export function useStatusLabel() {
+  const t = useT();
+  return (s: string) => ({
+    open: t('open', '투표 중'), accepted: t('applied', '반영됨'), rejected: t('rejected', '거절됨'),
+    reverted: t('reverted', '되돌림'), superseded: t('replaced', '교체됨'),
+  } as Record<string, string>)[s] ?? s;
+}
+
+export function authorLabel(author: string, source?: string): string {
+  if (author) return author;
+  if (source === 'pack' || source === 'llm') return 'LLM';
+  return 'coordinator';
+}
+
+export function UnitRef({ u }: { u: string }) {
+  const d = useDesk();
+  const unit = d.unitById.get(u);
+  return (
+    <Link component="button" variant="caption" onClick={() => d.openUnit(u)} sx={{ textAlign: 'left', display: 'block', color: 'text.secondary' }}>
+      {unit?.ctx ? `${unit.ctx} · ` : ''}{readable(unit?.src ?? u).slice(0, 90)}
+    </Link>
+  );
+}
+
+export function EditCard({ e, showUnit, onChanged }: { e: Edit; showUnit?: boolean; onChanged?: () => void }) {
+  const t = useT();
+  const d = useDesk();
+  const { user } = useContext(AuthContext);
+  const statusLabel = useStatusLabel();
+  const [busy, setBusy] = useState(false);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const mine = !!user && e.author_id === user.id;
+  const before = e.status === 'open' ? (d.current(e.u) || d.unitById.get(e.u)?.src || '') : e.prev;
+
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (ok) d.toast(ok, 'success');
+      onChanged?.();
+      d.refresh();
+    } catch (err) {
+      d.toast(err instanceof ApiError ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const vote = (v: -1 | 0 | 1) => act(() => trApi.vote(e.id, e.my === v ? 0 : v));
+
+  return (
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1, opacity: e.status === 'superseded' || e.status === 'rejected' ? 0.65 : 1 }}>
+      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 0.5 }}>
+        {!e.author && (e.source === 'pack' || e.source === 'llm') && <LlmIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
+        <Typography variant="caption" sx={{ fontWeight: 700 }}>{authorLabel(e.author, e.source)}</Typography>
+        {e.source !== 'human' && <Chip size="small" variant="outlined" label={e.source} sx={{ height: 18, fontSize: 10 }} />}
+        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{timeAgo(e.created)}</Typography>
+        <Chip size="small" color={STATUS_COLOR[e.status]} label={statusLabel(e.status)} sx={{ height: 20, fontSize: 11 }} />
+      </Stack>
+      {showUnit && <UnitRef u={e.u} />}
+      <Box sx={{ my: 0.5 }}><Diff before={before} after={e.text} /></Box>
+      {e.reason && <Typography variant="body2" sx={{ fontStyle: 'italic', color: 'text.secondary', whiteSpace: 'pre-wrap' }}>“{e.reason}”</Typography>}
+      {e.status === 'accepted' && e.decided_at && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+          {e.decided_by ? t(`applied by ${e.decided_by}`, `${e.decided_by} 님이 반영`) : t('applied by votes', '투표로 반영')} · {timeAgo(e.decided_at)}
+        </Typography>
+      )}
+      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.5 }}>
+        {e.status === 'open' && (
+          <>
+            <Tooltip title={mine ? t("Can't vote for your own", '자기 제안에는 투표할 수 없어요') : t('Good', '좋아요')}>
+              <span>
+                <IconButton size="small" disabled={busy || mine || !d.canWrite} onClick={() => vote(1)} color={e.my === 1 ? 'success' : 'default'}>
+                  {e.my === 1 ? <ThumbUpAltIcon fontSize="inherit" /> : <ThumbUpAltOutlinedIcon fontSize="inherit" />}
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Typography variant="caption">{e.up}</Typography>
+            <Tooltip title={t('Worse than now', '지금보다 별로예요')}>
+              <span>
+                <IconButton size="small" disabled={busy || mine || !d.canWrite} onClick={() => vote(-1)} color={e.my === -1 ? 'error' : 'default'}>
+                  {e.my === -1 ? <ThumbDownAltIcon fontSize="inherit" /> : <ThumbDownAltOutlinedIcon fontSize="inherit" />}
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Typography variant="caption">{e.down}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
+              {e.score}/{d.st.votes_to_accept}
+            </Typography>
+          </>
+        )}
+        <Box sx={{ flex: 1 }} />
+        {d.canWrite && (
+          <Tooltip title={t('Reply', '답글')}>
+            <IconButton size="small" onClick={() => setReplyOpen((v) => !v)}><ReplyIcon fontSize="inherit" /></IconButton>
+          </Tooltip>
+        )}
+        {e.status === 'open' && mine && !d.canModerate && (
+          <Button size="small" disabled={busy} onClick={() => act(() => trApi.editAction(e.id, 'reject'), t('Withdrawn', '철회했어요'))}>
+            {t('Withdraw', '철회')}
+          </Button>
+        )}
+        {d.canModerate && e.status !== 'accepted' && (
+          <Tooltip title={t('Apply now', '바로 반영')}>
+            <span><IconButton size="small" color="success" disabled={busy} onClick={() => act(() => trApi.editAction(e.id, 'apply'), t('Applied', '반영했어요'))}><CheckIcon fontSize="inherit" /></IconButton></span>
+          </Tooltip>
+        )}
+        {d.canModerate && e.status === 'open' && (
+          <Tooltip title={t('Reject', '거절')}>
+            <span><IconButton size="small" disabled={busy} onClick={() => act(() => trApi.editAction(e.id, 'reject'))}><CloseIcon fontSize="inherit" /></IconButton></span>
+          </Tooltip>
+        )}
+        {d.canModerate && e.status === 'accepted' && (
+          <Tooltip title={t('Revert', '되돌리기')}>
+            <span><IconButton size="small" disabled={busy} onClick={() => act(() => trApi.editAction(e.id, 'revert'), t('Reverted', '되돌렸어요'))}><UndoIcon fontSize="inherit" /></IconButton></span>
+          </Tooltip>
+        )}
+      </Stack>
+      {replyOpen && (
+        <CommentBox
+          placeholder={t('Why better / worse? Other ideas?', '왜 좋은지/별로인지, 다른 의견은?')}
+          onSend={(text) => act(() => trApi.comment(d.key, { edit: e.id, text }).then(() => setReplyOpen(false)))}
+        />
+      )}
+    </Box>
+  );
+}
+
+const KIND_LABEL: Record<CommentKind, [string, string]> = {
+  comment: ['comment', '댓글'],
+  wish: ['wish', '요청'],
+  image_text: ['text in image', '그림 속 글자'],
+  layout: ['layout', '레이아웃'],
+  unmatched: ['not found', '못 찾음'],
+};
+
+export function CommentCard({ c, showUnit, onChanged }: { c: Comment; showUnit?: boolean; onChanged?: () => void }) {
+  const t = useT();
+  const d = useDesk();
+  const { user } = useContext(AuthContext);
+  const mine = !!user && c.author_id === user.id;
+  const [en, ko] = KIND_LABEL[c.kind] ?? KIND_LABEL.comment;
+  const KindIcon = KIND_ICON[c.kind] ?? KIND_ICON.comment;
+  const act = async (a: 'resolve' | 'reopen' | 'delete') => {
+    try { await trApi.commentAction(c.id, a); onChanged?.(); d.refresh(); } catch (err) { d.toast(String((err as Error).message), 'error'); }
+  };
+  return (
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1, opacity: c.resolved ? 0.6 : 1 }}>
+      <Stack direction="row" spacing={0.75} alignItems="center">
+        <Typography variant="caption" sx={{ fontWeight: 700 }}>{c.author || 'coordinator'}</Typography>
+        {c.kind !== 'comment' && <Chip size="small" icon={<KindIcon sx={{ fontSize: 12 }} />} label={t(en, ko)} sx={{ height: 18, fontSize: 10 }} />}
+        {c.edit && <Chip size="small" variant="outlined" label={t('on a suggestion', '제안에 대한 답글')} sx={{ height: 18, fontSize: 10 }} />}
+        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{timeAgo(c.created)}</Typography>
+        {c.resolved && <Chip size="small" color="success" label={t('done', '처리됨')} sx={{ height: 18, fontSize: 10 }} />}
+      </Stack>
+      {showUnit && c.u && <UnitRef u={c.u} />}
+      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.5 }}>{c.text}</Typography>
+      {(mine || d.canModerate) && (
+        <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
+          {c.kind !== 'comment' && (
+            <Button size="small" onClick={() => act(c.resolved ? 'reopen' : 'resolve')}>{c.resolved ? t('Reopen', '다시 열기') : t('Mark done', '처리됨')}</Button>
+          )}
+          {(mine || d.role === 'coordinator') && <Button size="small" color="inherit" onClick={() => act('delete')}>{t('Delete', '삭제')}</Button>}
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+export function CommentBox({ onSend, placeholder, minRows = 1 }: { onSend: (text: string) => Promise<unknown> | void; placeholder: string; minRows?: number }) {
+  const t = useT();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try { await onSend(text.trim()); setText(''); } finally { setBusy(false); }
+  };
+  return (
+    <Stack direction="row" spacing={1} alignItems="flex-end" sx={{ mt: 1 }}>
+      <TextField
+        size="small" fullWidth multiline minRows={minRows} maxRows={8} value={text} placeholder={placeholder}
+        onChange={(e) => setText(e.target.value)} inputProps={{ maxLength: 4000 }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); }}
+      />
+      <Button variant="contained" size="small" disabled={busy || !text.trim()} onClick={send}>{t('Send', '보내기')}</Button>
+    </Stack>
+  );
+}

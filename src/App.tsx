@@ -38,6 +38,7 @@ const SuggestionsPanel = lazy(() => import('./components/ModeratorPanel/Suggesti
 const CheatPage = lazy(() => import('./components/Cheat/CheatPage'));
 const ChatPage = lazy(() => import('./components/Chat/ChatPage'));
 const EmojiLab = lazy(() => import('./components/EmojiLab/EmojiLab'));
+const StaticLab = lazy(() => import('./components/StaticViewer/StaticLab'));
 const HomePage = lazy(() => import('./components/Home/HomePage'));
 const AnnouncementsLog = lazy(() => import('./components/Announcements/AnnouncementsLog'));
 const RoulettePage = lazy(() => import('./components/Roulette/RoulettePage'));
@@ -45,6 +46,8 @@ const RoulettePanel = lazy(() => import('./components/ModeratorPanel/RoulettePan
 const ModAccessPanel = lazy(() => import('./components/ModeratorPanel/ModAccessPanel'));
 const ScreenshotStudio = lazy(() => import('./components/ModeratorPanel/ScreenshotStudio'));
 const ModToolsPage = lazy(() => import('./components/ModTools/ModToolsPage'));
+const TranslateHub = lazy(() => import('./components/Translate/TranslateHub'));
+const TranslateDesk = lazy(() => import('./components/Translate/TranslateDesk'));
 
 import {
   AuthContext,
@@ -605,6 +608,12 @@ export default function App() {
                   not linked from any menu.
                 */}
                 <Route path="/emoji-lab" element={<EmojiLab />} />
+                {/* Static viewer v2 stand (tiles, translations, page notes) — wiki static-viewer-v2-spec. */}
+                <Route path="/static-lab" element={<StaticLab />} />
+                <Route path="/static-lab/:key" element={<StaticLab />} />
+                {/* Translation desk for invited proofreaders (tr_desk.go). */}
+                <Route path="/translate" element={<TranslateHub />} />
+                <Route path="/translate/:key" element={<TranslateDesk />} />
                 <Route path="/chat-lab" element={<Navigate to="/chat" replace />} />
                 <Route path="/chat-swipe-lab" element={<Navigate to="/chat" replace />} />
 

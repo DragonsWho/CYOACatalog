@@ -34,7 +34,7 @@ const (
 	shoutCommunityPerPage = 30
 	shoutCommunityPerMax  = 50
 	shoutCommunitySideMax = 12
-	shoutCommunityPinsMax = 10
+	shoutCommunityPinsMax = 5
 
 	// Site-wide pins: 3 (it's a shelf every visitor sees).
 	shoutCommunitySitePinsMax = 3

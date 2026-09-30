@@ -1,0 +1,2193 @@
+// Translation desk (/translate): proofreaders review machine translations of games before they are
+// published as language variants. Spec: wiki/components/translation-desk-spec.md (private repo).
+//
+// A project = one game in one direction (e.g. ko→en). Its text is a list of units built offline by
+// the Harvester (tools/tr_desk): {u, src, keys, ...}; u is the unit id, keys are the places in the
+// game that show this text (ICC: field paths, static: "page.para"). Two files per project live in R2
+// (tr-desk/<key>/, or TR_DESK_DIR on disk for local dev): source.<hash>.json (units) and
+// base.<hash>.json (machine translation, u → text). Everything people do is in PocketBase:
+//
+//	tr_members   desk roles; any signed-in user is added as member on first visit
+//	tr_projects  one row per project (status, week, play URL, file names)
+//	tr_edits     suggested and applied texts; votes; the latest accepted edit of a unit = its text
+//	tr_comments  per unit / per suggestion / wall posts (wishes, "text in image", layout reports)
+//	tr_glossary  terms, point names, ICC ids (ids are renamed only on export)
+//	tr_progress  units each user has seen rendered + "done" sign-off
+//
+// Collections come from pb_scripts/2026-09-29_translation_desk.py; without them the routes answer
+// 503. All rules are null: only these handlers touch the rows.
+//
+// A suggestion is applied when its net score (up − down, author excluded) reaches trVotesToAccept,
+// or at once by a trusted member / coordinator. Reverting marks the edit "reverted"; the unit falls
+// back to the previous accepted edit, else to the base text. Static projects also write the text
+// into static_overlay_edits and re-bake the viewer's edits file, so the static viewer shows it.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+)
+
+const (
+	trR2Prefix        = "tr-desk/"
+	trTextMax         = 60000
+	trReasonMax       = 2000
+	trCommentMax      = 4000
+	trVotesToAccept   = 3
+	trSignoffsToReady = 3
+	trMaxItems        = 300
+	trMaxSourceBytes  = 30 << 20
+	trPBTime          = "2006-01-02 15:04:05.000Z"
+)
+
+const (
+	trRoleMember      = "member"
+	trRoleGuest       = "guest" // signed out: read-only
+	trRoleTrusted     = "trusted"
+	trRoleCoordinator = "coordinator"
+)
+
+var (
+	trKeyRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,46}$`)
+	trLangRe  = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z]{2,4})?$`)
+	trPackRe  = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	trIDRe    = regexp.MustCompile(`^[a-z0-9]{15}$`)
+	trTagRe   = regexp.MustCompile(`<[^>]*>`)
+	trSinceRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{3})?Z$`)
+	trProjMu  sync.Map // project key → *sync.Mutex: votes/apply/seen are read-modify-write
+	trFiles   sync.Map // store rel path → parsed file (immutable: names are content-hashed)
+)
+
+// ---------- store ----------
+
+type trStore interface {
+	get(rel string) ([]byte, error)
+	put(rel string, data []byte) error
+}
+
+type trR2Store struct {
+	client *s3.Client
+	bucket string
+}
+
+func (s trR2Store) get(rel string) ([]byte, error) {
+	obj, err := s.client.GetObject(context.TODO(), &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(trR2Prefix + rel),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer obj.Body.Close()
+	return io.ReadAll(io.LimitReader(obj.Body, trMaxSourceBytes+1))
+}
+
+func (s trR2Store) put(rel string, data []byte) error {
+	_, err := s.client.PutObject(context.TODO(), &s3.PutObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(trR2Prefix + rel),
+		Body: strings.NewReader(string(data)), ContentType: aws.String("application/json"),
+	})
+	return err
+}
+
+type trDirStore struct{ root string }
+
+func (s trDirStore) get(rel string) ([]byte, error) {
+	return os.ReadFile(s.root + "/" + rel)
+}
+
+func (s trDirStore) put(rel string, data []byte) error {
+	p := s.root + "/" + rel
+	if err := os.MkdirAll(p[:strings.LastIndex(p, "/")], 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, data, 0o644)
+}
+
+func newTrStore() trStore {
+	if dir := os.Getenv("TR_DESK_DIR"); dir != "" {
+		log.Printf("tr_desk: files in %s (dev)", dir)
+		return trDirStore{root: strings.TrimRight(dir, "/")}
+	}
+	if hostingR2 == nil || hostingBucket == "" {
+		return nil
+	}
+	return trR2Store{client: hostingR2, bucket: hostingBucket}
+}
+
+// ---------- files ----------
+
+type trUnit struct {
+	U   string `json:"u"`
+	Src string `json:"src"`
+}
+
+type trSource struct {
+	Units []trUnit
+	Index map[string]int
+}
+
+func trLoadSource(store trStore, key, name string) (*trSource, error) {
+	if name == "" {
+		return &trSource{Index: map[string]int{}}, nil
+	}
+	rel := key + "/" + name
+	if v, ok := trFiles.Load(rel); ok {
+		return v.(*trSource), nil
+	}
+	data, err := store.get(rel)
+	if err != nil {
+		return nil, err
+	}
+	src, err := trParseSource(data)
+	if err != nil {
+		return nil, err
+	}
+	trFiles.Store(rel, src)
+	return src, nil
+}
+
+func trParseSource(data []byte) (*trSource, error) {
+	var f struct {
+		Units []trUnit `json:"units"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, errors.New("source: bad json")
+	}
+	if len(f.Units) == 0 || len(f.Units) > 100000 {
+		return nil, errors.New("source: units must be 1..100000")
+	}
+	idx := make(map[string]int, len(f.Units))
+	for i, u := range f.Units {
+		if u.U == "" || len(u.U) > 200 {
+			return nil, fmt.Errorf("source: bad unit id at %d", i)
+		}
+		if _, dup := idx[u.U]; dup {
+			return nil, fmt.Errorf("source: duplicate unit %q", u.U)
+		}
+		idx[u.U] = i
+	}
+	return &trSource{Units: f.Units, Index: idx}, nil
+}
+
+func trLoadBase(store trStore, key, name string) (map[string]string, error) {
+	if name == "" {
+		return map[string]string{}, nil
+	}
+	rel := key + "/" + name
+	if v, ok := trFiles.Load(rel); ok {
+		return v.(map[string]string), nil
+	}
+	data, err := store.get(rel)
+	if err != nil {
+		return nil, err
+	}
+	m, err := trParseBase(data)
+	if err != nil {
+		return nil, err
+	}
+	trFiles.Store(rel, m)
+	return m, nil
+}
+
+// Base file: u → text. null values (untranslated) are dropped.
+func trParseBase(data []byte) (map[string]string, error) {
+	var raw map[string]*string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, errors.New("base: must be an object u → text")
+	}
+	m := make(map[string]string, len(raw))
+	for k, v := range raw {
+		if v != nil {
+			m[k] = *v
+		}
+	}
+	return m, nil
+}
+
+func trHashName(prefix string, data []byte) string {
+	sum := sha1.Sum(data)
+	return prefix + "." + hex.EncodeToString(sum[:])[:10] + ".json"
+}
+
+// ---------- text helpers (mirrored in src/components/Translate/text.ts) ----------
+
+func trScriptRe(lang string) *regexp.Regexp {
+	switch strings.SplitN(lang, "-", 2)[0] {
+	case "ko":
+		return regexp.MustCompile(`[\x{AC00}-\x{D7A3}\x{1100}-\x{11FF}\x{3130}-\x{318F}]`)
+	case "ja":
+		return regexp.MustCompile(`[\x{3040}-\x{30FF}]`)
+	case "zh":
+		return regexp.MustCompile(`[\x{4E00}-\x{9FFF}]`)
+	case "ru", "uk":
+		return regexp.MustCompile(`[\x{0400}-\x{04FF}]`)
+	}
+	return nil
+}
+
+var trLatinRe = regexp.MustCompile(`[A-Za-z]{2,}`)
+
+// Leftover = the text still shows the source language: source-script characters in the translation
+// (ko/ja/zh/ru sources), or, for a Latin source, a text with Latin words and no target script.
+func trLeftover(srcRe, dstRe *regexp.Regexp, src, cur string) bool {
+	plain := trTagRe.ReplaceAllString(cur, " ")
+	if srcRe != nil {
+		return srcRe.MatchString(plain)
+	}
+	if dstRe == nil {
+		return false
+	}
+	srcPlain := trTagRe.ReplaceAllString(src, " ")
+	return trLatinRe.MatchString(srcPlain) && !dstRe.MatchString(plain)
+}
+
+// ---------- context ----------
+
+type trCtx struct {
+	app   core.App
+	store trStore
+}
+
+type trProject struct {
+	rec    *core.Record
+	src    *trSource
+	base   map[string]string
+	srcRe  *regexp.Regexp
+	dstRe  *regexp.Regexp
+	status string
+}
+
+func (p *trProject) key() string { return p.rec.GetString("key") }
+
+func trLock(key string) *sync.Mutex {
+	mu, _ := trProjMu.LoadOrStore(key, &sync.Mutex{})
+	return mu.(*sync.Mutex)
+}
+
+func (c trCtx) ready() bool {
+	for _, n := range []string{"tr_members", "tr_projects", "tr_edits", "tr_comments", "tr_glossary", "tr_progress"} {
+		if _, err := c.app.FindCollectionByNameOrId(n); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (c trCtx) project(key string) (*trProject, error) {
+	if !trKeyRe.MatchString(key) {
+		return nil, errors.New("not found")
+	}
+	rec, err := c.app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key})
+	if err != nil {
+		return nil, errors.New("not found")
+	}
+	src, err := trLoadSource(c.store, key, rec.GetString("source_file"))
+	if err != nil {
+		return nil, fmt.Errorf("source file: %w", err)
+	}
+	base, err := trLoadBase(c.store, key, rec.GetString("base_file"))
+	if err != nil {
+		return nil, fmt.Errorf("base file: %w", err)
+	}
+	return &trProject{
+		rec: rec, src: src, base: base, status: rec.GetString("status"),
+		srcRe: trScriptRe(rec.GetString("src_lang")), dstRe: trScriptRe(rec.GetString("dst_lang")),
+	}, nil
+}
+
+// role: guest (signed out, read-only), member, trusted, coordinator. The desk is open: any signed-in
+// user becomes a member on the first request (row created so coordinators can promote them).
+// Superuser tokens (our automation) act as coordinator.
+func (c trCtx) role(e *core.RequestEvent) string {
+	if e.Auth == nil {
+		return trRoleGuest
+	}
+	if isSuperuser(e) {
+		return trRoleCoordinator
+	}
+	m, err := c.app.FindFirstRecordByFilter("tr_members", "user = {:u}", dbx.Params{"u": e.Auth.Id})
+	if err == nil {
+		return m.GetString("role")
+	}
+	if col, cerr := c.app.FindCollectionByNameOrId("tr_members"); cerr == nil {
+		rec := core.NewRecord(col)
+		rec.Set("user", e.Auth.Id)
+		rec.Set("role", trRoleMember)
+		_ = c.app.Save(rec) // a parallel request may have made it already (unique index)
+	}
+	return trRoleMember
+}
+
+func trCanModerate(role string) bool { return role == trRoleTrusted || role == trRoleCoordinator }
+
+// Members may write while the project is active; trusted/coordinators also on draft/frozen.
+func trCanWrite(role string, p *trProject) bool {
+	if role == "" || role == trRoleGuest {
+		return false
+	}
+	if trCanModerate(role) {
+		return p.status != "archived"
+	}
+	return p.status == "active"
+}
+
+func trCanSee(role string, p *trProject) bool {
+	if role == "" {
+		return false
+	}
+	if p.status == "draft" {
+		return trCanModerate(role)
+	}
+	return true
+}
+
+func trAuthorID(e *core.RequestEvent) string {
+	if e.Auth == nil || isSuperuser(e) {
+		return ""
+	}
+	return e.Auth.Id
+}
+
+func trNames(app core.App, ids map[string]bool) map[string]string {
+	out := map[string]string{}
+	list := make([]string, 0, len(ids))
+	for id := range ids {
+		if id != "" {
+			list = append(list, id)
+		}
+	}
+	if len(list) == 0 {
+		return out
+	}
+	recs, err := app.FindRecordsByIds("users", list)
+	if err != nil {
+		return out
+	}
+	for _, r := range recs {
+		out[r.Id] = r.GetString("username")
+	}
+	return out
+}
+
+func trNow() string { return time.Now().UTC().Format(trPBTime) }
+
+func trRandID(prefix string) string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return prefix + "-" + hex.EncodeToString(b)
+}
+
+// ---------- current text ----------
+
+// Latest accepted edit per unit. Returns u → edit record.
+func (c trCtx) acceptedByUnit(key string, units []string) map[string]*core.Record {
+	filter := "project = {:p} && status = 'accepted'"
+	params := dbx.Params{"p": key}
+	if len(units) > 0 && len(units) <= 200 {
+		parts := make([]string, len(units))
+		for i, u := range units {
+			n := fmt.Sprintf("u%d", i)
+			parts[i] = "unit = {:" + n + "}"
+			params[n] = u
+		}
+		filter += " && (" + strings.Join(parts, " || ") + ")"
+	}
+	rows, err := c.app.FindRecordsByFilter("tr_edits", filter, "decided_at,created", 0, 0, params)
+	out := map[string]*core.Record{}
+	if err != nil {
+		return out
+	}
+	for _, r := range rows {
+		out[r.GetString("unit")] = r
+	}
+	return out
+}
+
+func (p *trProject) baseText(u string) string {
+	return p.base[u]
+}
+
+func (c trCtx) current(p *trProject, u string) string {
+	if r, ok := c.acceptedByUnit(p.key(), []string{u})[u]; ok {
+		return r.GetString("text")
+	}
+	return p.baseText(u)
+}
+
+// ---------- JSON views ----------
+
+func trVotes(r *core.Record) map[string]int {
+	m := map[string]int{}
+	_ = json.Unmarshal([]byte(r.GetString("votes")), &m)
+	return m
+}
+
+func trEditJSON(r *core.Record, names map[string]string, me string) map[string]any {
+	votes := trVotes(r)
+	up, down := 0, 0
+	for _, v := range votes {
+		if v > 0 {
+			up++
+		} else if v < 0 {
+			down++
+		}
+	}
+	return map[string]any{
+		"id": r.Id, "u": r.GetString("unit"), "text": r.GetString("text"), "reason": r.GetString("reason"),
+		"author_id": r.GetString("author"), "author": names[r.GetString("author")],
+		"status": r.GetString("status"), "source": r.GetString("source"), "pack": r.GetString("pack"),
+		"up": up, "down": down, "my": votes[me], "score": int(r.GetFloat("score")),
+		"decided_by": names[r.GetString("decided_by")], "decided_at": r.GetString("decided_at"),
+		"prev": r.GetString("prev"), "created": r.GetString("created"), "updated": r.GetString("updated"),
+	}
+}
+
+func trCommentJSON(r *core.Record, names map[string]string) map[string]any {
+	return map[string]any{
+		"id": r.Id, "u": r.GetString("unit"), "edit": r.GetString("edit"), "kind": r.GetString("kind"),
+		"text": r.GetString("text"), "author_id": r.GetString("author"), "author": names[r.GetString("author")],
+		"resolved": r.GetBool("resolved"), "created": r.GetString("created"), "updated": r.GetString("updated"),
+	}
+}
+
+func trCollectNames(app core.App, edits, comments []*core.Record) map[string]string {
+	ids := map[string]bool{}
+	for _, r := range edits {
+		ids[r.GetString("author")] = true
+		ids[r.GetString("decided_by")] = true
+	}
+	for _, r := range comments {
+		ids[r.GetString("author")] = true
+	}
+	return trNames(app, ids)
+}
+
+func trProjectMeta(r *core.Record) map[string]any {
+	return map[string]any{
+		"key": r.GetString("key"), "title": r.GetString("title"), "kind": r.GetString("kind"),
+		"src_lang": r.GetString("src_lang"), "dst_lang": r.GetString("dst_lang"), "status": r.GetString("status"),
+		"week": r.GetString("week"), "deadline": r.GetString("deadline"), "game": r.GetString("game"),
+		"play_url": r.GetString("play_url"), "static_key": r.GetString("static_key"), "chat": r.GetString("chat"),
+		"notes": r.GetString("notes"), "source_file": r.GetString("source_file"), "base_file": r.GetString("base_file"),
+		"credits": r.Get("credits"), "updated": r.GetString("updated"),
+	}
+}
+
+// ---------- progress ----------
+
+type trProgress struct {
+	Total     int              `json:"total"`
+	Edited    int              `json:"edited"`
+	Leftover  int              `json:"leftover"`
+	Open      int              `json:"open"`
+	Disputed  int              `json:"disputed"`
+	Seen1     int              `json:"seen1"`
+	Seen2     int              `json:"seen2"`
+	Signoffs  []map[string]any `json:"signoffs"`
+	Readers   int              `json:"readers"`
+	Ready     bool             `json:"ready"`
+	NeedSigns int              `json:"need_signoffs"`
+}
+
+type trUnitStat struct {
+	Open     int  `json:"open,omitempty"`
+	Comments int  `json:"comments,omitempty"`
+	Disputed bool `json:"disputed,omitempty"`
+	Seen     int  `json:"seen,omitempty"`
+}
+
+// Disputed unit: two or more open suggestions, or an open one with a down vote.
+func (c trCtx) progress(p *trProject) (trProgress, map[string]*trUnitStat, map[string]string) {
+	key := p.key()
+	stats := map[string]*trUnitStat{}
+	st := func(u string) *trUnitStat {
+		s := stats[u]
+		if s == nil {
+			s = &trUnitStat{}
+			stats[u] = s
+		}
+		return s
+	}
+	accepted := c.acceptedByUnit(key, nil)
+	overrides := make(map[string]string, len(accepted))
+	for u, r := range accepted {
+		overrides[u] = r.GetString("text")
+	}
+	pr := trProgress{Total: len(p.src.Units), NeedSigns: trSignoffsToReady, Signoffs: []map[string]any{}}
+	for _, un := range p.src.Units {
+		cur, ok := overrides[un.U]
+		if ok {
+			pr.Edited++
+		} else {
+			cur = p.baseText(un.U)
+		}
+		if cur == "" {
+			cur = un.Src // untranslated: the game still shows the original
+		}
+		if trLeftover(p.srcRe, p.dstRe, un.Src, cur) {
+			pr.Leftover++
+		}
+	}
+	if open, err := c.app.FindRecordsByFilter("tr_edits", "project = {:p} && status = 'open'", "", 0, 0, dbx.Params{"p": key}); err == nil {
+		pr.Open = len(open)
+		for _, r := range open {
+			s := st(r.GetString("unit"))
+			s.Open++
+			for _, v := range trVotes(r) {
+				if v < 0 {
+					s.Disputed = true
+				}
+			}
+			if s.Open > 1 {
+				s.Disputed = true
+			}
+		}
+	}
+	if cm, err := c.app.FindRecordsByFilter("tr_comments", "project = {:p} && unit != ''", "", 0, 0, dbx.Params{"p": key}); err == nil {
+		for _, r := range cm {
+			st(r.GetString("unit")).Comments++
+		}
+	}
+	for _, s := range stats {
+		if s.Disputed {
+			pr.Disputed++
+		}
+	}
+	signers := map[string]bool{}
+	var signRows []*core.Record
+	if rows, err := c.app.FindRecordsByFilter("tr_progress", "project = {:p}", "", 0, 0, dbx.Params{"p": key}); err == nil {
+		for _, r := range rows {
+			var seen []string
+			_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
+			if len(seen) > 0 {
+				pr.Readers++
+			}
+			for _, u := range seen {
+				if _, ok := p.src.Index[u]; ok {
+					st(u).Seen++
+				}
+			}
+			if r.GetString("signed_at") != "" {
+				signers[r.GetString("user")] = true
+				signRows = append(signRows, r)
+			}
+		}
+	}
+	for _, s := range stats {
+		if s.Seen >= 1 {
+			pr.Seen1++
+		}
+		if s.Seen >= 2 {
+			pr.Seen2++
+		}
+	}
+	names := trNames(c.app, signers)
+	sort.Slice(signRows, func(i, j int) bool { return signRows[i].GetString("signed_at") < signRows[j].GetString("signed_at") })
+	for _, r := range signRows {
+		pr.Signoffs = append(pr.Signoffs, map[string]any{"user": names[r.GetString("user")], "at": r.GetString("signed_at")})
+	}
+	pr.Ready = len(pr.Signoffs) >= trSignoffsToReady && pr.Disputed == 0 && pr.Leftover == 0
+	return pr, stats, overrides
+}
+
+// ---------- apply / revert ----------
+
+// applyEdit makes an open edit the unit's text. Caller holds the project lock.
+func (c trCtx) applyEdit(p *trProject, r *core.Record, by string) error {
+	u := r.GetString("unit")
+	r.Set("prev", c.current(p, u))
+	r.Set("status", "accepted")
+	if by != "" {
+		r.Set("decided_by", by)
+	}
+	r.Set("decided_at", types.NowDateTime())
+	if err := c.app.Save(r); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Static projects mirror the unit text into the static viewer's overlay edits (latest row per
+// para wins; we keep the geometry of the previous row and only swap the text).
+func (c trCtx) syncStatic(p *trProject, units []string, author string) {
+	if p.rec.GetString("kind") != "static" || len(units) == 0 {
+		return
+	}
+	bundle := p.rec.GetString("static_key")
+	lang := p.rec.GetString("dst_lang")
+	store := newStaticStore()
+	col, err := c.app.FindCollectionByNameOrId(staticEditsColl)
+	if bundle == "" || store == nil || err != nil {
+		return
+	}
+	cur := c.acceptedByUnit(p.key(), nil)
+	for _, u := range units {
+		if !staticParaRe.MatchString(u) {
+			continue
+		}
+		patch := map[string]any{}
+		if rows, err := c.app.FindRecordsByFilter(staticEditsColl, "bundle = {:b} && lang = {:l} && para = {:p}",
+			"-created", 1, 0, dbx.Params{"b": bundle, "l": lang, "p": u}); err == nil && len(rows) == 1 {
+			_ = json.Unmarshal([]byte(rows[0].GetString("patch")), &patch)
+			if patch == nil {
+				patch = map[string]any{}
+			}
+		}
+		if a, ok := cur[u]; ok {
+			patch["text"] = a.GetString("text")
+		} else {
+			delete(patch, "text")
+		}
+		rec := core.NewRecord(col)
+		rec.Set("bundle", bundle)
+		rec.Set("lang", lang)
+		rec.Set("para", u)
+		if len(patch) > 0 {
+			rec.Set("patch", patch)
+		}
+		rec.Set("author", author)
+		if err := c.app.Save(rec); err != nil {
+			log.Printf("tr_desk: static edit %s/%s: %v", bundle, u, err)
+		}
+	}
+	if _, _, err := bakeStaticEdits(c.app, store, bundle); err != nil {
+		log.Printf("tr_desk: bake %s: %v", bundle, err)
+	}
+}
+
+// ---------- routes ----------
+
+func trErr(e *core.RequestEvent, code int, msg string) error {
+	return e.JSON(code, map[string]string{"error": msg})
+}
+
+func trDecode(e *core.RequestEvent, limit int64, v any) error {
+	return json.NewDecoder(io.LimitReader(e.Request.Body, limit)).Decode(v)
+}
+
+// putFiles stores new source and/or base files for a project (content-hashed names) and points the
+// record at them. Used by the admin upload and by finished tr_import worker jobs.
+// exportData: everything the export/publish tooling needs – current text per unit, glossary,
+// open wishes, progress and credits.
+func (c trCtx) exportData(p *trProject) map[string]any {
+	app := c.app
+	pr, _, overrides := c.progress(p)
+	cur := make(map[string]string, len(p.src.Units))
+	for _, un := range p.src.Units {
+		if t, ok := overrides[un.U]; ok {
+			cur[un.U] = t
+		} else if t, ok := p.base[un.U]; ok {
+			cur[un.U] = t
+		}
+	}
+	glossary := []map[string]string{}
+	if rows, err := app.FindRecordsByFilter("tr_glossary", "project = {:p}", "kind,src", 0, 0, dbx.Params{"p": p.key()}); err == nil {
+		for _, r := range rows {
+			glossary = append(glossary, map[string]string{"kind": r.GetString("kind"), "src": r.GetString("src"), "dst": r.GetString("dst")})
+		}
+	}
+	wishes := []map[string]any{}
+	if rows, err := app.FindRecordsByFilter("tr_comments", "project = {:p} && resolved = false && (kind = 'wish' || kind = 'unmatched')",
+		"created", 0, 0, dbx.Params{"p": p.key()}); err == nil {
+		for _, r := range rows {
+			wishes = append(wishes, map[string]any{"id": r.Id, "kind": r.GetString("kind"), "text": r.GetString("text"), "u": r.GetString("unit")})
+		}
+	}
+	return map[string]any{
+		"project": trProjectMeta(p.rec), "current": cur, "progress": pr, "glossary": glossary,
+		"wishes": wishes, "credits": trCredits(app, p.key()),
+	}
+}
+
+func (c trCtx) putFiles(r *core.Record, source, base []byte) (map[string]any, error) {
+	key := r.GetString("key")
+	out := map[string]any{}
+	if len(source) > 0 {
+		src, err := trParseSource(source)
+		if err != nil {
+			return nil, err
+		}
+		name := trHashName("source", source)
+		if err := c.store.put(key+"/"+name, source); err != nil {
+			return nil, errors.New("store failed")
+		}
+		r.Set("source_file", name)
+		out["source_file"], out["units"] = name, len(src.Units)
+	}
+	if len(base) > 0 {
+		if _, err := trParseBase(base); err != nil {
+			return nil, err
+		}
+		name := trHashName("base", base)
+		if err := c.store.put(key+"/"+name, base); err != nil {
+			return nil, errors.New("store failed")
+		}
+		r.Set("base_file", name)
+		out["base_file"] = name
+	}
+	if err := c.app.Save(r); err != nil {
+		return nil, errors.New("save failed")
+	}
+	return out, nil
+}
+
+func registerTranslationDesk(app *pocketbase.PocketBase) {
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		store := newTrStore()
+		if store == nil {
+			log.Println("tr_desk: no R2 and no TR_DESK_DIR — routes disabled")
+			return se.Next()
+		}
+		c := trCtx{app: app, store: store}
+		g := se.Router.Group("/api/tr")
+
+		// Every handler: schema present, signed in, and (except join/me) a member.
+		type handler func(e *core.RequestEvent, role string) error
+		wrap := func(needMember bool, h handler) func(e *core.RequestEvent) error {
+			return func(e *core.RequestEvent) error {
+				e.Response.Header().Set("Cache-Control", "no-store")
+				if !c.ready() {
+					return trErr(e, http.StatusServiceUnavailable, "translation desk is not set up (run the schema script)")
+				}
+				if e.Auth == nil && e.Request.Method != http.MethodGet {
+					return trErr(e, http.StatusUnauthorized, "sign in to take part")
+				}
+				role := c.role(e)
+				if needMember && role == "" {
+					return trErr(e, http.StatusForbidden, "open the invite link first")
+				}
+				return h(e, role)
+			}
+		}
+		withProject := func(e *core.RequestEvent, role string, write bool) (*trProject, error) {
+			p, err := c.project(e.Request.PathValue("key"))
+			if err != nil {
+				if err.Error() == "not found" {
+					return nil, trErr(e, http.StatusNotFound, "no such project")
+				}
+				log.Printf("tr_desk: %v", err)
+				return nil, trErr(e, http.StatusInternalServerError, "project files unavailable")
+			}
+			if !trCanSee(role, p) {
+				return nil, trErr(e, http.StatusNotFound, "no such project")
+			}
+			if write && !trCanWrite(role, p) {
+				return nil, trErr(e, http.StatusForbidden, "this project is read-only now")
+			}
+			return p, nil
+		}
+
+		g.GET("/me", wrap(false, func(e *core.RequestEvent, role string) error {
+			return e.JSON(http.StatusOK, map[string]any{
+				"role": role, "votes_to_accept": trVotesToAccept, "signoffs_to_ready": trSignoffsToReady,
+			})
+		}))
+
+		g.GET("/members", wrap(true, func(e *core.RequestEvent, role string) error {
+			if !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "trusted members only")
+			}
+			rows, err := app.FindRecordsByFilter("tr_members", "", "created", 0, 0)
+			if err != nil {
+				return trErr(e, http.StatusInternalServerError, "list failed")
+			}
+			ids := map[string]bool{}
+			for _, r := range rows {
+				ids[r.GetString("user")] = true
+			}
+			names := trNames(app, ids)
+			out := make([]map[string]any, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, map[string]any{
+					"id": r.GetString("user"), "user": names[r.GetString("user")], "role": r.GetString("role"),
+					"joined": r.GetString("created"),
+				})
+			}
+			return e.JSON(http.StatusOK, map[string]any{"items": out})
+		}))
+
+		// Coordinator: set someone's role. user = id or username; role "" removes the member.
+		g.POST("/members", wrap(false, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			var req struct {
+				User string `json:"user"`
+				Role string `json:"role"`
+			}
+			if err := trDecode(e, 4096, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			if req.Role != "" && req.Role != trRoleMember && req.Role != trRoleTrusted && req.Role != trRoleCoordinator {
+				return trErr(e, http.StatusBadRequest, "bad role")
+			}
+			u, err := app.FindFirstRecordByFilter("users", "id = {:v} || username = {:v}", dbx.Params{"v": req.User})
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such user")
+			}
+			m, err := app.FindFirstRecordByFilter("tr_members", "user = {:u}", dbx.Params{"u": u.Id})
+			if req.Role == "" {
+				if err == nil {
+					_ = app.Delete(m)
+				}
+				return e.JSON(http.StatusOK, map[string]any{"ok": true})
+			}
+			if err != nil {
+				col, _ := app.FindCollectionByNameOrId("tr_members")
+				m = core.NewRecord(col)
+				m.Set("user", u.Id)
+			}
+			m.Set("role", req.Role)
+			if err := app.Save(m); err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			return e.JSON(http.StatusOK, map[string]any{"ok": true, "user": u.GetString("username"), "role": req.Role})
+		}))
+
+		g.GET("/projects", wrap(true, func(e *core.RequestEvent, role string) error {
+			filter := "status != 'archived' && status != 'draft'"
+			if e.Request.URL.Query().Get("all") == "1" {
+				filter = "status != ''"
+			}
+			if trCanModerate(role) && e.Request.URL.Query().Get("all") != "1" {
+				filter = "status != 'archived'"
+			}
+			rows, err := app.FindRecordsByFilter("tr_projects", filter, "-created", 200, 0)
+			if err != nil {
+				return trErr(e, http.StatusInternalServerError, "list failed")
+			}
+			out := make([]map[string]any, 0, len(rows))
+			for _, r := range rows {
+				p, err := c.project(r.GetString("key"))
+				if err != nil || !trCanSee(role, p) {
+					continue
+				}
+				meta := trProjectMeta(r)
+				pr, _, _ := c.progress(p)
+				meta["progress"] = pr
+				out = append(out, meta)
+			}
+			return e.JSON(http.StatusOK, map[string]any{"items": out})
+		}))
+
+		// Project state for the desk: meta, current texts that differ from base, per-unit counters,
+		// progress, glossary, my seen units / sign-off. Source and base come separately (/file/...).
+		g.GET("/projects/{key}", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			pr, stats, overrides := c.progress(p)
+			glossary := []map[string]any{}
+			if rows, err := app.FindRecordsByFilter("tr_glossary", "project = {:p}", "kind,src", 0, 0, dbx.Params{"p": p.key()}); err == nil {
+				ids := map[string]bool{}
+				for _, r := range rows {
+					ids[r.GetString("author")] = true
+				}
+				names := trNames(app, ids)
+				for _, r := range rows {
+					glossary = append(glossary, map[string]any{
+						"id": r.Id, "kind": r.GetString("kind"), "src": r.GetString("src"), "dst": r.GetString("dst"),
+						"wrong": r.GetString("wrong"), "note": r.GetString("note"),
+						"author_id": r.GetString("author"), "author": names[r.GetString("author")],
+					})
+				}
+			}
+			mySeen := []string{}
+			mySigned := ""
+			if uid := trAuthorID(e); uid != "" {
+				if r, err := app.FindFirstRecordByFilter("tr_progress", "project = {:p} && user = {:u}",
+					dbx.Params{"p": p.key(), "u": uid}); err == nil {
+					_ = json.Unmarshal([]byte(r.GetString("seen")), &mySeen)
+					mySigned = r.GetString("signed_at")
+				}
+			}
+			return e.JSON(http.StatusOK, map[string]any{
+				"project": trProjectMeta(p.rec), "role": role, "can_write": trCanWrite(role, p),
+				"progress": pr, "units": stats, "overrides": overrides, "glossary": glossary,
+				"my_seen": mySeen, "my_signed": mySigned, "now": trNow(),
+				"votes_to_accept": trVotesToAccept,
+			})
+		}))
+
+		// Source/base files by their content-hashed names (the client caches them for good).
+		g.GET("/projects/{key}/file/{name}", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			name := e.Request.PathValue("name")
+			if name != p.rec.GetString("source_file") && name != p.rec.GetString("base_file") {
+				return trErr(e, http.StatusNotFound, "no such file")
+			}
+			data, err := store.get(p.key() + "/" + name)
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such file")
+			}
+			e.Response.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			return e.Blob(http.StatusOK, "application/json", data)
+		}))
+
+		// Polling: edits and comments changed since `since` + current texts of the touched units.
+		g.GET("/projects/{key}/feed", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			since := e.Request.URL.Query().Get("since")
+			if !trSinceRe.MatchString(since) {
+				return trErr(e, http.StatusBadRequest, "bad since")
+			}
+			now := trNow()
+			params := dbx.Params{"p": p.key(), "s": since}
+			edits, _ := app.FindRecordsByFilter("tr_edits", "project = {:p} && updated >= {:s}", "updated", 500, 0, params)
+			comments, _ := app.FindRecordsByFilter("tr_comments", "project = {:p} && updated >= {:s}", "updated", 500, 0, params)
+			names := trCollectNames(app, edits, comments)
+			me := trAuthorID(e)
+			touched := map[string]bool{}
+			outE := make([]map[string]any, 0, len(edits))
+			for _, r := range edits {
+				outE = append(outE, trEditJSON(r, names, me))
+				touched[r.GetString("unit")] = true
+			}
+			outC := make([]map[string]any, 0, len(comments))
+			for _, r := range comments {
+				outC = append(outC, trCommentJSON(r, names))
+			}
+			cur := map[string]any{}
+			if len(touched) > 0 {
+				list := make([]string, 0, len(touched))
+				for u := range touched {
+					list = append(list, u)
+				}
+				acc := c.acceptedByUnit(p.key(), list)
+				for _, u := range list {
+					if r, ok := acc[u]; ok {
+						cur[u] = r.GetString("text")
+					} else {
+						cur[u] = nil // back to base
+					}
+				}
+			}
+			return e.JSON(http.StatusOK, map[string]any{
+				"now": now, "edits": outE, "comments": outC, "overrides": cur,
+				"more": len(edits) == 500 || len(comments) == 500,
+			})
+		}))
+
+		// Wall: edits + comments, newest first. ?u=<unit> = everything about one unit (history view).
+		// ?kind=wish|image_text|layout|unmatched|comment|edits narrows it; ?before=<created> pages.
+		g.GET("/projects/{key}/wall", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			q := e.Request.URL.Query()
+			limit := 60
+			params := dbx.Params{"p": p.key()}
+			ef := "project = {:p}"
+			cf := "project = {:p}"
+			if u := q.Get("u"); u != "" {
+				ef += " && unit = {:u}"
+				cf += " && unit = {:u}"
+				params["u"] = u
+				limit = 300
+			}
+			if b := q.Get("before"); b != "" {
+				if !trSinceRe.MatchString(b) {
+					return trErr(e, http.StatusBadRequest, "bad before")
+				}
+				ef += " && created < {:b}"
+				cf += " && created < {:b}"
+				params["b"] = b
+			}
+			kind := q.Get("kind")
+			var edits, comments []*core.Record
+			if kind == "" || kind == "edits" {
+				edits, _ = app.FindRecordsByFilter("tr_edits", ef, "-created", limit, 0, params)
+			}
+			if kind != "edits" {
+				if kind != "" {
+					cf += " && kind = {:k}"
+					params["k"] = kind
+				}
+				comments, _ = app.FindRecordsByFilter("tr_comments", cf, "-created", limit, 0, params)
+			}
+			names := trCollectNames(app, edits, comments)
+			me := trAuthorID(e)
+			type item struct {
+				created string
+				v       map[string]any
+			}
+			items := make([]item, 0, len(edits)+len(comments))
+			for _, r := range edits {
+				v := trEditJSON(r, names, me)
+				v["type"] = "edit"
+				items = append(items, item{r.GetString("created"), v})
+			}
+			for _, r := range comments {
+				v := trCommentJSON(r, names)
+				v["type"] = "comment"
+				items = append(items, item{r.GetString("created"), v})
+			}
+			sort.SliceStable(items, func(i, j int) bool { return items[i].created > items[j].created })
+			if len(items) > limit {
+				items = items[:limit]
+			}
+			out := make([]map[string]any, len(items))
+			for i, it := range items {
+				out[i] = it.v
+			}
+			return e.JSON(http.StatusOK, map[string]any{"items": out, "more": len(items) == limit})
+		}))
+
+		// Suggest one or many texts. Trusted/coordinators may pass apply=true to apply at once.
+		// source pack/llm (+ pack id) are for coordinators (LLM batches from wishes).
+		g.POST("/projects/{key}/suggest", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			var req struct {
+				Items []struct {
+					U      string `json:"u"`
+					Text   string `json:"text"`
+					Reason string `json:"reason"`
+				} `json:"items"`
+				Source string `json:"source"`
+				Pack   string `json:"pack"`
+				Apply  bool   `json:"apply"`
+			}
+			if err := trDecode(e, 8<<20, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			if len(req.Items) == 0 || len(req.Items) > trMaxItems {
+				return trErr(e, http.StatusBadRequest, fmt.Sprintf("1..%d items", trMaxItems))
+			}
+			switch req.Source {
+			case "":
+				req.Source = "human"
+			case "human", "quick":
+			case "pack", "llm":
+				if role != trRoleCoordinator {
+					return trErr(e, http.StatusForbidden, "coordinators only")
+				}
+			default:
+				return trErr(e, http.StatusBadRequest, "bad source")
+			}
+			if req.Pack != "" && !trPackRe.MatchString(req.Pack) {
+				return trErr(e, http.StatusBadRequest, "bad pack id")
+			}
+			if req.Apply && !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "only trusted members apply at once")
+			}
+			me := trAuthorID(e)
+			col, _ := app.FindCollectionByNameOrId("tr_edits")
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			created := []*core.Record{}
+			skipped := []map[string]string{}
+			applied := []string{}
+			for _, it := range req.Items {
+				if _, ok := p.src.Index[it.U]; !ok {
+					skipped = append(skipped, map[string]string{"u": it.U, "why": "unknown line"})
+					continue
+				}
+				if len(it.Text) > trTextMax || !utf8.ValidString(it.Text) || len(it.Reason) > trReasonMax {
+					skipped = append(skipped, map[string]string{"u": it.U, "why": "too long"})
+					continue
+				}
+				if it.Text == c.current(p, it.U) {
+					skipped = append(skipped, map[string]string{"u": it.U, "why": "same as current"})
+					continue
+				}
+				// One open suggestion per author per unit: a new one replaces the old.
+				if me != "" && req.Source != "pack" && req.Source != "llm" {
+					if old, err := app.FindRecordsByFilter("tr_edits", "project = {:p} && unit = {:u} && author = {:a} && status = 'open'",
+						"", 0, 0, dbx.Params{"p": p.key(), "u": it.U, "a": me}); err == nil {
+						for _, o := range old {
+							o.Set("status", "superseded")
+							_ = app.Save(o)
+						}
+					}
+				}
+				r := core.NewRecord(col)
+				r.Set("project", p.key())
+				r.Set("unit", it.U)
+				r.Set("text", it.Text)
+				r.Set("reason", strings.TrimSpace(it.Reason))
+				r.Set("author", me)
+				r.Set("status", "open")
+				r.Set("source", req.Source)
+				r.Set("pack", req.Pack)
+				r.Set("votes", map[string]int{})
+				r.Set("score", 0)
+				if err := app.Save(r); err != nil {
+					skipped = append(skipped, map[string]string{"u": it.U, "why": "save failed"})
+					continue
+				}
+				if req.Apply {
+					if err := c.applyEdit(p, r, me); err == nil {
+						applied = append(applied, it.U)
+					}
+				}
+				created = append(created, r)
+			}
+			c.syncStatic(p, applied, me)
+			names := trCollectNames(app, created, nil)
+			out := make([]map[string]any, len(created))
+			for i, r := range created {
+				out[i] = trEditJSON(r, names, me)
+			}
+			return e.JSON(http.StatusOK, map[string]any{"items": out, "skipped": skipped})
+		}))
+
+		// Vote +1 / -1 / 0 (withdraw). Reaching the threshold applies the suggestion.
+		g.POST("/edits/{id}/vote", wrap(true, func(e *core.RequestEvent, role string) error {
+			var req struct {
+				V int `json:"v"`
+			}
+			if err := trDecode(e, 1024, &req); err != nil || req.V < -1 || req.V > 1 {
+				return trErr(e, http.StatusBadRequest, "v must be -1, 0 or 1")
+			}
+			me := trAuthorID(e)
+			if me == "" {
+				return trErr(e, http.StatusForbidden, "sign in with a user account")
+			}
+			r, err := app.FindRecordById("tr_edits", e.Request.PathValue("id"))
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such suggestion")
+			}
+			e.Request.SetPathValue("key", r.GetString("project"))
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			r, err = app.FindRecordById("tr_edits", r.Id) // re-read under the lock
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such suggestion")
+			}
+			if r.GetString("status") != "open" {
+				return trErr(e, http.StatusConflict, "voting is closed for this suggestion")
+			}
+			if r.GetString("author") == me {
+				return trErr(e, http.StatusBadRequest, "you can't vote for your own suggestion")
+			}
+			votes := trVotes(r)
+			if req.V == 0 {
+				delete(votes, me)
+			} else {
+				votes[me] = req.V
+			}
+			score := 0
+			for uid, v := range votes {
+				if uid != r.GetString("author") {
+					score += v
+				}
+			}
+			r.Set("votes", votes)
+			r.Set("score", score)
+			if err := app.Save(r); err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			if score >= trVotesToAccept {
+				if err := c.applyEdit(p, r, ""); err == nil {
+					c.syncStatic(p, []string{r.GetString("unit")}, "")
+				}
+			}
+			names := trCollectNames(app, []*core.Record{r}, nil)
+			return e.JSON(http.StatusOK, trEditJSON(r, names, me))
+		}))
+
+		// apply (trusted+), reject (trusted+ or the author: withdraw), revert (trusted+).
+		g.POST("/edits/{id}/{action}", wrap(true, func(e *core.RequestEvent, role string) error {
+			action := e.Request.PathValue("action")
+			if action != "apply" && action != "reject" && action != "revert" {
+				return trErr(e, http.StatusNotFound, "unknown action")
+			}
+			r, err := app.FindRecordById("tr_edits", e.Request.PathValue("id"))
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such suggestion")
+			}
+			e.Request.SetPathValue("key", r.GetString("project"))
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			me := trAuthorID(e)
+			own := me != "" && r.GetString("author") == me
+			if !trCanModerate(role) && !(action == "reject" && own) {
+				return trErr(e, http.StatusForbidden, "trusted members only")
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			r, _ = app.FindRecordById("tr_edits", r.Id)
+			st := r.GetString("status")
+			switch action {
+			case "apply":
+				if st != "open" && st != "rejected" && st != "reverted" && st != "superseded" {
+					return trErr(e, http.StatusConflict, "already applied")
+				}
+				if err := c.applyEdit(p, r, me); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
+			case "reject":
+				if st != "open" {
+					return trErr(e, http.StatusConflict, "only open suggestions can be rejected")
+				}
+				r.Set("status", "rejected")
+				r.Set("decided_by", me)
+				r.Set("decided_at", types.NowDateTime())
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
+			case "revert":
+				if st != "accepted" {
+					return trErr(e, http.StatusConflict, "only applied edits can be reverted")
+				}
+				r.Set("status", "reverted")
+				r.Set("decided_by", me)
+				r.Set("decided_at", types.NowDateTime())
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
+			}
+			if action != "reject" {
+				c.syncStatic(p, []string{r.GetString("unit")}, me)
+			}
+			names := trCollectNames(app, []*core.Record{r}, nil)
+			return e.JSON(http.StatusOK, map[string]any{
+				"edit": trEditJSON(r, names, me), "current": c.current(p, r.GetString("unit")),
+			})
+		}))
+
+		// Pack actions (LLM batches, bulk replaces): apply all open / reject all open / revert all
+		// applied. Trusted+.
+		g.POST("/projects/{key}/packs/{pack}/{action}", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			if !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "trusted members only")
+			}
+			pack, action := e.Request.PathValue("pack"), e.Request.PathValue("action")
+			from := map[string]string{"apply": "open", "reject": "open", "revert": "accepted"}[action]
+			if from == "" || !trPackRe.MatchString(pack) {
+				return trErr(e, http.StatusNotFound, "unknown action")
+			}
+			me := trAuthorID(e)
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			rows, err := app.FindRecordsByFilter("tr_edits", "project = {:p} && pack = {:k} && status = {:s}", "created", 0, 0,
+				dbx.Params{"p": p.key(), "k": pack, "s": from})
+			if err != nil {
+				return trErr(e, http.StatusInternalServerError, "query failed")
+			}
+			units := []string{}
+			for _, r := range rows {
+				switch action {
+				case "apply":
+					if err := c.applyEdit(p, r, me); err != nil {
+						continue
+					}
+				default:
+					r.Set("status", map[string]string{"reject": "rejected", "revert": "reverted"}[action])
+					r.Set("decided_by", me)
+					r.Set("decided_at", types.NowDateTime())
+					if err := app.Save(r); err != nil {
+						continue
+					}
+				}
+				units = append(units, r.GetString("unit"))
+			}
+			if action != "reject" {
+				c.syncStatic(p, units, me)
+			}
+			return e.JSON(http.StatusOK, map[string]any{"done": len(units)})
+		}))
+
+		// Find/replace over current texts (glossary fixes like "Orcs → Okrs"). dry=true previews;
+		// otherwise every match becomes an applied edit in one pack, revertable as a whole. Trusted+.
+		g.POST("/projects/{key}/replace", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			if !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "trusted members only")
+			}
+			var req struct {
+				From       string   `json:"from"`
+				To         string   `json:"to"`
+				IgnoreCase bool     `json:"ignore_case"`
+				WholeWord  bool     `json:"whole_word"`
+				Dry        bool     `json:"dry"`
+				Units      []string `json:"units"` // apply only to these (from the preview)
+				Reason     string   `json:"reason"`
+			}
+			if err := trDecode(e, 1<<20, &req); err != nil || strings.TrimSpace(req.From) == "" || len(req.From) > 500 || len(req.To) > 500 {
+				return trErr(e, http.StatusBadRequest, "from is required")
+			}
+			re, err := trReplaceRe(req.From, req.IgnoreCase, req.WholeWord)
+			if err != nil {
+				return trErr(e, http.StatusBadRequest, "bad pattern")
+			}
+			only := map[string]bool{}
+			for _, u := range req.Units {
+				only[u] = true
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			acc := c.acceptedByUnit(p.key(), nil)
+			type match struct {
+				U      string `json:"u"`
+				Before string `json:"before"`
+				After  string `json:"after"`
+				N      int    `json:"n"`
+			}
+			matches := []match{}
+			for _, un := range p.src.Units {
+				if len(only) > 0 && !only[un.U] {
+					continue
+				}
+				cur := p.baseText(un.U)
+				if a, ok := acc[un.U]; ok {
+					cur = a.GetString("text")
+				}
+				n := trCountOutsideTags(re, cur)
+				if n == 0 {
+					continue
+				}
+				after := trReplaceOutsideTags(re, cur, req.To)
+				if after != cur {
+					matches = append(matches, match{un.U, cur, after, n})
+				}
+			}
+			if req.Dry {
+				if len(matches) > 2000 {
+					matches = matches[:2000]
+				}
+				return e.JSON(http.StatusOK, map[string]any{"matches": matches})
+			}
+			if len(matches) > 5000 {
+				return trErr(e, http.StatusBadRequest, "too many matches, narrow the pattern")
+			}
+			me := trAuthorID(e)
+			pack := trRandID("bulk")
+			col, _ := app.FindCollectionByNameOrId("tr_edits")
+			reason := strings.TrimSpace(req.Reason)
+			if reason == "" {
+				reason = fmt.Sprintf("replace %q → %q", req.From, req.To)
+			}
+			units := []string{}
+			for _, m := range matches {
+				r := core.NewRecord(col)
+				r.Set("project", p.key())
+				r.Set("unit", m.U)
+				r.Set("text", m.After)
+				r.Set("reason", reason)
+				r.Set("author", me)
+				r.Set("status", "open")
+				r.Set("source", "bulk")
+				r.Set("pack", pack)
+				r.Set("votes", map[string]int{})
+				if err := app.Save(r); err != nil {
+					continue
+				}
+				if err := c.applyEdit(p, r, me); err == nil {
+					units = append(units, m.U)
+				}
+			}
+			c.syncStatic(p, units, me)
+			return e.JSON(http.StatusOK, map[string]any{"pack": pack, "applied": len(units)})
+		}))
+
+		g.POST("/projects/{key}/comments", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			var req struct {
+				U    string `json:"u"`
+				Edit string `json:"edit"`
+				Kind string `json:"kind"`
+				Text string `json:"text"`
+			}
+			if err := trDecode(e, 64<<10, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			req.Text = strings.TrimSpace(req.Text)
+			if req.Text == "" || len(req.Text) > trCommentMax {
+				return trErr(e, http.StatusBadRequest, "text is required (up to 4000 characters)")
+			}
+			switch req.Kind {
+			case "":
+				req.Kind = "comment"
+			case "comment", "wish", "image_text", "layout", "unmatched":
+			default:
+				return trErr(e, http.StatusBadRequest, "bad kind")
+			}
+			if req.U != "" {
+				if _, ok := p.src.Index[req.U]; !ok {
+					return trErr(e, http.StatusBadRequest, "unknown line")
+				}
+			}
+			if req.Edit != "" {
+				ed, err := app.FindRecordById("tr_edits", req.Edit)
+				if err != nil || ed.GetString("project") != p.key() {
+					return trErr(e, http.StatusBadRequest, "unknown suggestion")
+				}
+				req.U = ed.GetString("unit")
+			}
+			col, _ := app.FindCollectionByNameOrId("tr_comments")
+			r := core.NewRecord(col)
+			r.Set("project", p.key())
+			r.Set("unit", req.U)
+			r.Set("edit", req.Edit)
+			r.Set("kind", req.Kind)
+			r.Set("text", req.Text)
+			r.Set("author", trAuthorID(e))
+			if err := app.Save(r); err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			names := trCollectNames(app, nil, []*core.Record{r})
+			return e.JSON(http.StatusOK, trCommentJSON(r, names))
+		}))
+
+		// Resolve / reopen a comment (trusted+ or its author); delete (author or coordinator).
+		g.POST("/comments/{id}/{action}", wrap(true, func(e *core.RequestEvent, role string) error {
+			action := e.Request.PathValue("action")
+			r, err := app.FindRecordById("tr_comments", e.Request.PathValue("id"))
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such comment")
+			}
+			own := trAuthorID(e) != "" && r.GetString("author") == trAuthorID(e)
+			switch action {
+			case "resolve", "reopen":
+				if !own && !trCanModerate(role) {
+					return trErr(e, http.StatusForbidden, "not allowed")
+				}
+				r.Set("resolved", action == "resolve")
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
+			case "delete":
+				if !own && role != trRoleCoordinator {
+					return trErr(e, http.StatusForbidden, "not allowed")
+				}
+				if err := app.Delete(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "delete failed")
+				}
+				return e.JSON(http.StatusOK, map[string]any{"ok": true})
+			default:
+				return trErr(e, http.StatusNotFound, "unknown action")
+			}
+			names := trCollectNames(app, nil, []*core.Record{r})
+			return e.JSON(http.StatusOK, trCommentJSON(r, names))
+		}))
+
+		// Glossary upsert: any member adds; the author or trusted+ edits.
+		g.POST("/projects/{key}/glossary", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			var req struct {
+				ID    string `json:"id"`
+				Kind  string `json:"kind"`
+				Src   string `json:"src"`
+				Dst   string `json:"dst"`
+				Wrong string `json:"wrong"`
+				Note  string `json:"note"`
+			}
+			if err := trDecode(e, 16<<10, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			req.Src, req.Dst = strings.TrimSpace(req.Src), strings.TrimSpace(req.Dst)
+			if req.Src == "" || req.Dst == "" || len(req.Src) > 500 || len(req.Dst) > 500 || len(req.Wrong) > 500 || len(req.Note) > 1000 {
+				return trErr(e, http.StatusBadRequest, "source and translation are required")
+			}
+			if req.Kind == "" {
+				req.Kind = "term"
+			}
+			if req.Kind != "term" && req.Kind != "point" && req.Kind != "id" {
+				return trErr(e, http.StatusBadRequest, "bad kind")
+			}
+			var r *core.Record
+			if req.ID != "" {
+				r, err = app.FindRecordById("tr_glossary", req.ID)
+				if err != nil || r.GetString("project") != p.key() {
+					return trErr(e, http.StatusNotFound, "no such entry")
+				}
+				if r.GetString("author") != trAuthorID(e) && !trCanModerate(role) {
+					return trErr(e, http.StatusForbidden, "not allowed")
+				}
+			} else {
+				col, _ := app.FindCollectionByNameOrId("tr_glossary")
+				r = core.NewRecord(col)
+				r.Set("project", p.key())
+				r.Set("author", trAuthorID(e))
+			}
+			r.Set("kind", req.Kind)
+			r.Set("src", req.Src)
+			r.Set("dst", req.Dst)
+			r.Set("wrong", strings.TrimSpace(req.Wrong))
+			r.Set("note", strings.TrimSpace(req.Note))
+			if err := app.Save(r); err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			return e.JSON(http.StatusOK, map[string]any{"id": r.Id})
+		}))
+
+		g.DELETE("/glossary/{id}", wrap(true, func(e *core.RequestEvent, role string) error {
+			r, err := app.FindRecordById("tr_glossary", e.Request.PathValue("id"))
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such entry")
+			}
+			if r.GetString("author") != trAuthorID(e) && !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "not allowed")
+			}
+			if err := app.Delete(r); err != nil {
+				return trErr(e, http.StatusInternalServerError, "delete failed")
+			}
+			return e.JSON(http.StatusOK, map[string]any{"ok": true})
+		}))
+
+		// Units the user saw rendered in the game (batched by the desk).
+		g.POST("/projects/{key}/seen", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			me := trAuthorID(e)
+			if me == "" {
+				return e.JSON(http.StatusOK, map[string]any{"added": 0})
+			}
+			var req struct {
+				Units []string `json:"units"`
+			}
+			if err := trDecode(e, 2<<20, &req); err != nil || len(req.Units) > 20000 {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			r, err := c.progressRow(p.key(), me)
+			if err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			var seen []string
+			_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
+			have := make(map[string]bool, len(seen))
+			for _, u := range seen {
+				have[u] = true
+			}
+			added := 0
+			for _, u := range req.Units {
+				if _, ok := p.src.Index[u]; ok && !have[u] {
+					have[u] = true
+					seen = append(seen, u)
+					added++
+				}
+			}
+			if added > 0 {
+				r.Set("seen", seen)
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
+			}
+			return e.JSON(http.StatusOK, map[string]any{"added": added, "total": len(seen)})
+		}))
+
+		g.POST("/projects/{key}/signoff", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			me := trAuthorID(e)
+			if me == "" {
+				return trErr(e, http.StatusForbidden, "sign in with a user account")
+			}
+			var req struct {
+				On bool `json:"on"`
+			}
+			if err := trDecode(e, 1024, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			defer mu.Unlock()
+			r, err := c.progressRow(p.key(), me)
+			if err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			if req.On {
+				r.Set("signed_at", types.NowDateTime())
+			} else {
+				r.Set("signed_at", "")
+			}
+			if err := app.Save(r); err != nil {
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			return e.JSON(http.StatusOK, map[string]any{"signed_at": r.GetString("signed_at")})
+		}))
+
+		// Leaderboard since a date (the week's Monday by default on the client).
+		g.GET("/leaderboard", wrap(true, func(e *core.RequestEvent, role string) error {
+			since := e.Request.URL.Query().Get("since")
+			if since != "" && !trSinceRe.MatchString(since) {
+				return trErr(e, http.StatusBadRequest, "bad since")
+			}
+			if since == "" {
+				since = "2000-01-01 00:00:00.000Z"
+			}
+			return e.JSON(http.StatusOK, map[string]any{"items": trLeaderboard(app, since)})
+		}))
+
+		// ---- coordinator / automation ----
+
+		g.POST("/admin/projects", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			var req map[string]any
+			if err := trDecode(e, 64<<10, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			key, _ := req["key"].(string)
+			if !trKeyRe.MatchString(key) {
+				return trErr(e, http.StatusBadRequest, "key: 3..47 of a-z 0-9 -")
+			}
+			r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key})
+			if err != nil {
+				col, _ := app.FindCollectionByNameOrId("tr_projects")
+				r = core.NewRecord(col)
+				r.Set("key", key)
+				r.Set("status", "draft")
+				r.Set("kind", "icc")
+			}
+			for _, f := range []string{"title", "kind", "src_lang", "dst_lang", "status", "week", "deadline", "game", "play_url", "static_key", "chat", "notes"} {
+				v, ok := req[f]
+				if !ok {
+					continue
+				}
+				s, _ := v.(string)
+				switch f {
+				case "src_lang", "dst_lang":
+					if !trLangRe.MatchString(s) {
+						return trErr(e, http.StatusBadRequest, "bad "+f)
+					}
+				case "play_url":
+					if s != "" && !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://127.0.0.1") && !strings.HasPrefix(s, "http://localhost") {
+						return trErr(e, http.StatusBadRequest, "play_url must be https")
+					}
+				}
+				r.Set(f, s)
+			}
+			if v, ok := req["credits"]; ok {
+				r.Set("credits", v)
+			}
+			if err := app.Save(r); err != nil {
+				return trErr(e, http.StatusBadRequest, "save failed: "+err.Error())
+			}
+			return e.JSON(http.StatusOK, trProjectMeta(r))
+		}))
+
+		// Upload source and/or base: {"source": {...units...}, "base": {u: text}}.
+		g.POST("/admin/projects/{key}/files", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			key := e.Request.PathValue("key")
+			r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key})
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such project")
+			}
+			var req struct {
+				Source json.RawMessage `json:"source"`
+				Base   json.RawMessage `json:"base"`
+			}
+			if err := trDecode(e, trMaxSourceBytes, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			out, err := c.putFiles(r, req.Source, req.Base)
+			if err != nil {
+				return trErr(e, http.StatusBadRequest, err.Error())
+			}
+			return e.JSON(http.StatusOK, out)
+		})).Bind(apis.BodyLimit(trMaxSourceBytes))
+
+		// Everything the export tool needs: current text per unit + glossary + credits candidates.
+		g.GET("/admin/projects/{key}/export", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			p, err := c.project(e.Request.PathValue("key"))
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such project")
+			}
+			return e.JSON(http.StatusOK, c.exportData(p))
+		}))
+
+		// New game from the desk: a card link (or a hosted play URL) + languages, optionally the
+		// game's project.json and an already translated project.json. The project is created as a
+		// draft right away; a worker (tr_import) extracts the lines, machine-translates what is not
+		// translated yet and hands source/base back through workerDoneHooks below.
+		g.POST("/admin/import", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			if err := e.Request.ParseMultipartForm(8 << 20); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad form")
+			}
+			form := func(k string) string { return strings.TrimSpace(e.Request.FormValue(k)) }
+			src, dst := form("src"), form("dst")
+			if !trLangRe.MatchString(src) || !trLangRe.MatchString(dst) || src == dst {
+				return trErr(e, http.StatusBadRequest, "pick two different languages")
+			}
+			gameID, title, playURL, err := trResolveGame(app, form("game"))
+			if err != nil {
+				return trErr(e, http.StatusBadRequest, err.Error())
+			}
+			if t := form("title"); t != "" {
+				title = t
+			}
+			if title == "" {
+				return trErr(e, http.StatusBadRequest, "title is empty")
+			}
+			key := form("key")
+			if key == "" {
+				key = trSlug(title, 40) + "-" + src + "-" + dst
+			}
+			if !trKeyRe.MatchString(key) {
+				return trErr(e, http.StatusBadRequest, "key: 3..47 of a-z 0-9 -")
+			}
+			files := map[string][]byte{}
+			for field, name := range map[string]string{"project": "project.json", "translated": "translated.json"} {
+				f, _, err := e.Request.FormFile(field)
+				if err != nil {
+					continue
+				}
+				data, err := io.ReadAll(io.LimitReader(f, trMaxSourceBytes+1))
+				f.Close()
+				if err != nil || len(data) > trMaxSourceBytes {
+					return trErr(e, http.StatusBadRequest, field+": file too large")
+				}
+				if !json.Valid(data) {
+					return trErr(e, http.StatusBadRequest, field+": not a JSON file")
+				}
+				files[name] = data
+			}
+
+			r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key})
+			if err != nil {
+				col, _ := app.FindCollectionByNameOrId("tr_projects")
+				r = core.NewRecord(col)
+				r.Set("key", key)
+				r.Set("status", "draft")
+			} else if r.GetString("status") != "draft" {
+				return trErr(e, http.StatusConflict, "project "+key+" is already "+r.GetString("status")+"; set it to draft to re-import")
+			}
+			r.Set("kind", "icc")
+			r.Set("title", title)
+			r.Set("src_lang", src)
+			r.Set("dst_lang", dst)
+			r.Set("game", gameID)
+			r.Set("play_url", playURL)
+			if err := app.Save(r); err != nil {
+				return trErr(e, http.StatusBadRequest, "save failed: "+err.Error())
+			}
+			job, err := workerEnqueue(app, "tr_import", map[string]any{
+				"key": key, "title": title, "src": src, "dst": dst, "play_url": playURL, "model": form("model"),
+				"project_file": files["project.json"] != nil, "translated_file": files["translated.json"] != nil,
+			}, trAuthorID(e), files)
+			if err != nil {
+				return trErr(e, http.StatusServiceUnavailable, err.Error())
+			}
+			return e.JSON(http.StatusOK, map[string]any{"project": trProjectMeta(r), "job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
+		})).Bind(apis.BodyLimit(2*trMaxSourceBytes + (1 << 20)))
+
+		g.GET("/admin/imports", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			out := []map[string]any{}
+			if workerReady(app) {
+				rows, _ := app.FindRecordsByFilter(workerCollection, "kind = 'tr_import' || kind = 'tr_publish'", "-created", 20, 0)
+				for _, r := range rows {
+					out = append(out, workerJobJSON(r, false))
+				}
+			}
+			return e.JSON(http.StatusOK, map[string]any{"items": out, "workers_online": len(workersOnline())})
+		}))
+
+		// Publish: a tr_publish worker job composes the translated project.json; trPublishDone
+		// hosts it next to the original and adds the language to the catalogue card.
+		g.POST("/admin/projects/{key}/publish", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			p, err := c.project(e.Request.PathValue("key"))
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such project")
+			}
+			if p.rec.GetString("kind") != "icc" {
+				return trErr(e, http.StatusBadRequest, "only interactive (ICC) games can be published from here")
+			}
+			hs, gs, err := trHostedParts(p.rec.GetString("play_url"))
+			if err != nil {
+				return trErr(e, http.StatusBadRequest, err.Error())
+			}
+			source, err := c.store.get(p.key() + "/" + p.rec.GetString("source_file"))
+			if err != nil {
+				return trErr(e, http.StatusInternalServerError, "project files unavailable")
+			}
+			export, _ := json.Marshal(c.exportData(p))
+			dst := p.rec.GetString("dst_lang")
+			job, err := workerEnqueue(app, "tr_publish", map[string]any{
+				"key": p.key(), "title": p.rec.GetString("title"), "src": p.rec.GetString("src_lang"), "dst": dst,
+				"play_url": p.rec.GetString("play_url"), "hosting_slug": hs, "game_slug": gs, "new_slug": trPublishSlug(gs, dst),
+			}, trAuthorID(e), map[string][]byte{"export.json": export, "source.json": source})
+			if err != nil {
+				return trErr(e, http.StatusServiceUnavailable, err.Error())
+			}
+			return e.JSON(http.StatusOK, map[string]any{"job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
+		}))
+		workerDoneHooks["tr_publish"] = func(app core.App, job *core.Record) error { return trPublishDone(c, job) }
+
+		// The worker uploaded source.json and base.json to the job; move them into the project.
+		workerDoneHooks["tr_import"] = func(app core.App, job *core.Record) error {
+			var p struct {
+				Key string `json:"key"`
+			}
+			_ = json.Unmarshal([]byte(job.GetString("payload")), &p)
+			r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": p.Key})
+			if err != nil {
+				return errors.New("project " + p.Key + " is gone")
+			}
+			source, err := workerFileGet(job.Id, "source.json")
+			if err != nil {
+				return errors.New("source.json was not uploaded")
+			}
+			base, _ := workerFileGet(job.Id, "base.json")
+			_, err = c.putFiles(r, source, base)
+			return err
+		}
+
+		return se.Next()
+	})
+}
+
+func (c trCtx) progressRow(key, uid string) (*core.Record, error) {
+	r, err := c.app.FindFirstRecordByFilter("tr_progress", "project = {:p} && user = {:u}", dbx.Params{"p": key, "u": uid})
+	if err == nil {
+		return r, nil
+	}
+	col, err := c.app.FindCollectionByNameOrId("tr_progress")
+	if err != nil {
+		return nil, err
+	}
+	r = core.NewRecord(col)
+	r.Set("project", key)
+	r.Set("user", uid)
+	r.Set("seen", []string{})
+	return r, nil
+}
+
+// ---------- replace ----------
+
+type trReplacer struct {
+	re    *regexp.Regexp
+	whole bool
+}
+
+func trReplaceRe(from string, ignoreCase, whole bool) (*trReplacer, error) {
+	pat := regexp.QuoteMeta(from)
+	if ignoreCase {
+		pat = "(?i)" + pat
+	}
+	re, err := regexp.Compile(pat)
+	if err != nil {
+		return nil, err
+	}
+	return &trReplacer{re: re, whole: whole}, nil
+}
+
+func trIsWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
+
+// Matches in s as [start, end) pairs; whole-word checks both neighbours (\b is ASCII-only in RE2,
+// this works for Hangul/Cyrillic too). One pass, so a replacement containing the pattern is safe.
+func (t *trReplacer) find(s string) [][]int {
+	all := t.re.FindAllStringIndex(s, -1)
+	if !t.whole {
+		return all
+	}
+	out := all[:0]
+	for _, m := range all {
+		if m[0] > 0 {
+			if r, _ := utf8.DecodeLastRuneInString(s[:m[0]]); trIsWordRune(r) {
+				continue
+			}
+		}
+		if m[1] < len(s) {
+			if r, _ := utf8.DecodeRuneInString(s[m[1]:]); trIsWordRune(r) {
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (t *trReplacer) replaceText(s, to string) string {
+	ms := t.find(s)
+	if len(ms) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range ms {
+		b.WriteString(s[last:m[0]])
+		b.WriteString(trMatchCase(s[m[0]:m[1]], to))
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// Replace only in text, never inside <tags> (attribute values, class names).
+func trReplaceOutsideTags(t *trReplacer, s, to string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range trTagRe.FindAllStringIndex(s, -1) {
+		b.WriteString(t.replaceText(s[last:loc[0]], to))
+		b.WriteString(s[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	b.WriteString(t.replaceText(s[last:], to))
+	return b.String()
+}
+
+func trCountOutsideTags(t *trReplacer, s string) int {
+	n := 0
+	for _, part := range trTagRe.Split(s, -1) {
+		n += len(t.find(part))
+	}
+	return n
+}
+
+// "Orcs" → "Okrs", "ORCS" → "OKRS", "orcs" → "okrs" when the replacement is typed lowercase/Title.
+func trMatchCase(found, to string) string {
+	if found == "" || to == "" {
+		return to
+	}
+	if strings.ToUpper(found) == found && strings.ToLower(found) != found && utf8.RuneCountInString(found) > 1 {
+		return strings.ToUpper(to)
+	}
+	r, _ := utf8.DecodeRuneInString(found)
+	t, size := utf8.DecodeRuneInString(to)
+	if unicode.IsUpper(r) && unicode.IsLower(t) {
+		return string(unicode.ToUpper(t)) + to[size:]
+	}
+	return to
+}
+
+// ---------- scores ----------
+
+// Points: 10 per applied suggestion, 2 per suggestion made, 1 per comment/wish, 20 per sign-off,
+// 1 per 25 units read. Applied edits count only for human/quick sources (not bulk/LLM packs).
+func trLeaderboard(app core.App, since string) []map[string]any {
+	type row struct {
+		Applied, Suggested, Comments, Signoffs, Seen, Votes int
+	}
+	rows := map[string]*row{}
+	get := func(uid string) *row {
+		r := rows[uid]
+		if r == nil {
+			r = &row{}
+			rows[uid] = r
+		}
+		return r
+	}
+	if edits, err := app.FindRecordsByFilter("tr_edits", "created >= {:s} && author != '' && (source = 'human' || source = 'quick')",
+		"", 0, 0, dbx.Params{"s": since}); err == nil {
+		for _, r := range edits {
+			x := get(r.GetString("author"))
+			x.Suggested++
+			if r.GetString("status") == "accepted" {
+				x.Applied++
+			}
+		}
+	}
+	if votes, err := app.FindRecordsByFilter("tr_edits", "updated >= {:s}", "", 0, 0, dbx.Params{"s": since}); err == nil {
+		for _, r := range votes {
+			for uid := range trVotes(r) {
+				get(uid).Votes++
+			}
+		}
+	}
+	if cm, err := app.FindRecordsByFilter("tr_comments", "created >= {:s} && author != ''", "", 0, 0, dbx.Params{"s": since}); err == nil {
+		for _, r := range cm {
+			get(r.GetString("author")).Comments++
+		}
+	}
+	if pr, err := app.FindRecordsByFilter("tr_progress", "updated >= {:s}", "", 0, 0, dbx.Params{"s": since}); err == nil {
+		for _, r := range pr {
+			x := get(r.GetString("user"))
+			var seen []string
+			_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
+			x.Seen += len(seen)
+			if s := r.GetString("signed_at"); s != "" && s >= since {
+				x.Signoffs++
+			}
+		}
+	}
+	ids := map[string]bool{}
+	for uid := range rows {
+		ids[uid] = true
+	}
+	names := trNames(app, ids)
+	out := []map[string]any{}
+	for uid, r := range rows {
+		name := names[uid]
+		if name == "" {
+			continue
+		}
+		points := r.Applied*10 + r.Suggested*2 + r.Comments + r.Signoffs*20 + r.Seen/25 + r.Votes
+		out = append(out, map[string]any{
+			"user": name, "points": points, "applied": r.Applied, "suggested": r.Suggested,
+			"comments": r.Comments, "signoffs": r.Signoffs, "seen": r.Seen, "votes": r.Votes,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i]["points"].(int) > out[j]["points"].(int) })
+	if len(out) > 100 {
+		out = out[:100]
+	}
+	return out
+}
+
+// Credits for a project: everyone with an applied suggestion or a sign-off, most applied first.
+func trCredits(app core.App, key string) []map[string]any {
+	count := map[string]int{}
+	signed := map[string]bool{}
+	if edits, err := app.FindRecordsByFilter("tr_edits", "project = {:p} && status = 'accepted' && author != '' && (source = 'human' || source = 'quick')",
+		"", 0, 0, dbx.Params{"p": key}); err == nil {
+		for _, r := range edits {
+			count[r.GetString("author")]++
+		}
+	}
+	if pr, err := app.FindRecordsByFilter("tr_progress", "project = {:p} && signed_at != ''", "", 0, 0, dbx.Params{"p": key}); err == nil {
+		for _, r := range pr {
+			signed[r.GetString("user")] = true
+		}
+	}
+	ids := map[string]bool{}
+	for u := range count {
+		ids[u] = true
+	}
+	for u := range signed {
+		ids[u] = true
+	}
+	names := trNames(app, ids)
+	out := []map[string]any{}
+	for u := range ids {
+		if names[u] == "" {
+			continue
+		}
+		out = append(out, map[string]any{"user": names[u], "applied": count[u], "signed": signed[u]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i]["applied"].(int) > out[j]["applied"].(int) })
+	return out
+}
+
+var trSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+func trSlug(s string, max int) string {
+	out := strings.Trim(trSlugRe.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(out) > max {
+		out = strings.TrimRight(out[:max], "-")
+	}
+	if len(out) < 3 {
+		out = "game-" + out
+	}
+	return out
+}
+
+// trResolveGame turns what the coordinator pasted into (game id, title, play URL): a catalogue
+// card link (/game/<id or slug>) or a URL of a game already on our hosting. The desk injects its
+// shim through our hosting, so the game must be hosted here.
+func trResolveGame(app core.App, link string) (string, string, string, error) {
+	u, err := url.Parse(link)
+	if err != nil || u.Host == "" {
+		return "", "", "", errors.New("paste a link to the game card (cyoa.cafe/game/...)")
+	}
+	host := strings.ToLower(u.Hostname())
+	local := host == "127.0.0.1" || host == "localhost"
+	if host == "cyoa.cafe" || host == "www.cyoa.cafe" || (local && strings.HasPrefix(u.Path, "/game/")) {
+		ref := strings.Trim(strings.TrimPrefix(u.Path, "/game/"), "/")
+		if ref == "" || strings.Contains(ref, "/") {
+			return "", "", "", errors.New("not a game card link")
+		}
+		g, err := app.FindRecordById("games", ref)
+		if err != nil {
+			g, err = app.FindFirstRecordByFilter("games", "slug = {:s}", dbx.Params{"s": ref})
+		}
+		if err != nil {
+			return "", "", "", errors.New("no such game in the catalogue")
+		}
+		play := g.GetString("iframe_url")
+		if !trHostedURL(play) {
+			return "", "", "", errors.New("this game is not hosted on cyoa.cafe (no playable copy of ours)")
+		}
+		return g.Id, g.GetString("title"), play, nil
+	}
+	if trHostedURL(link) {
+		return "", "", link, nil
+	}
+	return "", "", "", errors.New("paste a link to the game card (cyoa.cafe/game/...)")
+}
+
+func trHostedURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "127.0.0.1" || h == "localhost" {
+		return true
+	}
+	return u.Scheme == "https" && strings.HasSuffix(h, ".cyoa.cafe") && h != "www.cyoa.cafe"
+}

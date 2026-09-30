@@ -23,9 +23,10 @@ export interface ChatPrefs {
   communityOpen: boolean;
   // Markdown bar off by default (chat is lines, not documents); once opened, it stays open.
   mdBarOpen: boolean;
-  // Personal pins on the topic index go BELOW the list by default (up to ten pushed the feed down).
-  // Doesn't affect shared pins, always on top.
-  threadPinsBottom: boolean;
+  // Personal pins on the topic index go ABOVE the list by default (cap is 5, so they don't push the
+  // feed far). Doesn't affect shared pins, always on top. Renamed from `threadPinsBottom` on purpose:
+  // old records stored `true` there, a new key resets everyone to the new default.
+  threadPinsTop: boolean;
   // Adult-topics warning accepted. SFW mode itself stays on: images remain blurred; only the repeat
   // modal is skipped.
   nsfwWarningDismissed: boolean;
@@ -40,7 +41,7 @@ const DEFAULTS: ChatPrefs = {
   singleClickFullChat: true,
   communityOpen: true,
   mdBarOpen: false,
-  threadPinsBottom: true,
+  threadPinsTop: true,
   nsfwWarningDismissed: false,
 };
 
@@ -68,7 +69,7 @@ function load(): ChatPrefs {
       communityOpen: raw.communityOpen !== false,
       mdBarOpen: raw.mdBarOpen === true,
       // Default-on: `!== false`, not `=== true`.
-      threadPinsBottom: raw.threadPinsBottom !== false,
+      threadPinsTop: raw.threadPinsTop !== false,
       nsfwWarningDismissed: raw.nsfwWarningDismissed === true,
     };
   } catch {

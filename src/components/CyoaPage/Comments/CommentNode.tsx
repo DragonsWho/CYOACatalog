@@ -16,6 +16,7 @@ import CommentBody from './CommentBody';
 import CommentForm from './CommentForm';
 import { hasCommentDraft } from './commentDrafts';
 import { absoluteTime, relativeTime, wasEdited } from './relativeTime';
+import { STATIC_JUMP_EVENT } from '../../StaticViewer/bundle';
 import {
   avatarColor,
   avatarUrl,
@@ -218,6 +219,20 @@ function CommentNode({
               {node.kind === 'changelog' ? 'Changelog' : 'Pinned'}
             </Typography>
           </Stack>
+        </Tooltip>
+      )}
+      {node.anchor && (
+        <Tooltip title="A note pinned to a spot on the page — show it">
+          <Typography
+            component="button"
+            variant="caption"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent(STATIC_JUMP_EVENT, { detail: { ...node.anchor, note: node.id } }))
+            }
+            sx={{ color: MUTED, background: 'none', border: 0, p: 0, cursor: 'pointer', '&:hover': { color: 'primary.main' } }}
+          >
+            📍 Page {node.anchor.page + 1}
+          </Typography>
         </Tooltip>
       )}
       <Tooltip title={absoluteTime(node.created)}>

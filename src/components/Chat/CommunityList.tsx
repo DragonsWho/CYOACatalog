@@ -439,7 +439,7 @@ export default function CommunityList({
   meId, actions,
 }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const pinsBottom = useChatPrefs().threadPinsBottom;
+  const pinsBottom = !useChatPrefs().threadPinsTop;
 
   // Every param has its own prefix: the topic list lives in the URL of the same page as the catalog
   // feed; bare `sort`/`q` hit the other filter — `?sort=active` from chat broke the catalog feed
@@ -1351,9 +1351,9 @@ export default function CommunityList({
     );
   };
 
-  // Personal pins: ten slots (five made sense while the block was on TOP and every slot pushed the
-  // feed; at the bottom that cost is gone). No empty block — no "nothing pinned" hint, no guest
-  // row. The "3/10" counter stays: it tells the cap.
+  // Personal pins: five slots — the block sits on TOP by default and every slot pushes the feed;
+  // the same pins are mirrored in the side panel. No empty block — no "nothing pinned" hint, no guest
+  // row. The "3/5" counter stays: it tells the cap.
   const pinsBlock = signedIn && threadPins.length > 0 && (
     <Box sx={pinsBottom
       ? { borderTop: 1, borderColor: 'divider', pb: 0.5 }

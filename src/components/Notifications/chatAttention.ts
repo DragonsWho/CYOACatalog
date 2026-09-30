@@ -67,8 +67,11 @@ export function noteAttention(channel: string, created: string, dm: boolean) {
   publish();
 }
 
-export function readAttention(channel: string, id: string, created: string) {
-  const at = Date.parse(created.replace(' ', 'T'));
+// atTail: the reader sits at the live tail of this room, so whatever `latest` points at was seen
+// or no longer exists (deleted message: the feed never shows it, and its time pinned "@" forever).
+export function readAttention(channel: string, id: string, created: string, atTail = false) {
+  const own = Date.parse(created.replace(' ', 'T'));
+  const at = Math.max(own, atTail ? state.channels[channel]?.latest ?? 0 : 0);
   if (!uid || !id || !Number.isFinite(at) || at <= (state.reads[channel] ?? 0)) return;
   const switching = Object.keys(pending).some((id) => id !== channel);
   pending[channel] = { id, at };

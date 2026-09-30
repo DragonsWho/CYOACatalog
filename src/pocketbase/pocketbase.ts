@@ -486,6 +486,8 @@ export type Comment = RecordModel & {
   kind?: 'normal' | 'changelog';
   likes?: string[];
   likes_count?: number;
+  // Static viewer v2 page note: page index + box (page fractions); see StaticViewer/notes.ts.
+  anchor?: { page: number; b: [number, number, number, number] } | null;
 } & {
   expand?: {
     author?: User;

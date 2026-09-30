@@ -1004,20 +1004,23 @@ func serveFromR2(
 	isHTMLFile := strings.HasSuffix(filePath, ".html") || strings.HasSuffix(filePath, ".htm")
 	cheatInject := e.Request.URL.Query().Get("__cheat") == "1" && isHTMLFile
 	saveInject := e.Request.URL.Query().Get("__save") == "1" && isHTMLFile
+	// ?__tr=1: translation desk shim (tr_shim.js). The desk adds __cheat=1 too (proofreaders use the
+	// cheat panel to reach every branch); the companion goes first, tr_shim after it.
+	trInject := e.Request.URL.Query().Get("__tr") == "1" && isHTMLFile
 	bannerInject := isHTMLFile && len(extraInject) > 0 && len(extraInject[0]) > 0
 	// Inject only when size is known and within the cap. Unknown size → don't: better serve without
 	// shim than read unbounded data into memory.
-	if cheatInject || saveInject || bannerInject {
+	if cheatInject || saveInject || trInject || bannerInject {
 		if obj.ContentLength == nil || *obj.ContentLength > maxInjectSize {
 			size := int64(-1)
 			if obj.ContentLength != nil {
 				size = *obj.ContentLength
 			}
 			fmt.Printf("[hosting] inject skipped for %s: size %d, cap %d\n", r2Key, size, int64(maxInjectSize))
-			cheatInject, saveInject, bannerInject = false, false, false
+			cheatInject, saveInject, trInject, bannerInject = false, false, false, false
 		}
 	}
-	if cheatInject || saveInject || bannerInject {
+	if cheatInject || saveInject || trInject || bannerInject {
 		// LimitReader in case ContentLength lied: read one byte past the cap to tell "exactly cap" from
 		// "more".
 		body, rerr := io.ReadAll(io.LimitReader(obj.Body, maxInjectSize+1))
@@ -1034,11 +1037,14 @@ func serveFromR2(
 			tag := []byte(`<script src="/` + cheatShimPath + `" data-cyoa-cheat></script>`)
 			body = injectBeforeClose(body, tag)
 		}
+		if trInject {
+			body = injectBeforeClose(body, []byte(`<script src="/`+trShimPath+`" data-cyoa-tr></script>`))
+		}
 		if bannerInject {
 			body = injectBeforeClose(body, extraInject[0])
 		}
 		e.Response.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
-		if cheatInject || bannerInject {
+		if cheatInject || trInject || bannerInject {
 			// Reserved banner depends on is_reserved — keep CDN from caching it long, or the bannered
 			// version sticks at the edge after a claim.
 			e.Response.Header().Set("Cache-Control", "no-store")
@@ -1514,6 +1520,14 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			}
 
 			path := strings.TrimPrefix(e.Request.URL.Path, "/")
+
+			if path == trShimPath {
+				e.Response.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+				e.Response.Header().Set("Cache-Control", "public, max-age=300")
+				e.Response.WriteHeader(http.StatusOK)
+				_, _ = e.Response.Write([]byte(trShimJS))
+				return nil
+			}
 
 			if path == cheatShimPath {
 				e.Response.Header().Set("Content-Type", "application/javascript; charset=utf-8")

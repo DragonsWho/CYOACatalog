@@ -400,6 +400,23 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 					changed["cyoa_pages"] = oldPages
 					game.Set("cyoa_pages", vals)
 				}
+				// Previews pair with pages by index (names differ). Keep that pairing for the kept pages,
+				// else the edit dialog and the blur-up show another page's preview. Only when they were
+				// aligned before; dropped previews are regenerable (make_previews), not archived.
+				if len(removedPages) > 0 {
+					oldPrev := game.GetStringSlice("cyoa_pages_preview")
+					if len(oldPrev) == len(oldPages) {
+						prevOf := make(map[string]string, len(oldPages))
+						for i, n := range oldPages {
+							prevOf[n] = oldPrev[i]
+						}
+						keptPrev := make([]string, 0, len(keep))
+						for _, n := range keep {
+							keptPrev = append(keptPrev, prevOf[n])
+						}
+						game.Set("cyoa_pages_preview", keptPrev)
+					}
+				}
 			}
 
 			if len(changed) == 0 {

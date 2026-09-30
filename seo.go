@@ -194,6 +194,7 @@ var knownAppPaths = map[string]bool{
 	"search":           true,
 	"semantic-search":  true,
 	"terms-of-service": true,
+	"translate":        true,
 	"verification":     true,
 	// "play" must NOT be here: /play/<user>/<slug>/… belongs to hosting (hosting.go); bare /play,
 	// /play/<user> have no frontend route and were soft 404s.

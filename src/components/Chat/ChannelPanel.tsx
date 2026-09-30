@@ -165,8 +165,8 @@ export default function ChannelPanel({
   const { pins } = useChatNotes();
 
   // Public rooms in author order (`sort`), DMs/private by freshness — on purpose: public rooms are
-  // a fixed map (muscle memory), DMs live by conversation. Pinned ones keep their manual order
-  // regardless of freshness.
+  // a fixed map (muscle memory), DMs live by conversation. Pinned ones (DMs, private rooms and
+  // topics) keep their manual order regardless of freshness.
   const { rooms, community, dms, pinned } = useMemo(() => {
     const rank = new Map(pins.map((id, i) => [id, i]));
     const pub: ShoutChannel[] = [];
@@ -184,25 +184,33 @@ export default function ChannelPanel({
       }
       (c.is_private ? priv : pub).push(c);
     });
-    const top = priv.filter((c) => rank.has(c.id))
+    const top = [...priv, ...user].filter((c) => rank.has(c.id))
       .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
     const rest = priv.filter((c) => !rank.has(c.id))
       .sort((a, b) => channelLastAt(b.id) - channelLastAt(a.id));
-    return { rooms: pub, community: user, dms: rest, pinned: top };
+    return {
+      rooms: pub,
+      community: user.filter((c) => !rank.has(c.id)),
+      dms: rest,
+      pinned: top,
+    };
   }, [channels, active, hidden, pins]);
 
-  // Send the whole order upward, built from the VISIBLE list: this also purges pins of
-  // conversations that no longer exist, else they'd accumulate in the DB.
-  const pinIds = () => pinned.map((c) => c.id);
+  // Send the whole pin list upward. Ids not on screen are KEPT (a topic pinned on the index may not
+  // be loaded here yet; dropping it would silently unpin it). Dead ids are purged by the server on
+  // save (it keeps only visible conversations and live topics).
   const togglePin = (id: string) => {
-    const ids = pinIds();
-    onPins(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+    onPins(pins.includes(id) ? pins.filter((x) => x !== id) : [...pins, id]);
   };
+  // Swap two neighbours of the VISIBLE order inside the full list.
   const movePin = (idx: number, dir: -1 | 1) => {
-    const ids = pinIds();
     const to = idx + dir;
-    if (to < 0 || to >= ids.length) return;
-    [ids[idx], ids[to]] = [ids[to], ids[idx]];
+    if (to < 0 || to >= pinned.length) return;
+    const a = pins.indexOf(pinned[idx].id);
+    const b = pins.indexOf(pinned[to].id);
+    if (a < 0 || b < 0) return;
+    const ids = [...pins];
+    [ids[a], ids[b]] = [ids[b], ids[a]];
     onPins(ids);
   };
 
@@ -212,7 +220,8 @@ export default function ChannelPanel({
     const fresh = !isActive && !mentioned && hasNew(c.id);
     const card = c.is_dm ? memberCard(dmPeer(c, meId)) : undefined;
     // Reserve exactly the right-side buttons' width so the name truncates BEFORE them. Pinned rows
-    // get no close ✕ (can't close while pinned).
+    // get no close ✕ (can't close while pinned). Topics get no buttons at all, pinned or not: the
+    // compact panel only SHOWS pinned topics; pin/unpin/order lives on the topic index.
     const btns = !c.is_private ? 0 : pinIdx >= 0 ? 3 : 1 + (c.is_dm ? 1 : 0);
 
     const inner = (

@@ -216,7 +216,7 @@ export const CHAT_THREADS_PATH = '/chat/threads';
 
 // Mirror of shoutCommunityPinsMax (the overall pin cap is higher and counts DMs too; this one is
 // for topics).
-export const COMMUNITY_PINS_MAX = 10;
+export const COMMUNITY_PINS_MAX = 5;
 
 // Fallback to the old single field: topics created before the schema change store their image only
 // there; without it their headers would go empty.

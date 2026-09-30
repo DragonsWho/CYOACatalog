@@ -676,6 +676,8 @@ export default function ChatView({
   // An explicit deep link creates a hole in the sequential read boundary: one shown message doesn't
   // mean everything before it was seen.
   const readGapChannelRef = useRef('');
+  // Bumped when the gap clears by scrolling: the mark-read effect gates on the ref, which can't wake it.
+  const [readGapOpened, setReadGapOpened] = useState(0);
   const explicitNavigationRef = useRef(false);
 
   const captureReadingPosition = useCallback((channelId?: string) => {
@@ -917,6 +919,39 @@ export default function ChatView({
     });
     return () => { alive = false; };
   }, [community, communityReload, communitySideReload, withCommunity, noteCommunityIds]);
+
+  // Pinned topics for the side panel. The side list holds only the freshest dozen, so a pinned
+  // topic is often absent from `channels`; fetch those by id (≤ COMMUNITY_PINS_MAX, cheap). Kept
+  // out of `channels` on purpose: the side-list effect rebuilds the topic segment wholesale.
+  // `pinTried` stops refetch loops on dead ids (the server purges them on the next pin save).
+  // Answers are applied even if deps changed meanwhile (`channels` churns every sync): dropping them
+  // left the id "tried" forever and the pinned topic never showed.
+  const [pinnedRooms, setPinnedRooms] = useState<Record<string, CommunityRoom>>({});
+  const pinTriedRef = useRef<Set<string>>(new Set());
+  const pinnedThreadIdsRef = useRef<string[]>([]);
+  const pinFetchUserRef = useRef('');
+  pinFetchUserRef.current = signedIn ? user?.id ?? '' : '';
+  useEffect(() => {
+    // Wait for the channel list: before it, DM/private pins look "unknown" and get fetched as topics.
+    if (!community || !signedIn || channels.length === 0) return;
+    const owner = pinFetchUserRef.current;
+    const known = new Set(channels.map((c) => c.id));
+    const missing = chatNotes.pins.filter((id) => (
+      !known.has(id) && !pinnedRooms[id] && !pinTriedRef.current.has(id)
+    ));
+    if (missing.length === 0) return undefined;
+    missing.forEach((id) => pinTriedRef.current.add(id));
+    void Promise.all(missing.map((id) => fetchCommunityRoom(id))).then((res) => {
+      if (pinFetchUserRef.current !== owner) return;
+      const got = res.filter((r): r is CommunityRoom => Boolean(r?.owner || r?.anon));
+      if (got.length === 0) return;
+      setPinnedRooms((cur) => {
+        const next = { ...cur };
+        for (const r of got) next[r.id] = r;
+        return next;
+      });
+    });
+  }, [community, signedIn, chatNotes.pins, channels, pinnedRooms]);
 
   useEffect(() => {
     fetchChannels().then((cs) => {
@@ -1458,6 +1493,7 @@ export default function ChatView({
   const watchIds = useCallback((): string[] | undefined => {
     const out: string[] = [];
     const add = (id: string) => { if (id && !out.includes(id)) out.push(id); };
+    pinnedThreadIdsRef.current.forEach(add);
     channelsRef.current.forEach((c) => { if (c.community) add(c.id); });
     watchRef.current.forEach(add);
     return out.length ? out : undefined;
@@ -1574,7 +1610,7 @@ export default function ChatView({
     const latest = messagesRef.current.at(-1);
     if (latest && !messageInChannel(latest, activeChannelId, isDefaultChannel)) return undefined;
     if (latest && activeChannelId && latest.channel === activeChannelId) {
-      readAttention(activeChannelId, latest.id, latest.created);
+      readAttention(activeChannelId, latest.id, latest.created, true);
       void dismissChatNotifications(activeChannelId, pbDateMs(latest.created));
     }
 
@@ -1610,7 +1646,7 @@ export default function ChatView({
     return () => window.clearTimeout(t);
   // atBottom in deps to RE-RUN (the gate reads a ref, which doesn't trigger effects); without it
   // the "new" dot stayed after the user scrolled back down.
-  }, [activeChannelId, midView, messages, chanLast, atBottom, awake, loading, hasNewer, isDefaultChannel]);
+  }, [activeChannelId, midView, messages, chanLast, atBottom, awake, loading, hasNewer, isDefaultChannel, readGapOpened]);
 
   useEffect(() => {
     activePillRef.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -1804,6 +1840,12 @@ export default function ChatView({
     }
     const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     atBottomRef.current = fromBottom < 60;
+    // Scrolled down to the live tail after a notification jump: the gap is read now. Else a DM
+    // opened from the bell stayed unread ("@" + header badge) until a room switch.
+    if (readGapChannelRef.current && atBottomRef.current && !hasNewerRef.current && !pendingJumpRef.current) {
+      readGapChannelRef.current = '';
+      setReadGapOpened((n) => n + 1);
+    }
     setAtBottom((cur) => (cur === atBottomRef.current ? cur : atBottomRef.current));
     captureReadingPosition(activeChannel?.id);
     // Different thresholds: history at the very edge, tail early. While the OP is expanded don't
@@ -2756,6 +2798,20 @@ export default function ChatView({
     ));
   }, [channels, blockedSet, user?.id]);
 
+  // Side panel = column + pinned topics not loaded into it (see `pinnedRooms`). Only currently
+  // pinned ones: an unpinned topic leaves the panel at once.
+  const panelChannels = useMemo(() => {
+    if (!community || !signedIn) return channelsShown;
+    const have = new Set(channelsShown.map((c) => c.id));
+    const extra = chatNotes.pins
+      .filter((id) => !have.has(id) && pinnedRooms[id])
+      .map((id) => communityAsChannel(pinnedRooms[id]));
+    return extra.length ? [...channelsShown, ...extra] : channelsShown;
+  }, [community, signedIn, channelsShown, chatNotes.pins, pinnedRooms]);
+  pinnedThreadIdsRef.current = panelChannels
+    .filter((c) => c.community && chatNotes.pins.includes(c.id))
+    .map((c) => c.id);
+
   // Permanent rooms = author's: public, ownerless, not topics.
   const permanentRooms = useMemo(
     () => channelsShown.filter((c) => !c.is_dm && !c.is_private && !c.community),
@@ -3037,7 +3093,7 @@ export default function ChatView({
   // twice).
   const roomsList = (
     <ChannelPanel
-      channels={channelsShown}
+      channels={panelChannels}
       active={midView ? '' : active}
       meId={user?.id}
       mentions={chanMentions}
@@ -3053,7 +3109,15 @@ export default function ChatView({
         saveChatPins(ids).catch(() => setError('Pins not saved. Try again.'));
       }}
       signedIn={signedIn}
-      onPick={openChannel}
+      // A pinned topic outside the column goes through the topic path (adds it to channels, NSFW
+      // gate); everything else is a plain switch.
+      onPick={(slug) => {
+        const room = channels.some((c) => c.slug === slug)
+          ? undefined
+          : Object.values(pinnedRooms).find((r) => r.slug === slug);
+        if (room) openCommunityRoom(room);
+        else openChannel(slug);
+      }}
       // Topics section enabled by URL; without these handlers ChannelPanel doesn't render it.
       rating={rating}
       communityOpen={viewPrefs.communityOpen}
@@ -3651,21 +3715,20 @@ export default function ChatView({
           />
         </MenuItem>
         {/*
-          Where PERSONAL pins sit on the topic index. Default bottom: on top they pushed down the
-          topic feed itself. Shared ("pinned for everyone") pins stay on top always — the section's
-          showcase for first-time visitors.
+          Where PERSONAL pins sit on the topic index. Default top (cap is 5, the feed isn't pushed
+          far). Shared ("pinned for everyone") pins stay on top always.
         */}
-        <MenuItem onClick={() => setChatPref('threadPinsBottom', !viewPrefs.threadPinsBottom)}>
+        <MenuItem onClick={() => setChatPref('threadPinsTop', !viewPrefs.threadPinsTop)}>
           <ListItemIcon>
-            {viewPrefs.threadPinsBottom
-              ? <VerticalAlignBottomOutlinedIcon fontSize="small" />
-              : <VerticalAlignTopOutlinedIcon fontSize="small" />}
+            {viewPrefs.threadPinsTop
+              ? <VerticalAlignTopOutlinedIcon fontSize="small" />
+              : <VerticalAlignBottomOutlinedIcon fontSize="small" />}
           </ListItemIcon>
           <ListItemText
-            primary="Pinned threads at the bottom"
-            secondary={viewPrefs.threadPinsBottom
-              ? 'On — the thread list starts right away'
-              : 'Off — your pins sit above the list'}
+            primary="Pinned threads at the top"
+            secondary={viewPrefs.threadPinsTop
+              ? 'On — your pins sit above the list'
+              : 'Off — the thread list starts right away'}
           />
         </MenuItem>
         <Divider />

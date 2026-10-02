@@ -69,7 +69,10 @@ function inlineEntryCss(): Plugin {
 export default defineConfig({
   
   optimizeDeps: {
-    exclude: ["@jsquash/webp"]
+    exclude: ["@jsquash/webp"],
+    // Dev: scan lazy routes too. Otherwise the first visit to a lazy page with new deep imports
+    // (e.g. @mui/icons-material/X) re-optimizes deps and the in-flight chunk fails with 504.
+    entries: ["index.html", "src/**/*.tsx"],
   },
   plugins: [react(), prepaint(), inlineEntryCss()],
   define: {

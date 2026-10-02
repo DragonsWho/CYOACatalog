@@ -18,6 +18,7 @@ export interface BundlePage {
   thumb: string;
   orig: string; // file name in the bundle, or absolute /api/files/... path
   text?: string;
+  cards?: string; // auto-detected card boxes (page px), for choice marks — tools/static_bundle/cards.py
 }
 
 export interface BundleLang {

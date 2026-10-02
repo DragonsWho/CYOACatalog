@@ -41,13 +41,13 @@ import type { OverlayPara } from './overlay';
 import { createNote, deleteNote, fetchNotes, NoteAnchor, PageNote } from './notes';
 
 const PAGE_STEP = 20;
-const RAIL_W = 280;
+export const RAIL_W = 280;
 const COLUMN_MAX = 1200;
 
-function lsGet(k: string): string | null {
+export function lsGet(k: string): string | null {
   try { return localStorage.getItem(k); } catch { return null; }
 }
-function lsSet(k: string, v: string | null) {
+export function lsSet(k: string, v: string | null) {
   try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private mode */ }
 }
 
@@ -510,7 +510,7 @@ export default function StaticViewer({
 
 // ---------------------------------------------------------------------------------------------
 
-function NoteCard({ note, canDelete, onDelete }: { note: PageNote; canDelete: boolean; onDelete: () => void }) {
+export function NoteCard({ note, canDelete, onDelete }: { note: PageNote; canDelete: boolean; onDelete: () => void }) {
   const a = note.author;
   const avatar = a?.avatar && a.collectionId ? `/api/files/${a.collectionId}/${a.id}/${a.avatar}?thumb=100x100` : undefined;
   return (
@@ -534,7 +534,7 @@ function NoteCard({ note, canDelete, onDelete }: { note: PageNote; canDelete: bo
 
 // Right-hand rail beside the page: each card aims at its anchor's height; overlapping cards push
 // down (Google Docs style). Absolutely positioned inside the page wrapper → scrolls with the page.
-function NotesRail({
+export function NotesRail({
   notes, active, onActivate, canDelete, onDelete,
 }: {
   notes: PageNote[];
@@ -593,7 +593,7 @@ function NotesRail({
   );
 }
 
-function NewNoteDialog({
+export function NewNoteDialog({
   anchor, onClose, onSubmit,
 }: { anchor: NoteAnchor | null; onClose: () => void; onSubmit: (text: string) => Promise<void> }) {
   const [text, setText] = useState('');
@@ -630,7 +630,7 @@ function NewNoteDialog({
   );
 }
 
-function PageNavDialog({
+export function PageNavDialog({
   open, onClose, manifest, current, onPick,
 }: { open: boolean; onClose: () => void; manifest: BundleManifest; current: number; onPick: (i: number) => void }) {
   return (
@@ -665,7 +665,7 @@ function PageNavDialog({
   );
 }
 
-function DownloadDialog({ open, onClose, manifest }: { open: boolean; onClose: () => void; manifest: BundleManifest }) {
+export function DownloadDialog({ open, onClose, manifest }: { open: boolean; onClose: () => void; manifest: BundleManifest }) {
   const [busy, setBusy] = useState(false);
   const urls = manifest.pages.map((p) => fileUrl(manifest.key, p.orig));
   const downloadAll = async () => {
@@ -710,7 +710,7 @@ function DownloadDialog({ open, onClose, manifest }: { open: boolean; onClose: (
   );
 }
 
-function SearchDialog({
+export function SearchDialog({
   open, onClose, manifest, lang, onPick,
 }: { open: boolean; onClose: () => void; manifest: BundleManifest; lang: string | null; onPick: (h: SearchHit) => void }) {
   const [q, setQ] = useState('');
@@ -808,7 +808,7 @@ function SearchDialog({
 
 interface EditRow { id: string; lang: string; para: string; patch: OverlayPatch | null; author: string; created: string }
 
-function EditorPanel({
+export function EditorPanel({
   bundleKey, lang, paraKey, para, patch, dirty, onChange, onDiscard, onSaved, onClose,
 }: {
   bundleKey: string;

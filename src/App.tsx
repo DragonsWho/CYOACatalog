@@ -40,6 +40,7 @@ const ChatPage = lazy(() => import('./components/Chat/ChatPage'));
 const EmojiLab = lazy(() => import('./components/EmojiLab/EmojiLab'));
 const StaticLab = lazy(() => import('./components/StaticViewer/StaticLab'));
 const StaticLab2 = lazy(() => import('./components/StaticViewer2/StaticLab2'));
+const StaticLab3 = lazy(() => import('./components/StaticViewer3/StaticLab3'));
 const HomePage = lazy(() => import('./components/Home/HomePage'));
 const AnnouncementsLog = lazy(() => import('./components/Announcements/AnnouncementsLog'));
 const RoulettePage = lazy(() => import('./components/Roulette/RoulettePage'));
@@ -614,6 +615,8 @@ export default function App() {
                 <Route path="/static-lab/:key" element={<StaticLab />} />
                 <Route path="/static-lab2" element={<StaticLab2 />} />
                 <Route path="/static-lab2/:key" element={<StaticLab2 />} />
+                <Route path="/static-lab3" element={<StaticLab3 />} />
+                <Route path="/static-lab3/:key" element={<StaticLab3 />} />
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
                 <Route path="/translate" element={<TranslateHub />} />
                 <Route path="/translate/:key" element={<TranslateDesk />} />

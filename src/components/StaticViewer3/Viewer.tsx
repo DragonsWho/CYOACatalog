@@ -1,0 +1,747 @@
+// Static viewer, lab3 iteration (/static-lab3). Same bundle and page layers as v1 (StaticViewer/),
+// phone-first shell from lab2 plus:
+// - choice marks: tap options on the page, their price (read from the OCR layer) is spent from the
+//   tracker; the build can be copied as text (picks.ts, Tracker "Build");
+// - tracker as sheet (with a one-line mini bar) / side panel / window; own keypad on touch screens;
+//   the dock steps aside while it is open, the column is padded so nothing hides behind it;
+// - system "back" closes the top layer (marking → tracker → reading mode) instead of leaving;
+// - resume from the last page; pages load on as you scroll (no "Next 20" taps);
+// - one Escape / hotkey handler that yields to open dialogs;
+// - page list memoized apart from the shell: a page change re-renders the dock, not N pages.
+// Bundle v2: tiles up to 1920 wide; the whole original only where the screen needs more pixels,
+// never on touch devices.
+
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, Drawer, FormControlLabel, MenuItem, Select, ToggleButton,
+  ToggleButtonGroup, Typography, useMediaQuery,
+} from '@mui/material';
+import TranslateIcon from '@mui/icons-material/Translate';
+
+import { AuthContext } from '../../pocketbase/pocketbase';
+import {
+  BakedEdits, BundleManifest, BundlePage, fetchBundleJson, fetchManifest, guessLang, LANG_NAMES, OverlayPatch, sortLangs, STATIC_JUMP_EVENT,
+} from '../StaticViewer/bundle';
+import type { OverlayPara } from '../StaticViewer/overlay';
+import { createNote, deleteNote, fetchNotes, NoteAnchor, PageNote } from '../StaticViewer/notes';
+import type { PageHighlight, ViewMode } from '../StaticViewer/StaticPage';
+import {
+  DownloadDialog, EditorPanel, lsGet, lsSet, NewNoteDialog, NoteCard, NotesRail, PageNavDialog, RAIL_W, SearchDialog,
+} from '../StaticViewer/StaticViewer';
+import StaticPage, { PickAction, tileTierW } from './StaticPage';
+import Dock, { quietDock } from './Dock';
+import Tracker, { TrackerInset } from './Tracker';
+import { MoreSheet, SettingsDialog } from './Settings';
+import { buzz, TrackerLayout, useViewerPrefs } from './prefs';
+import { useTrackerGesture } from './gestures';
+import { fmt, useTrackerState } from './tracker';
+import type { Pick } from './picks';
+import PickToast, { PickToastMsg } from './PickToast';
+
+const PAGE_STEP = 20;
+const COLUMN_MAX = 1200;
+const NO_NOTES: PageNote[] = [];
+const NO_PICKS: Pick[] = [];
+const FOCUS_Z = 1130; // over the AppBar (1100), under dock (1140) / tracker (1150) / dialogs (1300)
+const MODES: ViewMode[] = ['fit', 'wide', 'orig'];
+const NO_INSET: TrackerInset = { bottom: 0, side: null, width: 0 };
+
+function anyModalOpen() {
+  return !!document.querySelector('.MuiModal-root:not(.MuiModal-hidden)');
+}
+
+interface Props {
+  bundleKey: string;
+  gameId?: string | null;
+  commentsAnchorId?: string;
+  initialLang?: string | null;
+}
+
+export default function StaticViewer3({ bundleKey, gameId: gameIdProp, commentsAnchorId, initialLang }: Props) {
+  const { user, isModerator } = useContext(AuthContext);
+  const prefs = useViewerPrefs();
+  const [manifest, setManifest] = useState<BundleManifest | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [edits, setEdits] = useState<BakedEdits>({});
+  // own key: v1 shares 'sv.mode' and its 'orig' means something else on phones
+  const [mode, setMode] = useState<ViewMode>(() => {
+    const m = lsGet('sv3.mode') as ViewMode;
+    return MODES.includes(m) ? m : 'fit';
+  });
+  const [lang, setLang] = useState<string | null>(null);
+  const [peek, setPeek] = useState(() => lsGet('sv.peek') !== '0');
+  const [shown, setShown] = useState(PAGE_STEP);
+  const [current, setCurrent] = useState(0);
+  const [navOpen, setNavOpen] = useState(false);
+  const [dlOpen, setDlOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [trackerOpen, setTrackerOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [toast, setToast] = useState<PickToastMsg | null>(null);
+  const [inset, setInset] = useState<TrackerInset>(NO_INSET);
+  const [focus, setFocus] = useState(false);
+  const [resumeAt, setResumeAt] = useState<number | null>(null);
+  const [highlight, setHighlight] = useState<PageHighlight | null>(null);
+  const [notes, setNotes] = useState<PageNote[]>([]);
+  const [notesSupported, setNotesSupported] = useState(false);
+  const [notesVisible, setNotesVisible] = useState(() => lsGet('sv.notes') !== '0');
+  const [activeNote, setActiveNote] = useState<string | null>(null);
+  const [drawingNote, setDrawingNote] = useState(false);
+  const [pendingNote, setPendingNote] = useState<NoteAnchor | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [suggestOff, setSuggestOff] = useState(false);
+  const [selected, setSelected] = useState<{ key: string; para?: OverlayPara } | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, OverlayPatch>>({});
+  const [patchVersion, setPatchVersion] = useState(0);
+  const [columnW, setColumnW] = useState(0);
+  const canHover = useMediaQuery('(hover: hover)');
+  const coarse = useMediaQuery('(pointer: coarse)');
+  const landscape = useMediaQuery('(orientation: landscape)');
+  const [vw, setVw] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1200));
+  const [columnEl, setColumn] = useState<HTMLDivElement | null>(null);
+  const focusRef = useRef<HTMLDivElement>(null);
+  const pageEls = useRef<Map<number, HTMLDivElement>>(new Map());
+  const pendingJump = useRef<{ page: number; y: number } | null>(null);
+  const currentRef = useRef(0);
+  currentRef.current = current;
+  const [scroller, setScroller] = useState<HTMLElement | Window | null>(null);
+
+  // ---- load ----
+  useEffect(() => {
+    let off = false;
+    setManifest(undefined);
+    setError(null);
+    fetchManifest(bundleKey)
+      .then((m) => {
+        if (off) return;
+        setManifest(m);
+        if (!m) return;
+        const pick = initialLang ?? lsGet('sv.lang');
+        setLang(pick && Object.keys(m.langs).includes(pick) ? pick : null);
+        const pos = Number(lsGet(`sv3.pos.${bundleKey}`));
+        if (pos > 0 && pos < m.pages.length) setResumeAt(pos);
+      })
+      .catch((e) => !off && setError(String(e)));
+    return () => { off = true; };
+  }, [bundleKey, initialLang]);
+
+  useEffect(() => {
+    if (!manifest?.edits) { setEdits({}); return undefined; }
+    let off = false;
+    fetchBundleJson<BakedEdits>(bundleKey, manifest.edits).then((e) => !off && setEdits(e)).catch(() => !off && setEdits({}));
+    return () => { off = true; };
+  }, [bundleKey, manifest?.edits]);
+
+  const gameId = gameIdProp ?? manifest?.game ?? null;
+  // null until the manifest says which game this is — no stray "Points: 0" under the bundle key
+  const st = useTrackerState(manifest ? gameId ?? bundleKey : null);
+  const picksByPage = useMemo(() => {
+    const m = new Map<number, Pick[]>();
+    for (const k of st.picks) {
+      const a = m.get(k.page);
+      if (a) a.push(k); else m.set(k.page, [k]);
+    }
+    return m;
+  }, [st.picks]);
+  const { addPick, removePick } = st;
+  const applyCosts = prefs.pickApply;
+  const onPickToggle = useCallback((a: PickAction) => {
+    if ('remove' in a) {
+      removePick(a.remove);
+      buzz(8);
+      setToast({ kind: 'removed', at: Date.now() });
+      return;
+    }
+    const { pick, row } = addPick(a.add.page, a.add.b, a.add.label, a.add.cost, applyCosts);
+    buzz(14);
+    setToast({ kind: 'added', at: Date.now(), pickId: pick.id, label: pick.label, delta: pick.delta, unit: pick.unit, row: row ? `${row.name}: ${fmt(row.value + (pick.delta ?? 0))}` : null });
+  }, [addPick, removePick, applyCosts]);
+
+  const reloadNotes = useCallback(() => {
+    if (!gameId) return;
+    fetchNotes(gameId).then((r) => { setNotesSupported(r.supported); setNotes(r.notes); }).catch(() => {});
+  }, [gameId]);
+  useEffect(() => { reloadNotes(); }, [reloadNotes]);
+  const notesByPage = useMemo(() => {
+    const m = new Map<number, PageNote[]>();
+    for (const n of notes) {
+      const a = m.get(n.anchor.page);
+      if (a) a.push(n); else m.set(n.anchor.page, [n]);
+    }
+    return m;
+  }, [notes]);
+
+  // ---- layout ----
+  useLayoutEffect(() => {
+    const el = columnEl;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setColumnW(el.clientWidth));
+    ro.observe(el);
+    // functional update with bail-out: mobile URL-bar resizes fire constantly while scrolling
+    const onR = () => setVw((w) => (w === window.innerWidth ? w : window.innerWidth));
+    window.addEventListener('resize', onR);
+    return () => { ro.disconnect(); window.removeEventListener('resize', onR); };
+  }, [columnEl]);
+
+  const total = manifest?.pages.length ?? 0;
+  const visibleCount = Math.min(shown, total);
+  const maxPageW = useMemo(() => Math.max(1, ...(manifest?.pages.map((p) => p.w) ?? [1])), [manifest]);
+  // clientWidth includes the side-tracker padding; srcset must see only the room left for pages
+  const sidePad = trackerOpen && inset.side ? inset.width : 0;
+  const fitW = Math.min(Math.max(1, (columnW || COLUMN_MAX) - sidePad), maxPageW);
+  const wideDesk = !coarse && vw >= 900;
+  const eMode: ViewMode = mode === 'orig' && !wideDesk ? 'fit' : mode; // 1:1 is a desktop mode
+  const railMode = eMode === 'fit' && !focus && (vw - fitW) / 2 >= RAIL_W + 32;
+
+  useEffect(() => {
+    const measure = () => {
+      const sbw = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+      document.documentElement.style.setProperty('--scrollbar-width', `${sbw}px`);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  // ---- current page + resume position ----
+  useEffect(() => {
+    if (!manifest) return undefined;
+    const io = new IntersectionObserver(
+      (es) => { for (const e of es) if (e.isIntersecting) setCurrent(Number((e.target as HTMLElement).dataset.page)); },
+      { rootMargin: '-45% 0px -54% 0px' },
+    );
+    pageEls.current.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [manifest, visibleCount, eMode, focus]);
+  useEffect(() => {
+    if (!manifest) return undefined;
+    const t = window.setTimeout(() => lsSet(`sv3.pos.${bundleKey}`, current > 0 ? String(current) : null), 800);
+    if (current > 0) setResumeAt(null);
+    return () => window.clearTimeout(t);
+  }, [current, bundleKey, manifest]);
+
+  // ---- pages load on as the reader nears the end of the mounted ones ----
+  const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!sentinel) return undefined;
+    const io = new IntersectionObserver((es) => {
+      if (es[0]?.isIntersecting) setShown((s) => s + PAGE_STEP);
+    }, { rootMargin: '200% 0px' });
+    io.observe(sentinel);
+    return () => io.disconnect();
+    // re-observe per batch: IO only fires on change, a sentinel still in range would stall
+  }, [sentinel, visibleCount]);
+
+  // ---- scrolling (window, or the reading-mode layer) ----
+  const scrollToPage = useCallback((page: number, yFrac = 0) => {
+    const el = pageEls.current.get(page);
+    if (!el) { pendingJump.current = { page, y: yFrac }; return; }
+    const r = el.getBoundingClientRect();
+    quietDock();
+    const layer = focusRef.current;
+    if (layer && focus) layer.scrollTop += r.top + r.height * yFrac - 8;
+    else window.scrollTo({ top: window.scrollY + r.top + r.height * yFrac - 90, behavior: 'auto' });
+  }, [focus]);
+
+  const jumpTo = useCallback((page: number, yFrac = 0) => {
+    if (page >= shown) {
+      setShown(Math.ceil((page + 1) / PAGE_STEP) * PAGE_STEP);
+      pendingJump.current = { page, y: yFrac };
+    } else scrollToPage(page, yFrac);
+  }, [shown, scrollToPage]);
+
+  useEffect(() => {
+    const j = pendingJump.current;
+    if (j && pageEls.current.has(j.page)) {
+      pendingJump.current = null;
+      requestAnimationFrame(() => scrollToPage(j.page, j.y));
+    }
+  }, [visibleCount, scrollToPage]);
+
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ page: number; b: [number, number, number, number]; note?: string }>).detail;
+      if (!manifest || !d || d.page >= manifest.pages.length) return;
+      const p = manifest.pages[d.page];
+      setNotesVisible(true);
+      if (d.note) setActiveNote(d.note);
+      setHighlight({ page: d.page, box: [d.b[0] * p.w, d.b[1] * p.h, d.b[2] * p.w, d.b[3] * p.h], nonce: Date.now() });
+      jumpTo(d.page, Math.max(0, d.b[1] - 0.05));
+    };
+    window.addEventListener(STATIC_JUMP_EVENT, on);
+    return () => window.removeEventListener(STATIC_JUMP_EVENT, on);
+  }, [manifest, jumpTo]);
+
+  // ---- reading mode: same spot of the same page across the switch, whoever ends it ----
+  const spotNow = () => {
+    const page = currentRef.current;
+    const el = pageEls.current.get(page);
+    const r = el?.getBoundingClientRect();
+    return { page, y: el && r ? Math.min(1, Math.max(0, (window.innerHeight * 0.3 - r.top) / r.height)) : 0 };
+  };
+  const fsWanted = useRef(false);
+  const setFocusKeep = useCallback((next: boolean) => {
+    pendingJump.current = spotNow();
+    setFocus(next);
+  }, []);
+  const toggleFocus = useCallback(() => {
+    const next = !focus;
+    setFocusKeep(next);
+    fsWanted.current = next;
+    const de = document.documentElement;
+    if (next) {
+      if (coarse && de.requestFullscreen && !document.fullscreenElement) {
+        // the request is async: if reading mode was left before it resolved, undo it
+        de.requestFullscreen({ navigationUI: 'hide' }).then(() => { if (!fsWanted.current) document.exitFullscreen().catch(() => {}); }).catch(() => {});
+      }
+    } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }, [focus, coarse, setFocusKeep]);
+  useLayoutEffect(() => {
+    setScroller(focus && focusRef.current ? focusRef.current : window);
+    const j = pendingJump.current;
+    if (j) {
+      pendingJump.current = null;
+      requestAnimationFrame(() => {
+        const el = pageEls.current.get(j.page);
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        const off = r.top + r.height * j.y - window.innerHeight * 0.3;
+        quietDock();
+        if (focus && focusRef.current) focusRef.current.scrollTop += off;
+        else window.scrollBy(0, off);
+      });
+    }
+    if (!focus) return undefined;
+    // on <html>, not <body>: MUI modals save and later restore body's overflow and would undo ours
+    const de = document.documentElement;
+    const prev = de.style.overflow;
+    de.style.overflow = 'hidden';
+    // system exit from fullscreen (Android back / swipe) ends reading mode, keeping the spot
+    const onFs = () => { if (!document.fullscreenElement && coarse) { fsWanted.current = false; setFocusKeep(false); } };
+    document.addEventListener('fullscreenchange', onFs);
+    return () => { de.style.overflow = prev; document.removeEventListener('fullscreenchange', onFs); };
+  }, [focus, coarse, setFocusKeep]);
+
+  const commentsAfterFocus = useRef(false);
+  useEffect(() => {
+    if (focus || !commentsAfterFocus.current) return;
+    commentsAfterFocus.current = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = commentsAnchorId ? document.getElementById(commentsAnchorId) : null;
+      if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }));
+  }, [focus, commentsAnchorId]);
+  const jumpToComments = () => {
+    const el = commentsAnchorId ? document.getElementById(commentsAnchorId) : null;
+    if (focus) { commentsAfterFocus.current = true; toggleFocus(); return; }
+    if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+    else window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+  };
+  const toTop = () => { quietDock(); if (focus && focusRef.current) focusRef.current.scrollTop = 0; else window.scrollTo({ top: 0 }); };
+
+  // ---- tracker / gesture ----
+  const hintShown = useRef(false);
+  const openTracker = useCallback((via: 'dock' | 'gesture') => {
+    setTrackerOpen(true);
+    if (via === 'dock' && coarse && prefs.gesture !== 'none' && !hintShown.current && lsGet('sv3.gestureHint') !== '1') {
+      hintShown.current = true;
+      lsSet('sv3.gestureHint', '1');
+      const how = { swipeRight: 'a swipe left → right', doubleTap: 'a double-tap', longPress: 'a long press', twoFingerTap: 'a two-finger tap', none: '' }[prefs.gesture];
+      setToast({ kind: 'hint', at: Date.now(), text: `Tip: ${how} on the page opens this too. Change it in settings.` });
+    }
+  }, [coarse, prefs.gesture]);
+  const toggleTracker = useCallback(() => (trackerOpen ? setTrackerOpen(false) : openTracker('dock')), [trackerOpen, openTracker]);
+  const closeTracker = useCallback(() => setTrackerOpen(false), []);
+  const onInset = useCallback((i: TrackerInset) => setInset((o) => (o.bottom === i.bottom && o.side === i.side && o.width === i.width ? o : i)), []);
+  // stable: PickToast's timer restarts whenever onClose changes identity
+  const closeToast = useCallback(() => setToast(null), []);
+  const gestureFire = useCallback(() => setTrackerOpen((v) => !v), []);
+  useTrackerGesture(columnEl, prefs.gesture, gestureFire, coarse && !editing && !drawingNote && !picking);
+  const togglePicking = useCallback(() => { setPicking((v) => !v); setDrawingNote(false); setEditing(false); }, []);
+
+  // ---- system back closes the top layer (dialogs first, then marking → tracker → reading mode).
+  // One dummy history entry while anything is open; the right to pop it lives in a ref
+  // (history.state would survive F5, the right must not). After a pop closes one layer of
+  // several, the depth effect pushes a fresh entry, so the next back closes the next layer. ----
+  const layersRef = useRef({ picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen });
+  layersRef.current = { picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen };
+  const depth = [picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen].filter(Boolean).length;
+  const ownsEntry = useRef(false);
+  useEffect(() => {
+    if (depth > 0 && !ownsEntry.current) {
+      window.history.pushState({ ...window.history.state, svLayer: true }, '');
+      ownsEntry.current = true;
+    } else if (depth === 0 && ownsEntry.current) {
+      ownsEntry.current = false;
+      window.history.back();
+    }
+  }, [depth]);
+  // leaving the viewer with a layer open: drop our entry so "back" isn't a dead press
+  useEffect(() => () => { if (ownsEntry.current) { ownsEntry.current = false; window.history.back(); } }, []);
+  const toggleFocusRef = useRef(toggleFocus);
+  toggleFocusRef.current = toggleFocus;
+  // open order: back closes the most recently opened layer (tracker opened over marking goes first)
+  const order = useRef<string[]>([]);
+  const lv = layersRef.current;
+  for (const k of Object.keys(lv) as (keyof typeof lv)[]) {
+    const i = order.current.indexOf(k);
+    if (lv[k] && i < 0) order.current.push(k);
+    else if (!lv[k] && i >= 0) order.current.splice(i, 1);
+  }
+  useEffect(() => {
+    const on = () => {
+      if (!ownsEntry.current) return;
+      ownsEntry.current = false;
+      const top = order.current[order.current.length - 1];
+      if (top === 'settingsOpen') setSettingsOpen(false);
+      else if (top === 'moreOpen') setMoreOpen(false);
+      else if (top === 'navOpen') setNavOpen(false);
+      else if (top === 'searchOpen') setSearchOpen(false);
+      else if (top === 'dlOpen') setDlOpen(false);
+      else if (top === 'picking') setPicking(false);
+      else if (top === 'trackerOpen') setTrackerOpen(false);
+      else if (top === 'focus') toggleFocusRef.current();
+    };
+    window.addEventListener('popstate', on);
+    return () => window.removeEventListener('popstate', on);
+  }, []);
+
+  // ---- keys: one handler, yields to dialogs and text fields; Escape closes the top layer ----
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || anyModalOpen()) return;
+      if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      const l = layersRef.current;
+      if (e.key === 'Escape') {
+        if (l.picking) setPicking(false);
+        else if (l.trackerOpen) setTrackerOpen(false);
+        else if (l.focus) toggleFocusRef.current();
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k === 't') { e.preventDefault(); setTrackerOpen((v) => !v); }
+      else if (k === '/') { e.preventDefault(); setSearchOpen(true); }
+      else if (k === 'g') { e.preventDefault(); setNavOpen(true); }
+      else if (k === 'f') { e.preventDefault(); toggleFocusRef.current(); }
+      else if (k === 'c') { e.preventDefault(); togglePicking(); }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [togglePicking]);
+
+  const trackerLayout: TrackerLayout = prefs.trackerLayout !== 'auto'
+    ? prefs.trackerLayout
+    : wideDesk ? 'float' : landscape && vw >= 640 ? 'side' : 'sheet';
+  const trackerCovers = trackerOpen && trackerLayout !== 'float';
+
+  // ---- patches ----
+  const patchFor = useCallback((key: string): OverlayPatch | undefined => {
+    if (key in drafts) return drafts[key];
+    const a = edits['*']?.[key];
+    const b = lang ? edits[lang]?.[key] : undefined;
+    return a || b ? { ...a, ...b } : undefined;
+  }, [drafts, edits, lang]);
+  useEffect(() => { setPatchVersion((v) => v + 1); }, [drafts, edits, lang]);
+  const onDraft = useCallback((key: string, patch: OverlayPatch) => setDrafts((d) => ({ ...d, [key]: patch })), []);
+  const onSelectPara = useCallback((key: string | null, para?: OverlayPara) => setSelected(key ? { key, para } : null), []);
+  const onNoteClick = useCallback((id: string) => setActiveNote((a) => (a === id ? null : id)), []);
+  const onNoteRect = useCallback((page: number, b: [number, number, number, number]) => { setDrawingNote(false); setPendingNote({ page, b }); }, []);
+  const pageRef = useCallback((i: number, el: HTMLDivElement | null) => { if (el) pageEls.current.set(i, el); else pageEls.current.delete(i); }, []);
+  const deleteNoteCb = useCallback(async (n: PageNote) => { await deleteNote(n.id); reloadNotes(); }, [reloadNotes]);
+  const userId = user?.id;
+  const canDeleteNote = useCallback((n: PageNote) => !!userId && (n.author?.id === userId || isModerator), [userId, isModerator]);
+
+  const chooseLang = (l: string | null) => {
+    setLang(l);
+    lsSet('sv.lang', l ?? '');
+    setDrafts({});
+    setSelected(null);
+    if (!l) setEditing(false);
+  };
+  const chooseMode = (m: ViewMode) => { setMode(m); lsSet('sv3.mode', m); };
+  const toggleNotes = () => setNotesVisible((v) => { lsSet('sv.notes', v ? '0' : '1'); return !v; });
+
+  const suggested = useMemo(() => {
+    if (!manifest || lang || suggestOff || lsGet('sv.lang') !== null) return null;
+    return guessLang(Object.keys(manifest.langs));
+  }, [manifest, lang, suggestOff]);
+
+  if (error) return <Alert severity="error">Failed to load: {error}</Alert>;
+  if (manifest === undefined) return <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (manifest === null) return <Alert severity="info">No bundle for “{bundleKey}” yet.</Alert>;
+
+  const langs = sortLangs(Object.keys(manifest.langs));
+  const langMeta = lang ? manifest.langs[lang] : null;
+  const canNote = !!user && notesSupported && !!gameId;
+  const main = st.counters[0];
+
+  return (
+    <Box sx={{ width: '100%', '@keyframes svFlash': { '0%': { opacity: 1 }, '70%': { opacity: 1 }, '100%': { opacity: 0 } } }}>
+      {(langs.length > 0 || wideDesk) && (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', mb: 1, px: { xs: 1, sm: 0 } }}>
+          {langs.length > 0 && (
+            <>
+              <TranslateIcon fontSize="small" sx={{ opacity: 0.7 }} />
+              <Select size="small" value={lang ?? ''} displayEmpty onChange={(e) => chooseLang((e.target.value as string) || null)} sx={{ minWidth: 140 }} inputProps={{ 'aria-label': 'Language' }}>
+                <MenuItem value="">Original ({LANG_NAMES[manifest.srcLang] ?? manifest.srcLang})</MenuItem>
+                {langs.map((l) => <MenuItem key={l} value={l}>{LANG_NAMES[l] ?? l}</MenuItem>)}
+              </Select>
+              {langMeta && !langMeta.reviewed && <Chip size="small" color="warning" variant="outlined" label="machine translation" />}
+              {lang && canHover && (
+                <FormControlLabel
+                  sx={{ ml: 0 }}
+                  control={<Checkbox size="small" checked={peek} onChange={(e) => { setPeek(e.target.checked); lsSet('sv.peek', e.target.checked ? '1' : '0'); }} />}
+                  label={<Typography variant="body2">hover shows original</Typography>}
+                />
+              )}
+            </>
+          )}
+          <Box sx={{ flex: 1 }} />
+          {wideDesk && (
+            <ToggleButtonGroup size="small" exclusive value={eMode} onChange={(_, v) => v && chooseMode(v)}>
+              <ToggleButton value="fit">Column</ToggleButton>
+              <ToggleButton value="wide">Full width</ToggleButton>
+              <ToggleButton value="orig">1:1</ToggleButton>
+            </ToggleButtonGroup>
+          )}
+        </Box>
+      )}
+
+      {resumeAt !== null && (
+        <Alert
+          severity="info" sx={{ mb: 1, mx: { xs: 1, sm: 0 } }}
+          action={<Button color="inherit" size="small" onClick={() => { jumpTo(resumeAt); setResumeAt(null); }}>Go</Button>}
+          onClose={() => setResumeAt(null)}
+        >
+          Continue from page {resumeAt + 1}?
+        </Alert>
+      )}
+      {suggested && (
+        <Alert
+          severity="info" icon={<TranslateIcon />} sx={{ mb: 1, mx: { xs: 1, sm: 0 } }}
+          action={<Button color="inherit" size="small" onClick={() => chooseLang(suggested)}>Switch</Button>}
+          onClose={() => { lsSet('sv.lang', ''); setSuggestOff(true); }}
+        >
+          This game is available in {LANG_NAMES[suggested] ?? suggested}.
+        </Alert>
+      )}
+      {(picking || drawingNote) && (
+        <Alert
+          severity={picking ? 'success' : 'info'} icon={false}
+          sx={{ position: 'fixed', top: 'calc(8px + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)', zIndex: 1145, width: 'min(560px, calc(100vw - 16px))', boxShadow: 6, py: 0 }}
+          action={<Button color="inherit" size="small" onClick={() => (picking ? setPicking(false) : setDrawingNote(false))}>Done</Button>}
+        >
+          {picking
+            ? `Tap what you take, tap again to unmark.${applyCosts ? ' Prices are counted.' : ''}`
+            : 'Tap the spot you want to comment on (or drag a box).'}
+        </Alert>
+      )}
+
+      {/* same element in both modes: switching reading mode must not remount (and refetch) pages */}
+      <Box
+        ref={focusRef}
+        sx={focus ? {
+          position: 'fixed', inset: 0, zIndex: FOCUS_Z, bgcolor: '#000', overflowY: 'auto', overscrollBehavior: 'contain',
+          pt: 'env(safe-area-inset-top)', pb: 'calc(72px + env(safe-area-inset-bottom))',
+        } : undefined}
+      >
+        <Box
+          ref={setColumn}
+          data-hscroll={eMode === 'orig' ? '' : undefined}
+          sx={{
+            display: 'flex', flexDirection: 'column', gap: { xs: '6px', sm: '12px' },
+            alignItems: eMode === 'orig' ? 'flex-start' : 'center',
+            // nothing hides behind the tracker: the last page scrolls above the sheet, the side
+            // panel narrows the column instead of covering it
+            pb: `${trackerCovers ? inset.bottom : 0}px`,
+            ...(trackerCovers && inset.side && { [inset.side === 'left' ? 'pl' : 'pr']: `${inset.width}px` }),
+            ...(prefs.gesture === 'doubleTap' && coarse && { touchAction: 'manipulation' }),
+            ...(prefs.gesture === 'longPress' && coarse && { WebkitTouchCallout: 'none', '& svg, & img': { userSelect: 'none', WebkitUserSelect: 'none' } }),
+            ...(eMode === 'wide' && !focus && { width: 'calc(100vw - var(--scrollbar-width, 0px))', position: 'relative', left: '50%', transform: 'translateX(-50%)' }),
+            ...(eMode === 'orig' && { overflowX: 'auto', overscrollBehaviorX: 'contain' }),
+          }}
+        >
+          <PageList
+            manifest={manifest} count={visibleCount} mode={eMode} fitW={fitW} maxPageW={maxPageW} vw={vw} coarse={coarse}
+            lang={lang} patchFor={patchFor} patchVersion={patchVersion} peek={peek} editing={editing}
+            selectedPara={selected?.key ?? null} onSelectPara={onSelectPara} onDraft={onDraft}
+            notesByPage={notesByPage} notesVisible={notesVisible} activeNote={activeNote} onNoteClick={onNoteClick}
+            drawingNote={drawingNote} onNoteRect={onNoteRect} highlight={highlight} pageRef={pageRef}
+            picksByPage={picksByPage} picking={picking} onPickToggle={onPickToggle}
+            railMode={railMode} onActivateNote={setActiveNote} canDeleteNote={canDeleteNote} onDeleteNote={deleteNoteCb}
+          />
+          {visibleCount < total && (
+            <Box ref={setSentinel} sx={{ py: 3, px: 2, display: 'flex', gap: 1.5, justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
+              <Typography variant="body2" color="text.secondary">Pages 1–{visibleCount} of {total}</Typography>
+              <Button variant="outlined" onClick={() => setShown(total)}>Show all ({total})</Button>
+            </Box>
+          )}
+        </Box>
+      </Box>
+
+      {scroller && (
+        <Dock
+          current={current} total={total} scroller={scroller} trackerOpen={trackerOpen} focus={focus}
+          hiddenByTracker={trackerCovers}
+          picking={picking} onPicking={togglePicking} picksCount={st.picks.length}
+          trackerValue={main ? fmt(main.value) : null}
+          onPages={() => setNavOpen(true)} onTracker={toggleTracker}
+          onFocus={toggleFocus} onMore={() => setMoreOpen(true)}
+        />
+      )}
+      {trackerOpen && (
+        <Tracker
+          st={st} title={manifest.title} layout={trackerLayout} onClose={closeTracker}
+          onJump={(k) => { const p = manifest.pages[k.page]; setHighlight({ page: k.page, box: [k.b[0] * p.w, k.b[1] * p.h, k.b[2] * p.w, k.b[3] * p.h], nonce: Date.now() }); jumpTo(k.page, Math.max(0, k.b[1] - 0.05)); }}
+          onSettings={() => setSettingsOpen(true)} onInset={onInset}
+          onMark={() => { setTrackerOpen(false); setPicking(true); setDrawingNote(false); setEditing(false); }}
+        />
+      )}
+
+      <MoreSheet
+        open={moreOpen} onClose={() => setMoreOpen(false)}
+        langs={langs} srcLang={manifest.srcLang} lang={lang} onLang={chooseLang} machine={!!langMeta && !langMeta.reviewed}
+        mode={eMode} onMode={chooseMode} canOrig={wideDesk} showModes={vw >= 700}
+        notesAvailable={!!gameId && notesSupported} notesVisible={notesVisible} onNotes={toggleNotes}
+        canNote={canNote} onAddNote={() => { setDrawingNote(true); setPicking(false); setNotesVisible(true); }}
+        canEdit={isModerator && !!lang} editing={editing} onEdit={() => { setEditing((v) => !v); setSelected(null); setPicking(false); }}
+        onSearch={() => setSearchOpen(true)}
+        onDownload={() => setDlOpen(true)} onComments={jumpToComments} onTop={toTop} onSettings={() => setSettingsOpen(true)}
+      />
+      <PickToast
+        msg={toast} canTrack={applyCosts} bottomInset={trackerCovers ? inset.bottom : 0}
+        sideInset={trackerCovers ? inset : NO_INSET} onClose={closeToast}
+        // undo exactly what the toast is about, not whatever was done last
+        onUndo={() => { if (toast?.kind === 'added') st.removePick(toast.pickId); else st.undoLast(); setToast(null); }}
+        onTrack={(id) => {
+          const r = st.trackUnit(id);
+          setToast(r ? { kind: 'hint', at: Date.now(), text: `Now counting ${r.name}: ${fmt(r.value)}. Set its starting value in the tracker.` } : null);
+        }}
+      />
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <PageNavDialog open={navOpen} onClose={() => setNavOpen(false)} manifest={manifest} current={current} onPick={(i) => { setNavOpen(false); jumpTo(i); }} />
+      <DownloadDialog open={dlOpen} onClose={() => setDlOpen(false)} manifest={manifest} />
+      <SearchDialog
+        open={searchOpen} onClose={() => setSearchOpen(false)} manifest={manifest} lang={lang}
+        onPick={(h) => {
+          setSearchOpen(false);
+          const p = manifest.pages[h.page];
+          setHighlight({ page: h.page, box: h.box, nonce: Date.now() });
+          jumpTo(h.page, Math.max(0, h.box[1] / p.h - 0.08));
+        }}
+      />
+
+      <Drawer
+        anchor="bottom" open={!railMode && !!activeNote && notesVisible} onClose={() => setActiveNote(null)}
+        PaperProps={{ sx: { maxHeight: '60vh', p: 2, borderTopLeftRadius: 12, borderTopRightRadius: 12, pb: 'calc(16px + env(safe-area-inset-bottom))' } }}
+      >
+        {notes.filter((n) => n.id === activeNote).map((n) => (
+          <NoteCard key={n.id} note={n} canDelete={canDeleteNote(n)} onDelete={async () => { await deleteNote(n.id); setActiveNote(null); reloadNotes(); }} />
+        ))}
+      </Drawer>
+      <NewNoteDialog
+        anchor={pendingNote} onClose={() => setPendingNote(null)}
+        onSubmit={async (text) => {
+          if (!pendingNote || !gameId) return;
+          const id = await createNote(gameId, text, pendingNote);
+          setPendingNote(null);
+          reloadNotes();
+          setActiveNote(id);
+        }}
+      />
+      {editing && selected && lang && (
+        <EditorPanel
+          bundleKey={bundleKey} lang={lang} paraKey={selected.key} para={selected.para}
+          patch={patchFor(selected.key) ?? {}} dirty={selected.key in drafts}
+          onChange={(p) => onDraft(selected.key, p)}
+          onDiscard={() => setDrafts((d) => { const n = { ...d }; delete n[selected.key]; return n; })}
+          onSaved={(name) => {
+            setDrafts((d) => { const n = { ...d }; delete n[selected.key]; return n; });
+            fetchBundleJson<BakedEdits>(bundleKey, name).then(setEdits).catch(() => {});
+            setManifest((m) => (m ? { ...m, edits: name } : m));
+          }}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </Box>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page column, memoized apart from the shell: dock / tracker / current-page changes must not
+// walk N pages. Per-page derived values are computed once per manifest.
+
+interface ListProps {
+  manifest: BundleManifest;
+  count: number;
+  mode: ViewMode;
+  fitW: number;
+  maxPageW: number;
+  vw: number;
+  coarse: boolean;
+  lang: string | null;
+  patchFor: (key: string) => OverlayPatch | undefined;
+  patchVersion: number;
+  peek: boolean;
+  editing: boolean;
+  selectedPara: string | null;
+  onSelectPara: (key: string | null, para?: OverlayPara) => void;
+  onDraft: (key: string, patch: OverlayPatch) => void;
+  notesByPage: Map<number, PageNote[]>;
+  notesVisible: boolean;
+  activeNote: string | null;
+  onNoteClick: (id: string) => void;
+  drawingNote: boolean;
+  onNoteRect: (page: number, b: [number, number, number, number]) => void;
+  highlight: PageHighlight | null;
+  pageRef: (idx: number, el: HTMLDivElement | null) => void;
+  picksByPage: Map<number, Pick[]>;
+  picking: boolean;
+  onPickToggle: (a: PickAction) => void;
+  railMode: boolean;
+  onActivateNote: (id: string | null) => void;
+  canDeleteNote: (n: PageNote) => boolean;
+  onDeleteNote: (n: PageNote) => void;
+}
+
+const PageList = memo(function PageList(p: ListProps) {
+  const tiers = useMemo(() => p.manifest.pages.map(tileTierW), [p.manifest]);
+  const sizes = p.mode === 'orig' ? `${p.maxPageW}px` : p.mode === 'wide' ? '100vw' : `${Math.round(p.fitW)}px`;
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  // Whole original only where tiles are visibly short of pixels (10% margin, so resizing around the
+  // threshold doesn't flap), never on touch devices: a 2560×16k original decodes to ~160 MB.
+  const needsHd = (pg: BundlePage, tierW: number) => {
+    if (tierW >= pg.w) return false;
+    if (p.mode === 'orig') return true;
+    if (p.coarse || !p.fitW) return false;
+    const shownW = p.mode === 'wide' ? p.vw : Math.min(p.fitW, pg.w);
+    return shownW * dpr > tierW * 1.15;
+  };
+  return (
+    <>
+      {p.manifest.pages.slice(0, p.count).map((pg, i) => {
+        const pn = p.notesByPage.get(i) ?? NO_NOTES;
+        return (
+          <Box key={i} sx={{ position: 'relative', width: p.mode === 'fit' ? `min(100%, ${pg.w}px)` : p.mode === 'wide' ? '100%' : 'auto' }}>
+            <StaticPage
+              bundleKey={p.manifest.key} page={pg} idx={i} mode={p.mode} sizes={sizes} lang={p.lang}
+              trFile={p.lang ? p.manifest.langs[p.lang]?.files[i] ?? null : null}
+              patchFor={p.patchFor} patchVersion={p.patchVersion} peek={p.peek} editing={p.editing}
+              selectedPara={p.selectedPara} onSelectPara={p.onSelectPara} onDraft={p.onDraft}
+              notes={pn} notesVisible={p.notesVisible} activeNote={p.activeNote} onNoteClick={p.onNoteClick}
+              drawingNote={p.drawingNote} onNoteRect={p.onNoteRect} highlight={p.highlight} pageRef={p.pageRef}
+              hd={needsHd(pg, tiers[i])}
+              picks={p.picksByPage.get(i) ?? NO_PICKS} picking={p.picking} onPickToggle={p.onPickToggle}
+            />
+            {p.railMode && p.notesVisible && pn.length > 0 && (
+              <NotesRail notes={pn} active={p.activeNote} onActivate={p.onActivateNote} canDelete={p.canDeleteNote} onDelete={p.onDeleteNote} />
+            )}
+          </Box>
+        );
+      })}
+    </>
+  );
+});

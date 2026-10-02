@@ -434,6 +434,8 @@ export default function ShoutboxButton({ iconFontSize, padding, rating }: Shoutb
       if (window.visualViewport && window.visualViewport.scale > 1.05) { start = null; return; }
       const t = e.touches[0];
       if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) { start = null; return; }
+      // Widgets with their own horizontal gestures (viewer panels, sideways-scrolled pages) opt out.
+      if ((e.target as Element | null)?.closest?.('[data-no-gesture],[data-hscroll]')) { start = null; return; }
       start = { x: t.clientX, y: t.clientY };
     };
 

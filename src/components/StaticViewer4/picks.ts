@@ -91,7 +91,26 @@ export function detectCosts(text: string): Cost[] {
 const area = (b: number[]) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const xOverlap = (a: number[], b: number[]) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
 const inside = (b: number[], x: number, y: number, pad = 0) => x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad;
-const center = (p: TextPara) => [(p.b[0] + p.b[2]) / 2, (p.b[1] + p.b[3]) / 2];
+const mid = (b: number[]) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+
+// Paragraphs inside a box. One cut by the box (two glued cards split by hand) keeps only its
+// lines whose centre is inside: text.lines carry their own words, para.src is the whole run.
+function parasIn(text: PageText | null, box: number[]): TextPara[] {
+  const out: TextPara[] = [];
+  for (const p of text?.paras ?? []) {
+    const ins = p.lb.filter((l) => { const [cx, cy] = mid(l); return inside(box, cx, cy); }).length;
+    if (!ins) continue;
+    if (ins === p.lb.length) { out.push(p); continue; }
+    const ls = (text?.lines ?? []).filter((l) => {
+      const [cx, cy] = mid(l.b);
+      return inside(box, cx, cy) && inside(p.b, cx, cy);
+    });
+    if (!ls.length) continue;
+    const b = ls.reduce<number[]>((u, l) => [Math.min(u[0], l.b[0]), Math.min(u[1], l.b[1]), Math.max(u[2], l.b[2]), Math.max(u[3], l.b[3])], [...ls[0].b]);
+    out.push({ ...p, src: ls.map((l) => l.t).join(' '), b: b as TextPara['b'], lb: ls.map((l) => l.b) });
+  }
+  return out.sort((a, c) => a.b[1] - c.b[1]);
+}
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 // a short line is a title / price line; prose is longer
 const isShort = (p: TextPara) => p.lb.length <= 2 && oneLine(p.src).length <= 48;
@@ -125,7 +144,7 @@ export function choose(text: PageText | null, cards: number[][] | null, w: numbe
     .sort((a, b) => area(a) - area(b))[0];
 
   if (card) {
-    const inCard = paras.filter((p) => { const [cx, cy] = center(p); return inside(card, cx, cy); }).sort((a, b) => a.b[1] - b.b[1]);
+    const inCard = parasIn(text, card);
     // priced prose paragraphs are the card's own options (actions, tiers)
     const options = inCard.filter((p) => !isShort(p) && detectCosts(p.src).length > 0);
     const lineH = Math.max(8, ...inCard.flatMap((p) => p.lb.map((l) => l[3] - l[1])));
@@ -188,10 +207,7 @@ function paragraphAt(paras: TextPara[], w: number, h: number, x: number, y: numb
 
 // Price in a box drawn by hand (desktop drag): all prices of the text inside.
 export function costsIn(text: PageText | null, w: number, h: number, b: Box4): { label: string; costs: Cost[] } {
-  const ps = (text?.paras ?? []).filter((p) => {
-    const cx = (p.b[0] + p.b[2]) / 2 / w; const cy = (p.b[1] + p.b[3]) / 2 / h;
-    return cx >= b[0] && cx <= b[2] && cy >= b[1] && cy <= b[3];
-  }).sort((a, c) => a.b[1] - c.b[1]);
+  const ps = parasIn(text, [b[0] * w, b[1] * h, b[2] * w, b[3] * h]);
   return { label: titleOf(ps), costs: costsOf(ps.filter(isShort)).length ? costsOf(ps.filter(isShort)) : costsOf(ps) };
 }
 

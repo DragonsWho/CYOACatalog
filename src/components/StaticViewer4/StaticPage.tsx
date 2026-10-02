@@ -15,6 +15,8 @@ import { useLazyTile, useNear } from '../StaticViewer/useLazyTile';
 import type { PageNote } from '../StaticViewer/notes';
 import type { PageHighlight, ViewMode } from '../StaticViewer/StaticPage';
 import { Box4, choose, Cost, costsIn } from './picks';
+import { LayoutOverlay, LayoutTool } from './LayoutEditor';
+import type { PxBox } from './layoutPixels';
 import type { PickEntry } from './tracker';
 
 export type PickAction = { remove: string } | { add: { page: number; b: Box4; label: string; costs: Cost[] } };
@@ -114,6 +116,19 @@ interface Props {
   onAdjustBox: (id: string, b: Box4) => void;
   picking: boolean;
   onPickToggle: (a: PickAction) => void;
+  // shared card layout of this page (null = the bundle's auto cards) and the layout editor
+  layoutBoxes: PxBox[] | null;
+  layout: LayoutCtl | null;
+}
+
+export interface LayoutCtl {
+  tool: LayoutTool;
+  sel: { page: number; i: number } | null;
+  onTap: (page: number, x: number, y: number, hit: number) => void;
+  onDraw: (page: number, b: PxBox) => void;
+  onGrab: (page: number) => void;
+  onMove: (page: number, i: number, b: PxBox) => void;
+  onAuto: (page: number, boxes: PxBox[]) => void;
 }
 
 function iou(a: number[], b: number[]) {
@@ -202,7 +217,7 @@ function StaticPage(props: Props) {
   const {
     bundleKey, page, idx, mode, sizes, lang, trFile, patchFor, patchVersion, peek, editing, onPick,
     selectedPara, onSelectPara, onDraft, notes, notesVisible, activeNote, onNoteClick, drawingNote,
-    onNoteRect, highlight, pageRef, hd, picks, picking, onPickToggle, adjusting, onAdjustBox,
+    onNoteRect, highlight, pageRef, hd, picks, picking, onPickToggle, adjusting, onAdjustBox, layoutBoxes, layout,
   } = props;
   const boxRef = useRef<HTMLDivElement>(null);
   const near = useNear(boxRef);
@@ -219,13 +234,17 @@ function StaticPage(props: Props) {
   const [peekKey, setPeekKey] = useState<string | null>(null);
   // card boxes: only fetched once the reader marks choices on this page
   const [cards, setCards] = useState<number[][] | null>(null);
-  const wantCards = (picking || !!adjusting) && near && !!page.cards && !cards;
+  const wantCards = (picking || !!adjusting || !!layout) && near && !!page.cards && !cards;
   useEffect(() => {
     if (!wantCards || !page.cards) return undefined;
     let off = false;
     fetchBundleJson<number[][]>(bundleKey, page.cards).then((c) => !off && setCards(Array.isArray(c) ? c : [])).catch(() => !off && setCards([]));
     return () => { off = true; };
   }, [wantCards, bundleKey, page.cards]);
+  // the shared layout wins over the auto cards for taps, outlines and snapping
+  const boxes: number[][] | null = layoutBoxes ?? cards;
+  const onAuto = layout?.onAuto;
+  useEffect(() => { if (onAuto && cards) onAuto(idx, cards as PxBox[]); }, [onAuto, cards, idx]);
 
   useEffect(() => {
     if (!near || !page.text || text) return;
@@ -417,7 +436,7 @@ function StaticPage(props: Props) {
       )}
 
       {/* marking: what the layout found is outlined, so the reader sees what a tap will take */}
-      {picking && cards && cards.map((c, i) => (
+      {picking && boxes && boxes.map((c, i) => (
         <div key={`c${i}`} aria-hidden style={{
           position: 'absolute', left: pct(c[0], page.w), top: pct(c[1], page.h), width: pct(c[2] - c[0], page.w), height: pct(c[3] - c[1], page.h),
           border: '1px dashed rgba(61,220,132,.55)', borderRadius: 4, pointerEvents: 'none',
@@ -453,7 +472,7 @@ function StaticPage(props: Props) {
       {adjusting && picks.some((k) => k.id === adjusting) && (
         <AdjustBox
           b={(picks.find((k) => k.id === adjusting) as PickEntry).b}
-          pageEl={boxRef.current} cards={cards} w={page.w} h={page.h}
+          pageEl={boxRef.current} cards={boxes} w={page.w} h={page.h}
           onChange={(b) => onAdjustBox(adjusting, b)}
         />
       )}
@@ -493,7 +512,7 @@ function StaticPage(props: Props) {
               return;
             }
             const [fx, fy] = frac(e, rect);
-            const hit = choose(text, cards, page.w, page.h, fx, fy);
+            const hit = choose(text, boxes, page.w, page.h, fx, fy);
             // tap on a mark = unmark it; except a priced option inside a marked card (a second level)
             const under = picks.filter((k) => fx >= k.b[0] && fx <= k.b[2] && fy >= k.b[1] && fy <= k.b[3]);
             const same = under.find((k) => iou(k.b, hit.b) > 0.6);
@@ -510,6 +529,14 @@ function StaticPage(props: Props) {
             <div style={{ position: 'absolute', left: `${noteRect[0] * 100}%`, top: `${noteRect[1] * 100}%`, width: `${(noteRect[2] - noteRect[0]) * 100}%`, height: `${(noteRect[3] - noteRect[1]) * 100}%`, border: '2px dashed #3ddc84', pointerEvents: 'none' }} />
           )}
         </div>
+      )}
+
+      {layout && near && (
+        <LayoutOverlay
+          idx={idx} w={page.w} h={page.h} boxes={(boxes ?? []) as PxBox[]} pageEl={boxRef.current}
+          sel={layout.sel && layout.sel.page === idx ? layout.sel.i : null} tool={layout.tool}
+          onTap={layout.onTap} onDraw={layout.onDraw} onGrab={layout.onGrab} onMove={layout.onMove}
+        />
       )}
 
       {pageNotes.map((n) => {

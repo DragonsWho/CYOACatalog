@@ -33,6 +33,10 @@ import { buzz, TrackerLayout, useViewerPrefs } from './prefs';
 import { useTrackerGesture } from './gestures';
 import { chargeText, fmt, PickEntry, useTrackerState } from './tracker';
 import type { Box4 } from './picks';
+import { LayoutBar, LayoutTool } from './LayoutEditor';
+import { useLayout } from './layout';
+import { fitBox, PxBox, splitBox } from './layoutPixels';
+import type { LayoutCtl } from './StaticPage';
 import PickToast, { PickToastMsg } from './PickToast';
 
 const PAGE_STEP = 20;
@@ -164,6 +168,95 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
   // hand fix of a mark's box (from the journal): the tracker steps aside, handles on the page
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const onAdjustBox = useCallback((id: string, b: Box4) => patchEntry(id, { b }), [patchEntry]);
+
+  // ---- shared card layout editor (layout.ts, LayoutEditor.tsx) ----
+  const [layoutEdit, setLayoutEdit] = useState(false);
+  const [lTool, setLTool] = useState<LayoutTool>('select');
+  const [lSel, setLSel] = useState<{ page: number; i: number } | null>(null);
+  const [lBusy, setLBusy] = useState(false);
+  const lay = useLayout(bundleKey, manifest?.layout, layoutEdit, !!user);
+  const layRef = useRef(lay);
+  layRef.current = lay;
+  const lSelRef = useRef(lSel);
+  lSelRef.current = lSel;
+  const lToolRef = useRef(lTool);
+  lToolRef.current = lTool;
+  const hint = useCallback((text: string) => setToast({ kind: 'hint', at: Date.now(), text }), []);
+  const addBox = useCallback((page: number, b: PxBox) => {
+    const cur = layRef.current.current(page);
+    layRef.current.change(page, [...cur, b]);
+    setLSel({ page, i: cur.length });
+    setLTool('select');
+  }, []);
+  const onLayoutTap = useCallback((page: number, x: number, y: number, hit: number) => {
+    const L = layRef.current;
+    const tool = lToolRef.current;
+    const sel = lSelRef.current;
+    if (tool === 'add') {
+      const pg = manifest?.pages[page];
+      if (!pg) return;
+      const bw = Math.round(pg.w * 0.3); const bh = Math.round(Math.min(pg.h * 0.5, bw * 0.8));
+      const x0 = Math.round(Math.min(pg.w - bw, Math.max(0, x - bw / 2))); const y0 = Math.round(Math.min(pg.h - bh, Math.max(0, y - bh / 2)));
+      addBox(page, [x0, y0, x0 + bw, y0 + bh]);
+      return;
+    }
+    if (tool === 'merge' && sel) {
+      if (sel.page !== page || hit < 0 || hit === sel.i) { hint('Tap another box on the same page to merge with.'); return; }
+      const cur = L.current(page);
+      const a = cur[sel.i]; const b = cur[hit];
+      const u: PxBox = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+      const next = cur.filter((_, j) => j !== sel.i && j !== hit);
+      L.change(page, [...next, u]);
+      setLSel({ page, i: next.length });
+      setLTool('select');
+      return;
+    }
+    setLSel(hit >= 0 ? { page, i: hit } : null);
+  }, [manifest, addBox, hint]);
+  const onLayoutGrab = useCallback((page: number) => layRef.current.snapshot(page), []);
+  const onLayoutMove = useCallback((page: number, i: number, b: PxBox) => {
+    const cur = layRef.current.current(page);
+    layRef.current.change(page, cur.map((x, j) => (j === i ? b : x)), false);
+  }, []);
+  const layoutCtl = useMemo<LayoutCtl | null>(() => (layoutEdit ? {
+    tool: lTool, sel: lSel, onTap: onLayoutTap, onDraw: addBox, onGrab: onLayoutGrab, onMove: onLayoutMove, onAuto: lay.reportAuto,
+  } : null), [layoutEdit, lTool, lSel, onLayoutTap, addBox, onLayoutGrab, onLayoutMove, lay.reportAuto]);
+  const layoutBoxes = lay.boxesFor;
+  const onSplit = useCallback(async (axis: 'x' | 'y') => {
+    const sel = lSelRef.current;
+    if (!sel || !manifest) return;
+    setLBusy(true);
+    try {
+      const cur = layRef.current.current(sel.page);
+      const [a, b] = await splitBox(bundleKey, manifest.pages[sel.page], cur[sel.i], axis);
+      const next = [...cur.slice(0, sel.i), a, b, ...cur.slice(sel.i + 1)];
+      layRef.current.change(sel.page, next);
+      setLSel({ page: sel.page, i: sel.i });
+    } finally { setLBusy(false); }
+  }, [bundleKey, manifest]);
+  const onFit = useCallback(async () => {
+    const sel = lSelRef.current;
+    if (!sel || !manifest) return;
+    setLBusy(true);
+    try {
+      const cur = layRef.current.current(sel.page);
+      const f = await fitBox(bundleKey, manifest.pages[sel.page], cur[sel.i]);
+      if (f.some((v, j) => v !== cur[sel.i][j])) layRef.current.change(sel.page, cur.map((x, j) => (j === sel.i ? f : x)));
+      else hint('Nothing to trim: the box already hugs its content.');
+    } finally { setLBusy(false); }
+  }, [bundleKey, manifest, hint]);
+  const onLayoutDelete = useCallback(() => {
+    const sel = lSelRef.current;
+    if (!sel) return;
+    const cur = layRef.current.current(sel.page);
+    layRef.current.change(sel.page, cur.filter((_, j) => j !== sel.i));
+    setLSel(null);
+  }, []);
+  const startLayoutEdit = useCallback(() => {
+    setPicking(false); setTrackerOpen(false); setAdjusting(null); setEditing(false); setDrawingNote(false);
+    setLSel(null); setLTool('select'); setLayoutEdit(true);
+  }, []);
+  const endLayoutEdit = useCallback(() => { setLayoutEdit(false); setLSel(null); setLTool('select'); }, []);
 
   const reloadNotes = useCallback(() => {
     if (!gameId) return;
@@ -364,16 +457,18 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
   // stable: PickToast's timer restarts whenever onClose changes identity
   const closeToast = useCallback(() => setToast(null), []);
   const gestureFire = useCallback(() => setTrackerOpen((v) => !v), []);
-  useTrackerGesture(columnEl, prefs.gesture, gestureFire, coarse && !editing && !drawingNote && !picking);
+  useTrackerGesture(columnEl, prefs.gesture, gestureFire, coarse && !editing && !drawingNote && !picking && !layoutEdit);
   const togglePicking = useCallback(() => { setPicking((v) => !v); setDrawingNote(false); setEditing(false); }, []);
 
   // ---- system back closes the top layer (dialogs first, then marking → tracker → reading mode).
   // One dummy history entry while anything is open; the right to pop it lives in a ref
   // (history.state would survive F5, the right must not). After a pop closes one layer of
   // several, the depth effect pushes a fresh entry, so the next back closes the next layer. ----
-  const layersRef = useRef({ adjusting: !!adjusting, picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen });
-  layersRef.current = { adjusting: !!adjusting, picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen };
-  const depth = [!!adjusting, picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen].filter(Boolean).length;
+  const layersRef = useRef({ layoutEdit, adjusting: !!adjusting, picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen });
+  layersRef.current = { layoutEdit, adjusting: !!adjusting, picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen };
+  const depth = [layoutEdit, !!adjusting, picking, trackerOpen, focus, settingsOpen, moreOpen, navOpen, searchOpen, dlOpen].filter(Boolean).length;
+  const endLayoutRef = useRef(endLayoutEdit);
+  endLayoutRef.current = endLayoutEdit;
   const ownsEntry = useRef(false);
   useEffect(() => {
     if (depth > 0 && !ownsEntry.current) {
@@ -406,6 +501,7 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
       else if (top === 'navOpen') setNavOpen(false);
       else if (top === 'searchOpen') setSearchOpen(false);
       else if (top === 'dlOpen') setDlOpen(false);
+      else if (top === 'layoutEdit') endLayoutRef.current();
       else if (top === 'adjusting') setAdjusting(null);
       else if (top === 'picking') setPicking(false);
       else if (top === 'trackerOpen') setTrackerOpen(false);
@@ -423,7 +519,8 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
       if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       const l = layersRef.current;
       if (e.key === 'Escape') {
-        if (l.adjusting) setAdjusting(null);
+        if (l.layoutEdit) { if (lSelRef.current) setLSel(null); else endLayoutRef.current(); }
+        else if (l.adjusting) setAdjusting(null);
         else if (l.picking) setPicking(false);
         else if (l.trackerOpen) setTrackerOpen(false);
         else if (l.focus) toggleFocusRef.current();
@@ -536,7 +633,32 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
           This game is available in {LANG_NAMES[suggested] ?? suggested}.
         </Alert>
       )}
-      {(picking || drawingNote || adjusting) && (
+      {layoutEdit && (
+        <Alert
+          severity={lay.save === 'conflict' || lay.save === 'error' || lay.save === 'final' ? 'warning' : 'success'} icon={false}
+          sx={{ position: 'fixed', top: 'calc(8px + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)', zIndex: 1145, width: 'min(560px, calc(100vw - 16px))', boxShadow: 6, py: 0 }}
+          action={<Button color="inherit" size="small" onClick={endLayoutEdit}>Done</Button>}
+        >
+          <Box sx={{ fontWeight: 700, fontSize: 14 }}>
+            {lTool === 'add' ? `Tap where the new box goes${coarse ? '' : ' (or drag one)'}`
+              : lTool === 'merge' ? 'Tap the box to merge with'
+                : lSel ? 'Drag to move, knobs to resize' : 'Tap a box to fix it'}
+          </Box>
+          <Box sx={{ fontSize: 12, opacity: 0.85, lineHeight: 1.3 }}>
+            {lay.meta?.status === 'final' ? 'Final · ' : 'Beta · '}
+            {{
+              idle: lay.mode === 'local' ? 'kept on this device' : 'shared with everyone',
+              saving: 'saving…',
+              saved: lay.mode === 'shared' ? 'saved for everyone ✓' : 'saved on this device ✓',
+              conflict: 'someone changed this page – showing theirs',
+              final: 'approved; a moderator can reopen it',
+              login: 'on this device only – log in to share',
+              error: 'not saved – the next change retries',
+            }[lay.save]}
+          </Box>
+        </Alert>
+      )}
+      {(picking || drawingNote || adjusting) && !layoutEdit && (
         <Alert
           severity={picking || adjusting ? 'success' : 'info'} icon={false}
           sx={{ position: 'fixed', top: 'calc(8px + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)', zIndex: 1145, width: 'min(560px, calc(100vw - 16px))', boxShadow: 6, py: 0 }}
@@ -549,7 +671,13 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
           {adjusting
             ? 'Drag the box or its corners; edges stick to the card outlines.'
             : picking
-              ? `Tap what you take, tap again to unmark.${applyCosts ? ' Prices are counted.' : ''}`
+              ? <>
+                {`Tap what you take, tap again to unmark.${applyCosts ? ' Prices are counted.' : ''} `}
+                {/* wrong box under the finger → fix the shared layout for everyone */}
+                <Box component="button" type="button" onClick={startLayoutEdit} sx={{ all: 'unset', cursor: 'pointer', textDecoration: 'underline', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  Boxes wrong? Fix them
+                </Box>
+              </>
               : 'Tap the spot you want to comment on (or drag a box).'}
         </Alert>
       )}
@@ -570,7 +698,7 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
             alignItems: eMode === 'orig' ? 'flex-start' : 'center',
             // nothing hides behind the tracker: the last page scrolls above the sheet, the side
             // panel narrows the column instead of covering it
-            pb: `${trackerCovers ? inset.bottom : 0}px`,
+            pb: `${layoutEdit ? 80 : trackerCovers ? inset.bottom : 0}px`,
             ...(trackerCovers && inset.side && { [inset.side === 'left' ? 'pl' : 'pr']: `${inset.width}px` }),
             ...(prefs.gesture === 'doubleTap' && coarse && { touchAction: 'manipulation' }),
             ...(prefs.gesture === 'longPress' && coarse && { WebkitTouchCallout: 'none', '& svg, & img': { userSelect: 'none', WebkitUserSelect: 'none' } }),
@@ -584,7 +712,8 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
             selectedPara={selected?.key ?? null} onSelectPara={onSelectPara} onDraft={onDraft}
             notesByPage={notesByPage} notesVisible={notesVisible} activeNote={activeNote} onNoteClick={onNoteClick}
             drawingNote={drawingNote} onNoteRect={onNoteRect} highlight={highlight} pageRef={pageRef}
-            picksByPage={picksByPage} picking={picking} onPickToggle={onPickToggle} adjusting={adjusting} onAdjustBox={onAdjustBox}
+            picksByPage={picksByPage} picking={picking && !layoutEdit} onPickToggle={onPickToggle} adjusting={adjusting} onAdjustBox={onAdjustBox}
+            layoutBoxes={layoutBoxes} layoutCtl={layoutCtl}
             railMode={railMode} onActivateNote={setActiveNote} canDeleteNote={canDeleteNote} onDeleteNote={deleteNoteCb}
           />
           {visibleCount < total && (
@@ -596,7 +725,17 @@ export default function StaticViewer4({ bundleKey, gameId: gameIdProp, commentsA
         </Box>
       </Box>
 
-      {scroller && (
+      {layoutEdit && (
+        <LayoutBar
+          hasSel={!!lSel} tool={lTool} onTool={(t) => setLTool(t)} busy={lBusy}
+          onSplit={onSplit} onFit={onFit} onDelete={onLayoutDelete} onDeselect={() => { setLSel(null); setLTool('select'); }}
+          onUndo={() => { lay.undo(); setLSel(null); }} undoDepth={lay.undoDepth}
+          onReset={() => { lay.change(current, null); setLSel(null); hint(`Page ${current + 1}: back to the automatic boxes (Undo brings yours back).`); }}
+          onApprove={async () => { hint((await lay.approve()) ? 'Thanks! Counted as “looks right”.' : 'Could not send – are you logged in?'); }}
+          meta={lay.meta} shared={lay.mode === 'shared'}
+        />
+      )}
+      {scroller && !layoutEdit && (
         <Dock
           current={current} total={total} scroller={scroller} trackerOpen={trackerOpen} focus={focus}
           hiddenByTracker={trackerCovers}
@@ -714,6 +853,8 @@ interface ListProps {
   onAdjustBox: (id: string, b: Box4) => void;
   picking: boolean;
   onPickToggle: (a: PickAction) => void;
+  layoutBoxes: (page: number) => PxBox[] | null;
+  layoutCtl: LayoutCtl | null;
   railMode: boolean;
   onActivateNote: (id: string | null) => void;
   canDeleteNote: (n: PageNote) => boolean;
@@ -749,6 +890,7 @@ const PageList = memo(function PageList(p: ListProps) {
               hd={needsHd(pg, tiers[i])}
               picks={p.picksByPage.get(i) ?? NO_PICKS} picking={p.picking} onPickToggle={p.onPickToggle}
               adjusting={p.adjusting} onAdjustBox={p.onAdjustBox}
+              layoutBoxes={p.layoutBoxes(i)} layout={p.layoutCtl}
             />
             {p.railMode && p.notesVisible && pn.length > 0 && (
               <NotesRail notes={pn} active={p.activeNote} onActivate={p.onActivateNote} canDelete={p.canDeleteNote} onDelete={p.onDeleteNote} />

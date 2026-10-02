@@ -37,6 +37,7 @@ export interface BundleManifest {
   pages: BundlePage[];
   langs: Record<string, BundleLang>;
   edits: string | null;
+  layout?: string | null; // shared card layout, baked by static_layout.go
 }
 
 export interface TextLine { t: string; b: Box }

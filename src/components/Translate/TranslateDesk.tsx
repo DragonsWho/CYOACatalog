@@ -5,7 +5,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, IconButton, LinearProgress, MenuItem, Select, Snackbar, Stack, Tab,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, Drawer, Fab, IconButton, LinearProgress, MenuItem, Select, Snackbar, Stack, Tab,
   Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -67,13 +67,20 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const [version, setVersion] = useState(0);
   const [feedTick, setFeedTick] = useState(0);
   const [unit, setUnit] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabId>('lines');
+  // Phones open on the game: a proofreader reads, taps a line with the picker and fixes it in a sheet.
+  const [tab, setTab] = useState<TabId>(() => (window.matchMedia(theme.breakpoints.up('md').replace(/^@media\s*/, '')).matches ? 'lines' : 'game'));
+  const [sheet, setSheet] = useState<string | null>(null); // phone: line open in the bottom sheet over the game
   const [mode, setMode] = useState<ViewMode>('dst');
   const [picking, setPicking] = useState(false);
   const [help, setHelp] = useState(false);
   const [toastMsg, setToastMsg] = useState<{ msg: string; sev: 'success' | 'error' | 'info' } | null>(null);
   const [seenVersion, setSeenVersion] = useState(0);
   const [top, setTop] = useState(56);
+
+  // Rotating a tablet across the breakpoint: wide has no Game tab, phones have no side panel.
+  useEffect(() => {
+    if (wide) { setTab((v) => (v === 'game' ? 'lines' : v)); setSheet((s) => { if (s) setUnit(s); return null; }); }
+  }, [wide]);
 
   const seen = useRef<Set<string>>(new Set());
   const pendingSeen = useRef<Set<string>>(new Set());
@@ -192,12 +199,11 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const onPick = useCallback((keys: string[]) => {
     const u = keys.map((k) => k2u.get(k)).find(Boolean);
     if (u) {
-      setUnit(u);
-      if (!wide) setTab('lines');
+      if (wide) setUnit(u); else setSheet(u);
     } else setToastMsg({ msg: t('No translatable text there – try clicking right on the words.', '번역할 글자를 찾지 못했어요. 글자 위를 정확히 클릭해 보세요.'), sev: 'info' });
   }, [k2u, wide, t]);
   const pickPara = useCallback((key: string) => {
-    if (unitById.has(key)) { setUnit(key); if (!wide) setTab('lines'); }
+    if (unitById.has(key)) { if (wide) setUnit(key); else setSheet(key); }
   }, [unitById, wide]);
 
   const showInGame = useCallback((u: string) => {
@@ -230,6 +236,13 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     // seenVersion: the seen Set mutates in place
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion]);
+
+  // The sheet's line panel: "back" closes the sheet, "show in game" closes it and points at the text.
+  const sheetDesk: Desk | null = useMemo(() => desk && {
+    ...desk,
+    openUnit: (u) => setSheet(u),
+    showInGame: (u) => { setSheet(null); showInGame(u); },
+  }, [desk, showInGame]);
 
   // ---- render ----
   if (err) {
@@ -280,11 +293,16 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
         </ToggleButtonGroup>
         </Tooltip>
       )}
-      <Tooltip title={t('Pick text: click a text in the game to open its line', '텍스트 선택: 게임에서 글자를 클릭하면 그 줄이 열립니다')}>
+      {wide && <Tooltip title={t('Pick text: click a text in the game to open its line', '텍스트 선택: 게임에서 글자를 클릭하면 그 줄이 열립니다')}>
         <ToggleButton size="small" value="pick" selected={picking} onChange={() => setPicking((v) => !v)} color="warning" sx={{ py: 0.25 }}>
           <PickIcon fontSize="small" />&nbsp;{t('Pick text', '텍스트 선택')}
         </ToggleButton>
-      </Tooltip>
+      </Tooltip>}
+      {!wide && picking && (
+        <Typography variant="caption" color="warning.main" noWrap sx={{ minWidth: 0 }}>
+          {t('Tap a line to fix it', '고칠 문장을 탭하세요')}
+        </Typography>
+      )}
       <Box sx={{ flex: 1 }} />
       {!isStatic && (
         <>
@@ -374,6 +392,28 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
               {game}
             </Box>
             {tab !== 'game' && panel}
+            {tab === 'game' && (
+              <Fab
+                color={picking ? 'warning' : 'default'} onClick={() => setPicking((v) => !v)}
+                aria-label={t('Pick text', '텍스트 선택')}
+                sx={{ position: 'fixed', right: 16, bottom: 'calc(16px + env(safe-area-inset-bottom))', zIndex: 5 }}
+              >
+                <PickIcon />
+              </Fab>
+            )}
+            <Drawer
+              anchor="bottom" open={!!sheet} onClose={() => setSheet(null)}
+              PaperProps={{ sx: { maxHeight: '75dvh', borderTopLeftRadius: 12, borderTopRightRadius: 12 } }}
+            >
+              <Box sx={{ position: 'sticky', top: 0, zIndex: 1, display: 'flex', justifyContent: 'center', bgcolor: 'background.paper', pt: 0.75 }}>
+                <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'divider' }} />
+              </Box>
+              {sheet && sheetDesk && (
+                <DeskContext.Provider value={sheetDesk}>
+                  <UnitPanel key={sheet} u={sheet} compact onDone={() => setSheet(null)} />
+                </DeskContext.Provider>
+              )}
+            </Drawer>
           </>
         )}
       </Box>

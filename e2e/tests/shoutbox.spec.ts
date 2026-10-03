@@ -131,7 +131,9 @@ test.describe('shoutbox', () => {
     await page.waitForTimeout(6_000);
     await input.fill('keyboard: plain enter');
     await input.press('Enter');
-    await expect(page.getByText('keyboard: plain enter')).toBeVisible({ timeout: 10_000 });
+    // Scoped to the feed: realtime may echo the message before the composer clears.
+    const feed = page.getByLabel('Chat messages');
+    await expect(feed.getByText('keyboard: plain enter')).toBeVisible({ timeout: 10_000 });
     await expect(input).toHaveValue('');
 
     await input.fill('first line');
@@ -141,7 +143,7 @@ test.describe('shoutbox', () => {
 
     await page.waitForTimeout(6_000);
     await input.press('Control+Enter');
-    await expect(page.getByText('second line')).toBeVisible({ timeout: 10_000 });
+    await expect(feed.getByText('second line')).toBeVisible({ timeout: 10_000 });
     await expect(input).toHaveValue('');
   });
 

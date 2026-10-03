@@ -43,7 +43,11 @@ import { AuthContext, pb } from '../../pocketbase/pocketbase';
 import {
   dayLabel, pbDateMs, sameDay,
 } from '../CyoaPage/Comments/relativeTime';
-import { getAttention, subscribeAttention, noteAttention, readAttention, setAttentionChatOpen, listenAttentionNotifications } from '../Notifications/chatAttention';
+import { getAttention, noteAttention, setAttentionChatOpen, listenAttentionNotifications } from '../Notifications/chatAttention';
+import {
+  getUnread, subscribeUnread, markRead, mergeReads, noteLive, noteLiveTopic, noteTimes,
+} from './unread';
+import { kickUnreadSync, setChatSession } from './unreadSync';
 import { anonIdentity, nickColor } from '../Shoutbox/anonIdentity';
 import { useAnonMask } from '../Shoutbox/anonMask';
 import AnonMaskIcon from './AnonMaskIcon';
@@ -54,7 +58,7 @@ import {
   channelTitle as channelLabel,
   deleteMessage, deleteOwnMessage, editOwnMessage, fetchChannels, fetchMessages, fetchProfile,
   fetchMessage, fetchNewer, fetchPinned, fetchWho, messageInChannel, muteMessageSource, unmuteMessageSource, openDM, pinMessage,
-  pingPresence, postMessageV2, reactToMessage, subscribeMessages,
+  pingPresence, postMessageV2, reactToMessage, subscribeMessages, onRealtimeReconnect,
   blockUser, fetchBlocks, unblockUser, readMarks, saveChatPins, isCommunityChannel,
 } from '../Shoutbox/shoutboxApi';
 import { useChatNotes } from '../Shoutbox/chatNotes';
@@ -124,7 +128,6 @@ const OP_UNFOLD_NUDGE = 28;
 const SOUND_KEY = 'chatlab_sound';
 const DELPASS_KEY = 'chatlab_delpass';
 
-const SEEN_KEY = 'chatlab_channel_seen';
 const HIDDEN_KEY = 'chatlab_dm_hidden';
 
 // Hoisted styles: typing re-renders the screen; don't rebuild style objects per room each keypress.
@@ -193,45 +196,6 @@ function adoptLegacy(base: string) {
   } catch { }
 }
 
-function loadChannelSeen(): Record<string, number> {
-  try {
-    adoptLegacy(SEEN_KEY);
-    return JSON.parse(localStorage.getItem(scopedKey(SEEN_KEY)) || '{}');
-  } catch {
-    return {};
-  }
-}
-
-function saveChannelSeen(all: Record<string, number>) {
-  try {
-    localStorage.setItem(scopedKey(SEEN_KEY), JSON.stringify(all));
-  } catch { }
-}
-
-function markChannelsSeen(ids: string[], created?: string) {
-  const all = loadChannelSeen();
-  if (!created) return;
-  const now = pbDateMs(created) / 1000;
-  for (const id of ids) all[id] = Math.max(all[id] ?? 0, now);
-  saveChannelSeen(all);
-}
-
-// Merge takes the LARGER mark: sync can only move "read" forward, never light "new" on something
-// read. null = nothing to merge.
-function mergeChannelSeen(marks?: Record<string, number>): Record<string, number> | null {
-  if (!marks || !Object.keys(marks).length) return null;
-  const all = loadChannelSeen();
-  let changed = false;
-  for (const [id, at] of Object.entries(marks)) {
-    if (typeof at === 'number' && at > (all[id] ?? 0)) {
-      all[id] = at;
-      changed = true;
-    }
-  }
-  if (!changed) return null;
-  saveChannelSeen(all);
-  return all;
-}
 
 // "I closed this conversation": channel → close time. Removes it from MY list only; returns when
 // someone writes again (compared against last message time). Device-local like read marks (server
@@ -308,30 +272,6 @@ function makeDelPass(): string {
   return Array.from(b, (x) => x.toString(36).padStart(2, '0')).join('').slice(0, 16);
 }
 
-// Value-compare server responses: ping and roster come on timers with NEW objects each time; stored
-// as-is they re-rendered the whole screen every minute with nothing changed. Merge "last written"
-// by max and return the SAME reference if unchanged.
-function mergeNumMap(
-  cur: Record<string, number>,
-  next?: Record<string, number>,
-): Record<string, number> {
-  if (!next) return cur;
-  let grew = false;
-  const out: Record<string, number> = { ...cur };
-  for (const [k, v] of Object.entries(next)) {
-    if (v > (out[k] ?? 0)) { out[k] = v; grew = true; }
-  }
-  return grew ? out : cur;
-}
-
-function sameStrings(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((x, i) => x === b[i]);
-}
-
-function sameCounts(a: Record<string, number>, b: Record<string, number>): boolean {
-  const ka = Object.keys(a);
-  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
-}
 
 // Same list → keep the OLD array (else all names re-render every minute, see memo in MembersPanel).
 // Avatar compared too, or a changed avatar stays stale.
@@ -432,8 +372,18 @@ function communityAsChannel(r: CommunityRoom): ShoutChannel {
     is_private: false,
     is_dm: false,
     community: true,
+    created_at: r.created,
     tags: r.tags,
   };
+}
+
+// Topic list rows carry the server's last-reply time (`last_at`, from the DB). Fed into the "new
+// here" map the moment a list arrives: before, topic times came only with the minute ping, and the
+// first ping leaves before the list is loaded — returning readers saw no dots for a minute or more.
+function roomTimes(rooms: CommunityRoom[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rooms) if (r.last_at > 0) out[r.id] = r.last_at;
+  return out;
 }
 
 export default function ChatView({
@@ -483,32 +433,19 @@ export default function ChatView({
   // a keypress must not re-render the feed screen.
   const [replyTo, setReplyTo] = useState<ShoutMessage | null>(null);
 
-  const [chanLast, setChanLast] = useState<Record<string, number>>({});
-  const [legacyMentions, setChanMentions] = useState<string[]>([]);
-  const attention = useSyncExternalStore(subscribeAttention, getAttention);
-  const chanMentions = useMemo(() => signedIn
-    ? Object.entries(attention.channels).filter(([id, c]) => c.latest > (attention.reads[id] ?? 0)).map(([id]) => id)
-    : legacyMentions, [attention, signedIn, legacyMentions]);
-  // Topics that lit up WHILE I'm here (live message or created while chat open). A never-opened
-  // topic has no read mark, so "last message newer than mark" lit it ALWAYS — dots everywhere. Rule
-  // for column and index: opened topic → read mark decides; never opened → only what happened in my
-  // presence.
-  const [liveLit, setLiveLit] = useState<Record<string, true>>({});
-  // Which ids are topics (grows only): tells whether a missing read mark can be trusted.
+  // Everything "new" (dots, "+N", "@", the header badge) comes from ONE store (unread.ts); this
+  // screen only feeds it (realtime, topic lists, read marks) and draws from it.
+  const unread = useSyncExternalStore(subscribeUnread, getUnread);
+  // Which ids are topics (grows only): realtime lights a never-opened topic only while watched.
   const communityIdsRef = useRef<Set<string>>(new Set());
   const noteCommunityIds = useCallback((ids: string[]) => {
     for (const id of ids) if (id) communityIdsRef.current.add(id);
   }, []);
-  // Topic new-counts are computed by the SERVER (thousands of topics don't fit the shared pulse);
-  // delivered by the minute ping, no extra request.
-  const [chanNew, setChanNew] = useState<Record<string, number>>({});
-  const [channelSeen, setChannelSeen] = useState<Record<string, number>>(loadChannelSeen);
   const [hiddenDms, setHiddenDms] = useState<Record<string, number>>(loadHiddenDms);
   const openChannelsRef = useRef<string[]>([]);
-  // Read-mark snapshot AT PAGE OPEN, used for the "new" divider; live channelSeen updates as you
-  // read and the divider would crawl away under the cursor. Taken at first render, before the
-  // mark-read effect.
-  const seenAtOpenRef = useRef<Record<string, number>>(loadChannelSeen());
+  // Read-mark snapshot AT ROOM OPEN, used for the "new" divider; the live mark moves as you read and
+  // the divider would crawl away under the cursor.
+  const seenAtOpenRef = useRef<Record<string, number>>({});
   const [editing, setEditing] = useState<ShoutMessage | null>(null);
   const [touched, setTouched] = useState<string | null>(null);
   const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
@@ -593,6 +530,9 @@ export default function ChatView({
   const wide = availW >= 1160;
 
   const [anonKey, setAnonKey] = useState('');
+  // For the long-lived realtime handler: a guest recognizes own lines by anon_key.
+  const anonKeyRef = useRef(anonKey);
+  anonKeyRef.current = anonKey;
   const [online, setOnline] = useState(0);
   const [who, setWho] = useState<ShoutWho[]>([]);
   const [rest, setRest] = useState<ShoutRest>({ guests: 0, hidden: 0, cut: 0 });
@@ -703,22 +643,13 @@ export default function ChatView({
   // (written before rooms existed).
   const isDefaultChannel = Boolean(activeChannel && channels[0]?.id === activeChannel.id);
 
-  const channelNewCount = useCallback(
-    (id: string) => chanNew[id] ?? 0,
-    [chanNew],
-  );
-
-  const channelHasNew = useCallback(
-    (id: string) => {
-      const personal = attention.channels[id];
-      if (personal?.dm) return personal.latest > (attention.reads[id] ?? 0);
-      const seen = Math.max(channelSeen[id] ?? 0, (attention.reads[id] ?? 0) / 1000) || undefined;
-      // Never opened → only live-lit counts (liveLit). Rooms are exempt: a dozen, same for
-      // everyone; "never opened" is a fine reason for a dot.
-      if (seen === undefined && communityIdsRef.current.has(id)) return liveLit[id] === true;
-      return (chanLast[id] ?? 0) > (seen ?? 0);
-    },
-    [chanLast, channelSeen, liveLit, attention],
+  const channelNewCount = unread.count;
+  const channelHasNew = unread.hasNew;
+  // "@" can only come from the bell's attention channels (signed-in) or the server list (guests).
+  const chanMentions = useMemo(
+    () => [...new Set([...Object.keys(getAttention().channels), ...unread.state.mentions])]
+      .filter((id) => unread.mention(id)),
+    [unread],
   );
 
   // "Closed and nothing written since"; compared with last message time, not read state — else it
@@ -726,9 +657,9 @@ export default function ChatView({
   const dmHidden = useCallback(
     (id: string) => {
       const at = hiddenDms[id];
-      return at !== undefined && (chanLast[id] ?? 0) <= at;
+      return at !== undefined && unread.last(id) <= at;
     },
-    [hiddenDms, chanLast],
+    [hiddenDms, unread],
   );
 
   // Server-side block list (shoutbox_blocks.go): server closes DMs and skips pushes; the client
@@ -903,7 +834,9 @@ export default function ChatView({
     void fetchCommunitySide(bust).then((rooms) => {
       if (!alive) return;
       communityRef.current = rooms.map(communityAsChannel);
-    noteCommunityIds(communityRef.current.map((c) => c.id));
+      noteCommunityIds(communityRef.current.map((c) => c.id));
+      noteTimes(roomTimes(rooms));
+      kickUnreadSync();
       // Topics in SERVER order (fresh first), rebuilding the segment: the open topic used to keep
       // its old position with the fresh list appended — the one you're in floated above all, and
       // with live refetches the order jumped visibly. If the open topic isn't in the short list,
@@ -945,26 +878,23 @@ export default function ChatView({
       if (pinFetchUserRef.current !== owner) return;
       const got = res.filter((r): r is CommunityRoom => Boolean(r?.owner || r?.anon));
       if (got.length === 0) return;
+      noteCommunityIds(got.map((r) => r.id));
+      noteTimes(roomTimes(got));
+      kickUnreadSync();
       setPinnedRooms((cur) => {
         const next = { ...cur };
         for (const r of got) next[r.id] = r;
         return next;
       });
     });
-  }, [community, signedIn, chatNotes.pins, channels, pinnedRooms]);
+  }, [community, signedIn, chatNotes.pins, channels, pinnedRooms, noteCommunityIds]);
 
   useEffect(() => {
     fetchChannels().then((cs) => {
       setChannels(withCommunity(cs));
       // Read marks from other devices arrive in the same response; merge BEFORE the first list
       // render, else rooms flash "new".
-      const merged = mergeChannelSeen(readMarks());
-      if (merged) {
-        setChannelSeen(merged);
-        // The open-time snapshot must be updated too, or the divider shows phone-read messages as
-        // new.
-        seenAtOpenRef.current = { ...merged };
-      }
+      mergeReads(readMarks());
       // Use the remembered room only if it's still listed (a missing channel filter = empty feed).
       const saved = localStorage.getItem(CHAN_KEY);
       // Search the list WITH topics: a remembered topic would otherwise kick the user out on every
@@ -1073,7 +1003,7 @@ export default function ChatView({
     setHasNewer(false);
     hasNewerRef.current = false;
     const chId = activeChannel?.id;
-    const seen = chId ? loadChannelSeen()[chId] : undefined;
+    const seen = chId ? getUnread().read(chId) || undefined : undefined;
     if (chId) seenAtOpenRef.current = { ...seenAtOpenRef.current, [chId]: seen ?? 0 };
     const saved = chId ? readingPositionsRef.current.get(chId) : undefined;
     const isTopic = Boolean(activeChannel?.community);
@@ -1358,6 +1288,7 @@ export default function ChatView({
   useEffect(() => {
     if (!awake) return undefined;
     let stop: (() => void) | undefined;
+    let stopReconnect: (() => void) | undefined;
     let dead = false;
     // The first subscription is the page load (reload() just fetched); later ones are returns from
     // pause.
@@ -1381,35 +1312,17 @@ export default function ChatView({
             noteAttention(rec.channel || channelsRef.current[0]?.id || '', rec.created, !!room?.is_dm);
           }
           liveRef.current?.(rec);
-          // "New here" came only with the ping (a minute late); the message is already in hand —
-          // light it now.
-          setChanLast((cur) => {
-            const id = rec.channel || channelsRef.current[0]?.id;
-            if (!id) return cur;
-            const ts = pbDateMs(rec.created) / 1000;
-            return (cur[id] ?? 0) >= ts ? cur : { ...cur, [id]: ts };
-          });
-          if (rec.channel && rec.user !== meIdRef.current
-              && communityIdsRef.current.has(rec.channel)) {
-            const id = rec.channel;
-            setLiveLit((cur) => (cur[id] ? cur : { ...cur, [id]: true }));
-            // Mention computed immediately too, else a plain dot silently turns into "@" a minute
-            // later. Same criteria as the server: reply to me, @name, and for topics any reply to
-            // its owner. Anonymous topic `mine` comes from the server (no owner in the record).
-            const mine = communityRef.current.some(
-              (c) => c.id === id && ((c.owner && c.owner === meIdRef.current) || c.mine));
-            if (mine || pingRef.current(rec)) {
-              setChanMentions((cur) => (cur.includes(id) ? cur : [...cur, id]));
-            }
-          }
-          // Approximate "+N" on topics immediately (the ping corrects it within a minute). Only for
-          // watched topics with an existing read mark (shoutChanState.newSince).
-          if (rec.channel && rec.user !== meIdRef.current
-              && watchRef.current.includes(rec.channel)) {
-            const id = rec.channel;
-            if ((loadChannelSeen()[id] ?? 0) > 0) {
-              setChanNew((cur) => ({ ...cur, [id]: Math.min(50, (cur[id] ?? 0) + 1) }));
-            }
+          // Into the shared store at once (dot, "+N", header badge). Own lines move my mark instead;
+          // a blocked author lights nothing.
+          const chId = rec.channel || channelsRef.current[0]?.id;
+          if (chId && !blockedRef.current.has(rec.user || '')) {
+            const mine = meIdRef.current
+              ? rec.user === meIdRef.current
+              : Boolean(anonKeyRef.current) && rec.anon_key === anonKeyRef.current;
+            noteLive(chId, pbDateMs(rec.created) / 1000, {
+              mine,
+              topic: communityIdsRef.current.has(chId),
+            });
           }
         }
         // Pin changed elsewhere → refetch pins: unpin arrives as the same update as a text edit,
@@ -1432,11 +1345,18 @@ export default function ChatView({
         if (dead) fn();
         else stop = fn;
       }).catch(() => { });
+      // The edge drops the idle pipe every ~2 min and the SDK silently reconnects; a message sent in
+      // that gap never arrives. Re-read the open room's tail (dots elsewhere: the minute ping).
+      onRealtimeReconnect(() => { if (!dead) catchUpRef.current(); }).then((fn) => {
+        if (dead) fn();
+        else stopReconnect = fn;
+      }).catch(() => { });
     }, Math.random() * 1500);
     return () => {
       dead = true;
       window.clearTimeout(t);
       stop?.();
+      stopReconnect?.();
     };
   }, [awake, wakeEpoch, user?.id]);
 
@@ -1468,7 +1388,7 @@ export default function ChatView({
         // anon_key).
         if (e.action === 'create' && e.room.owner !== meIdRef.current && !e.room.mine) {
           noteCommunityIds([e.room.id]);
-          setLiveLit((cur) => (cur[e.room.id] ? cur : { ...cur, [e.room.id]: true }));
+          noteLiveTopic(e.room.id);
         }
       }).then((fn) => {
         if (dead) fn();
@@ -1482,56 +1402,53 @@ export default function ChatView({
     };
   }, [awake, wakeEpoch, community, noteCommunityIds]);
 
-  // Presence ping. Visibility is read by the server from the profile (`chat_hidden`). The ping
-  // includes this device's push endpoint so the server won't push to the tab being watched. chat=1
-  // requests channel highlights, ch=<id> clears mentions in the room being read — no separate
-  // request on purpose. Hidden tabs don't ping; on return the effect fires immediately. Watched
-  // topic ids in a ref (the ping has its own timer).
+  // The chat ping is the browser's single poller (unreadSync.ts) with this screen's extras: open
+  // room (clears its mentions, "who's here"), roster, push endpoint (no pushes to the tab being
+  // watched), topics on screen. Unread state from it lands in the shared store; this screen only
+  // takes presence/roster/anon key from the answer.
   const watchRef = useRef<string[]>([]);
   // Server caps the list (shoutWatchMax); the column goes first so it's cut last (always on
   // screen).
-  const watchIds = useCallback((): string[] | undefined => {
+  const watchIds = useCallback((): string[] => {
     const out: string[] = [];
     const add = (id: string) => { if (id && !out.includes(id)) out.push(id); };
     pinnedThreadIdsRef.current.forEach(add);
     channelsRef.current.forEach((c) => { if (c.community) add(c.id); });
     watchRef.current.forEach(add);
-    return out.length ? out : undefined;
+    return out;
   }, []);
   const setWatchIds = useCallback((ids: string[]) => {
+    const grew = ids.some((id) => !watchRef.current.includes(id));
     watchRef.current = ids;
     noteCommunityIds(ids);
+    if (grew) kickUnreadSync();
+  }, [noteCommunityIds]);
+  const noteRoomTimes = useCallback((rooms: CommunityRoom[]) => {
+    noteCommunityIds(rooms.map((r) => r.id));
+    noteTimes(roomTimes(rooms));
   }, [noteCommunityIds]);
 
   useEffect(() => {
     if (!awake) return undefined;
     let alive = true;
-    const ping = async () => {
-      // While the chat screen is open it owns presence (its ping is a superset of the header
-      // icon's). Claim BEFORE fetching the push endpoint: that awaits the service worker, and in
-      // those ms the header sent a duplicate ping.
-      claimShared(PING_KEY);
-      try {
+    // While the chat screen is open it owns presence; claim the shared mark so the header of another
+    // tab doesn't send its own presence ping.
+    claimShared(PING_KEY);
+    setChatSession({
+      params: () => {
         const openCh = openChannelsRef.current;
-        const res = await pingPresence({
-          chat: true,
+        return {
           channel: openCh.length === 1 ? openCh[0] : undefined,
-          endpoint: (await pushEndpoint()) ?? undefined,
           // Roster piggybacks on the ping while the panel is open; a separate 30 s poll would
           // double chat traffic per wide-window reader.
           roster: rosterRef.current,
-          // Send the whole read map every time: the server needs it to tell whether this device
-          // lags; it writes to the DB only if marks actually grew.
-          seen: signedIn ? loadChannelSeen() : undefined,
-          // Watched topics come from TWO places (always-visible side column + open index). The
-          // server only knew one — hence dots lighting and vanishing by themselves: the ping
-          // answers only for listed topics, and the frontend took that as the FULL picture, wiping
-          // what realtime had set every minute.
+          // Topics on screen (side column + open index); the server adds followed ones itself.
           watch: watchIds(),
-        });
+        };
+      },
+      endpoint: async () => (await pushEndpoint()) ?? undefined,
+      onResult: (res) => {
         if (!alive) return;
-        const merged = mergeChannelSeen(res.reads);
-        if (merged) setChannelSeen(merged);
         setOnline(res.online);
         if (res.anonKey) {
           setAnonKey(res.anonKey);
@@ -1545,33 +1462,16 @@ export default function ChatView({
           setHere((cur) => (cur && sameWho(cur, res.here!) ? cur : res.here!));
           setHereMore(res.hereMore ?? 0);
         }
-        // MERGE, don't replace: the ping is complete only for `watch` topics; replacing turned off
-        // dots that realtime lit a minute ago. Last-message time only grows, so max-merge is safe.
-        // Only set state if it changed (new objects every minute).
-        setChanLast((cur) => mergeNumMap(cur, res.channels));
-        // A highlight key missing from my list = a room/DM created while away (or a missed realtime
+        // A channel key missing from my list = a room/DM created while away (or a missed realtime
         // event) — second line of defense; slower but survives tab sleep.
         Object.keys(res.channels ?? {}).forEach((id) => noteUnknownChannelRef.current(id));
-        // The server clears mentions by read marks from this same ping, but a mark set a second ago
-        // arrives only next ping — so also don't re-light what my own data says is read.
-        const seenNow = loadChannelSeen();
-        const fresh = (res.mentions ?? []).filter((id) => {
-          const seen = seenNow[id];
-          return seen === undefined || seen < (res.channels?.[id] ?? 0);
-        });
-        setChanMentions((cur) => (sameStrings(cur, fresh) ? cur : fresh));
-        setChanNew((cur) => (sameCounts(cur, res.newCounts) ? cur : res.newCounts));
-      } catch {
-      }
-    };
-    ping();
-    const t = setInterval(ping, 60_000);
+      },
+    });
     return () => {
       alive = false;
-      clearInterval(t);
+      setChatSession(null);
     };
-  // signedIn in deps for the login moment: otherwise a user who just logged in appears in the list
-  // only a minute later.
+  // signedIn: the login moment must re-sync at once, or the user appears in the list a minute later.
   }, [signedIn, awake, watchIds]);
 
   // A room nobody has written in emits no signal (invites to quiet private rooms, a just-created
@@ -1593,6 +1493,10 @@ export default function ChatView({
   }, [awake, wakeEpoch, signedIn, syncChannels]);
 
   const activeChannelId = activeChannel?.id;
+  // In deps of the mark-read effect: the topic can join `channels` after its (empty) feed loaded.
+  const activeCreatedAt = activeChannel?.created_at ?? 0;
+  // Re-run marking when the store learns of a newer message here (deleted ones never reach the feed).
+  const activeLast = activeChannelId ? unread.last(activeChannelId) : 0;
   // Throttle read-mark writes: the effect fires on EVERY incoming message and each write is two
   // sync localStorage transactions — landing in typing frames in a busy chat.
   const seenWriteRef = useRef(0);
@@ -1610,31 +1514,18 @@ export default function ChatView({
     const latest = messagesRef.current.at(-1);
     if (latest && !messageInChannel(latest, activeChannelId, isDefaultChannel)) return undefined;
     if (latest && activeChannelId && latest.channel === activeChannelId) {
-      readAttention(activeChannelId, latest.id, latest.created, true);
       void dismissChatNotifications(activeChannelId, pbDateMs(latest.created));
     }
 
+    const chId = ids[0];
     const mark = () => {
       seenWriteRef.current = Date.now();
-      markChannelsSeen(ids, messagesRef.current.at(-1)?.created);
-      // Read → clear live-lit and mentions locally too (server cleared only the channel open at
-      // ping time; skimming 10 topics brought all "@"s back a minute later).
-      setLiveLit((cur) => (ids.some((id) => cur[id])
-        ? Object.fromEntries(Object.entries(cur).filter(([id]) => !ids.includes(id)))
-        : cur));
-      setChanMentions((cur) => (cur.some((id) => ids.includes(id))
-        ? cur.filter((id) => !ids.includes(id))
-        : cur));
-      const next = loadChannelSeen();
-      // Touch state only if at least one room dot changes: the mark grows with every message, and
-      // setChannelSeen(loadChannelSeen()) re-rendered the whole screen per message.
-      setChannelSeen((cur) => {
-        const dotsChanged = Object.keys(next).some((id) => {
-          const last = chanLast[id] ?? 0;
-          return (last > (cur[id] ?? 0)) !== (last > (next[id] ?? 0));
-        });
-        return dotsChanged ? next : cur;
-      });
+      const tail = messagesRef.current.at(-1);
+      // At the live tail everything here was seen, including a newer message the store knows of
+      // that the feed never shows (deleted). Empty topic: its creation time (server clock).
+      const at = Math.max(tail ? pbDateMs(tail.created) / 1000 : activeCreatedAt, getUnread().last(chId));
+      const verified = tail && tail.channel === chId ? { id: tail.id, created: tail.created } : undefined;
+      markRead(chId, at, verified);
     };
     // At most once per second; a trailing timer marks the last message of a burst.
     const wait = 1000 - (Date.now() - seenWriteRef.current);
@@ -1646,7 +1537,7 @@ export default function ChatView({
     return () => window.clearTimeout(t);
   // atBottom in deps to RE-RUN (the gate reads a ref, which doesn't trigger effects); without it
   // the "new" dot stayed after the user scrolled back down.
-  }, [activeChannelId, midView, messages, chanLast, atBottom, awake, loading, hasNewer, isDefaultChannel, readGapOpened]);
+  }, [activeChannelId, activeCreatedAt, activeLast, midView, messages, atBottom, awake, loading, hasNewer, isDefaultChannel, readGapOpened]);
 
   useEffect(() => {
     activePillRef.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -3383,6 +3274,7 @@ export default function ChatView({
           onOpenRoom={openChannel}
           hasNew={channelHasNew}
           onWatch={setWatchIds}
+          onRoomTimes={noteRoomTimes}
           newCount={channelNewCount}
           onLiveMessage={onLiveMessage}
           onLiveRoom={onLiveRoom}

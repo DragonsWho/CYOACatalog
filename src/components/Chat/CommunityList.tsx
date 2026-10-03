@@ -126,6 +126,9 @@ type Props = {
   // beyond the horizon (page 2, older topics): thousands of topics would make every ping of every
   // tab a megabyte.
   onWatch?: (ids: string[]) => void;
+  // Every topic row this screen got, so the parent can light dots from `last_at` at once instead of
+  // waiting for the next minute ping.
+  onRoomTimes?: (rooms: CommunityRoom[]) => void;
   // Live chat message subscription from ChatView: one collection subscription per tab; a second for
   // a counter would receive every site message twice.
   onLiveMessage?: (fn: (m: ShoutMessage) => void) => () => void;
@@ -435,7 +438,7 @@ function SectionCap({ children }: { children: ReactNode }) {
 
 export default function CommunityList({
   rating, signedIn, onOpen, onCreate, reloadKey = 0,
-  rooms: permanentRooms = [], onOpenRoom, hasNew, onWatch, newCount, onLiveMessage, onLiveRoom,
+  rooms: permanentRooms = [], onOpenRoom, hasNew, onWatch, onRoomTimes, newCount, onLiveMessage, onLiveRoom,
   meId, actions,
 }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -791,6 +794,9 @@ export default function CommunityList({
     return out;
   }, [threadPins, mine.recent, rooms]);
   useEffect(() => { onWatch?.(watchIds); }, [watchIds, onWatch]);
+  useEffect(() => {
+    onRoomTimes?.([...rooms, ...mine.pins, ...mine.recent, ...sitePins]);
+  }, [rooms, mine, sitePins, onRoomTimes]);
   // Leaving the screen → stop asking for dots; the ping would keep carrying ~20 ids a minute for
   // nothing.
   useEffect(() => () => onWatch?.([]), [onWatch]);

@@ -48,13 +48,20 @@ var shoutImageMIME = map[string]bool{
 type shoutChanState struct {
 	mu       sync.Mutex
 	lastMsg  map[string]time.Time
-	recent   map[string][]int64
+	recent   map[string][]shoutStamp
 	mentions map[string]map[string]time.Time
+}
+
+// One message in the per-channel window: time + author, so a user's own lines never count as
+// "new" for them (posted from the phone → laptop badge stayed lit).
+type shoutStamp struct {
+	T int64
+	U string
 }
 
 var shoutChans = &shoutChanState{
 	lastMsg:  map[string]time.Time{},
-	recent:   map[string][]int64{},
+	recent:   map[string][]shoutStamp{},
 	mentions: map[string]map[string]time.Time{},
 }
 
@@ -67,14 +74,14 @@ const shoutPulseKeep = 50
 // at = the record's `created`, NOT time.Now(): the browser marks "read up to" by `created`, and
 // Save + shoutboxNotify take ~0.5-1 s, so a now-stamp landed in the NEXT second and the minute ping
 // re-lit the dot on a room the user had just read.
-func (s *shoutChanState) noteMessage(chID string, at time.Time) {
+func (s *shoutChanState) noteMessage(chID string, at time.Time, user string) {
 	s.mu.Lock()
 	if at.After(s.lastMsg[chID]) {
 		s.lastMsg[chID] = at
 	}
-	ts := append([]int64{at.Unix()}, s.recent[chID]...)
+	ts := append([]shoutStamp{{T: at.Unix(), U: user}}, s.recent[chID]...)
 	// Keep newest-first (newSince stops at the first old one): concurrent saves can note out of order.
-	for i := 0; i+1 < len(ts) && ts[i] < ts[i+1]; i++ {
+	for i := 0; i+1 < len(ts) && ts[i].T < ts[i+1].T; i++ {
 		ts[i], ts[i+1] = ts[i+1], ts[i]
 	}
 	if len(ts) > shoutPulseKeep {
@@ -96,16 +103,18 @@ func (s *shoutChanState) pulse(allow map[string]bool) map[string][]int64 {
 			continue
 		}
 		cp := make([]int64, len(ts))
-		copy(cp, ts)
+		for i, st := range ts {
+			cp[i] = st.T
+		}
 		out[ch] = cp
 	}
 	return out
 }
 
-// newSince: per-topic new-message counts computed server-side (topics have no pulse — thousands of
-// them, one shared edge response). Uses the caller's read marks (already merged across devices). A
-// topic WITHOUT a mark is skipped on purpose: never-opened isn't "+50".
-func (s *shoutChanState) newSince(ids []string, seen map[string]int64) map[string]int {
+// newSince: per-channel new-message counts against the caller's read marks (merged across
+// devices). A channel WITHOUT a mark is skipped: never-opened isn't "+50" (callers give rooms a
+// baseline mark instead). The caller's own messages never count.
+func (s *shoutChanState) newSince(ids []string, seen map[string]int64, user string) map[string]int {
 	if len(ids) == 0 || len(seen) == 0 {
 		return nil
 	}
@@ -119,10 +128,12 @@ func (s *shoutChanState) newSince(ids []string, seen map[string]int64) map[strin
 		}
 		n := 0
 		for _, t := range s.recent[id] {
-			if t <= at {
+			if t.T <= at {
 				break
 			}
-			n++
+			if user == "" || t.U != user {
+				n++
+			}
 		}
 		if n > 0 {
 			out[id] = n
@@ -136,24 +147,60 @@ func (s *shoutChanState) newSince(ids []string, seen map[string]int64) map[strin
 
 // Seed the pulse from the DB on first request after start, else every restart zeroes everyone's
 // unread counters. One query per process lifetime.
+// Also seeds every channel's last-message time (one GROUP BY): a quiet topic whose last reply is
+// older than the window otherwise had no time at all after a restart and never lit.
 func (s *shoutChanState) seedFromDB(app core.App) {
 	recs, err := app.FindRecordsByFilter(shoutboxCol, "", "-created", shoutPulseKeep*8, 0)
 	if err != nil {
 		return
 	}
+	var lasts []struct {
+		Channel string `db:"channel"`
+		Last    string `db:"last"`
+	}
+	_ = app.DB().NewQuery("SELECT channel, MAX(created) AS last FROM " + shoutboxCol + " GROUP BY channel").All(&lasts)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Messages noted live before the seed are already here, newest first; append only older ones.
+	oldest := map[string]int64{}
+	for ch, ts := range s.recent {
+		if len(ts) > 0 {
+			oldest[ch] = ts[len(ts)-1].T
+		}
+	}
 	for _, r := range recs {
 		ch := r.GetString("channel")
 		if len(s.recent[ch]) >= shoutPulseKeep {
 			continue
 		}
 		t := r.GetDateTime("created").Time()
-		s.recent[ch] = append(s.recent[ch], t.Unix())
+		if o, ok := oldest[ch]; ok && t.Unix() >= o {
+			continue
+		}
+		u := r.GetString("user")
+		if u == "" {
+			u = r.GetString("author_ref")
+		}
+		s.recent[ch] = append(s.recent[ch], shoutStamp{T: t.Unix(), U: u})
 		if s.lastMsg[ch].IsZero() {
 			s.lastMsg[ch] = t
 		}
 	}
+	for _, l := range lasts {
+		if !s.lastMsg[l.Channel].IsZero() {
+			continue
+		}
+		if t, err := time.Parse("2006-01-02 15:04:05.000Z", l.Last); err == nil {
+			s.lastMsg[l.Channel] = t
+		}
+	}
+}
+
+// Seeded once per process, on whichever request comes first (pulse or ping).
+var shoutChansSeedOnce sync.Once
+
+func shoutChansSeed(app core.App) {
+	shoutChansSeedOnce.Do(func() { shoutChans.seedFromDB(app) })
 }
 
 func (s *shoutChanState) noteMention(userID, chID string) {
@@ -219,12 +266,24 @@ func (s *shoutChanState) snapshot(userID string, allow map[string]bool) (map[str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// Last message by SOMEONE ELSE: your own line must not light your other devices. A window
+	// holding only your own lines means you were the last to speak — nothing new.
 	last := make(map[string]int64, len(s.lastMsg))
 	for ch, t := range s.lastMsg {
 		if !allow[ch] {
 			continue
 		}
-		last[ch] = t.Unix()
+		ts := s.recent[ch]
+		if len(ts) == 0 {
+			last[ch] = t.Unix()
+			continue
+		}
+		for _, st := range ts {
+			if userID == "" || st.U != userID {
+				last[ch] = st.T
+				break
+			}
+		}
 	}
 
 	var mentions []string
@@ -465,7 +524,6 @@ func shoutMutedUser(uid string) bool {
 }
 
 var (
-	shoutPulseSeedOnce sync.Once
 	shoutPulseCache    struct {
 		mu   sync.Mutex
 		at   time.Time
@@ -482,7 +540,7 @@ func shoutPulseBody(app core.App) map[string]any {
 		return shoutPulseCache.body
 	}
 
-	shoutPulseSeedOnce.Do(func() { shoutChans.seedFromDB(app) })
+	shoutChansSeed(app)
 
 	// Empty authID yields exactly the public channels — the answer is shared. Key "" = messages from
 	// before channels existed (they live in the default).
@@ -522,7 +580,7 @@ func registerShoutboxV2(app *pocketbase.PocketBase, g *router.RouterGroup[*core.
 		}
 		// Last-message times so DMs sort by freshness; allowed set = the same chans, so the snapshot
 		// shows only what the user sees anyway.
-		shoutPulseSeedOnce.Do(func() { shoutChans.seedFromDB(app) })
+		shoutChansSeed(app)
 		allow := map[string]bool{"": true}
 		for _, ch := range chans {
 			allow[ch.ID] = true

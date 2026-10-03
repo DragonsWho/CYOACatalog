@@ -15,7 +15,9 @@ import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { checkText, isLeftover, readable, restoreSpacing } from './text';
 
-export default function UnitPanel({ u }: { u: string }) {
+// Phone sheet: compact (short text boxes, editor within reach) and onDone closes the sheet after a
+// successful suggestion so the reader goes back to the game.
+export default function UnitPanel({ u, compact, onDone }: { u: string; compact?: boolean; onDone?: () => void }) {
   const t = useT();
   const d = useDesk();
   const unit = d.unitById.get(u);
@@ -60,6 +62,7 @@ export default function UnitPanel({ u }: { u: string }) {
       setReason('');
       load();
       d.refresh();
+      if (!r.skipped.length) onDone?.();
     } catch (e) {
       d.toast(e instanceof ApiError ? e.message : String(e), 'error');
     } finally {
@@ -93,7 +96,7 @@ export default function UnitPanel({ u }: { u: string }) {
       </Stack>
 
       <Typography variant="overline" color="text.secondary">{t('Original', '원문')} ({d.srcLang})</Typography>
-      <Box sx={{ p: 1, bgcolor: 'action.hover', borderRadius: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word', typography: 'body2', maxHeight: 220, overflow: 'auto' }}>
+      <Box sx={{ p: 1, bgcolor: 'action.hover', borderRadius: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word', typography: 'body2', maxHeight: compact ? 110 : 220, overflow: 'auto' }}>
         {show(unit.src)}
       </Box>
       {glossaryHits.length > 0 && (
@@ -107,7 +110,7 @@ export default function UnitPanel({ u }: { u: string }) {
       <Typography variant="overline" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
         {t('Current translation', '현재 번역')} ({d.dstLang}){d.isEdited(u) ? ` · ${t('edited', '수정됨')}` : ''}
       </Typography>
-      <Box sx={{ p: 1, border: 1, borderColor: 'divider', borderRadius: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word', typography: 'body2', maxHeight: 220, overflow: 'auto' }}>
+      <Box sx={{ p: 1, border: 1, borderColor: 'divider', borderRadius: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word', typography: 'body2', maxHeight: compact ? 110 : 220, overflow: 'auto' }}>
         {cur ? show(cur) : <em>{t('(not translated yet)', '(아직 번역 안 됨)')}</em>}
       </Box>
 

@@ -18,13 +18,12 @@ let notificationVersions: Record<string, string> = {};
 let pending: Record<string, PendingRead> = {};
 let timer: ReturnType<typeof setTimeout> | undefined;
 let flushing = false;
-let chatOpen = false;
 let lastSync = 0;
 const listeners = new Set<() => void>();
 export const subscribeAttention = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const getAttention = () => state;
 export const attentionRevision = () => revision;
-export const setAttentionChatOpen = (open: boolean) => { chatOpen = open; if (!open) scheduleFlush(0); };
+export const setAttentionChatOpen = (open: boolean) => { if (!open) scheduleFlush(0); };
 export const unreadAttention = (id: string) => (state.channels[id]?.latest ?? 0) > (state.reads[id] ?? 0);
 const key = () => `chat-attention:${uid}`;
 
@@ -178,7 +177,8 @@ export function startAttention(userId: string) {
   try { adopt(localStorage.getItem(key())); } catch { }
   let busy = false;
   const refresh = async () => {
-    if (busy || document.visibilityState !== 'visible' || Date.now() - lastSync < (chatOpen ? 90_000 : 55_000)) return;
+    // Fallback only: the minute sync ping (unreadSync.ts) carries attention and stamps lastSync.
+    if (busy || document.visibilityState !== 'visible' || Date.now() - lastSync < 150_000) return;
     busy = true;
     const version = revision;
     try {

@@ -190,6 +190,20 @@ export async function subscribeMessages(
   );
 }
 
+// Fires on every realtime RE-connect (not the first connect). The edge cuts the idle SSE pipe every
+// ~2 min; the SDK reconnects on its own, but events in that gap are lost and the server keeps none.
+// Keyed by clientId (new per connection): the pipe may already be up when this subscribes.
+export async function onRealtimeReconnect(fn: () => void): Promise<() => void> {
+  let seen = pb.realtime.clientId || '';
+  return pb.realtime.subscribe('PB_CONNECT', (e: { clientId?: string }) => {
+    const id = e?.clientId ?? '';
+    if (!id || id === seen) return;
+    const reconnect = seen !== '';
+    seen = id;
+    if (reconnect) fn();
+  });
+}
+
 export async function postMessage(text: string, replyTo?: string): Promise<void> {
   await pb.send('/api/custom/shoutbox', {
     method: 'POST',
@@ -217,6 +231,9 @@ export type ShoutChannel = {
   // machinery (feed, composer, header, realtime) works unchanged and the left list knows where to
   // put them.
   community?: boolean;
+  // Topic creation time, unix seconds (topics only). Read mark for a topic with no replies yet:
+  // server clock, so a reply right after can't fall "before" a skewed client clock.
+  created_at?: number;
   tags?: string[];
   // "My topic" — only for anonymous topics: no author in the record (owner empty), no other way to
   // recognize one's own.
@@ -603,6 +620,12 @@ export async function unmuteMessageSource(id: string): Promise<void> {
 
 // Ping options, all optional: an empty ping = "I'm on the site", as sent by the header icon.
 export type PingOpts = {
+  // Header's minute sync (signed-in): the full per-channel unread picture, no chat extras.
+  sync?: boolean;
+  // Nobody touched this tab lately: data only, don't count me as online.
+  idle?: boolean;
+  // Device baseline (unix s) for never-opened rooms (unread.ts).
+  base?: number;
   // Ping from OPEN chat: the server also returns room highlights. Not requested from the header —
   // that response goes from every page of every visitor; each extra byte multiplies by site
   // traffic.
@@ -643,6 +666,8 @@ export type PingResult = {
   // (rooms are counted by the browser from the pulse, but topics aren't in the pulse). Never-opened
   // topics are excluded (no mark to count from). Cap 50.
   newCounts: Record<string, number>;
+  // Topics that count like rooms for this user (pinned + own); sync/chat answers only.
+  follow?: string[];
   // Member list only with `roster`. `undefined` = not asked.
   who?: ShoutWho[];
   rest?: ShoutRest;
@@ -667,9 +692,11 @@ export async function pingPresence(opts: PingOpts = {}): Promise<PingResult> {
   const rollback = claimShared(PING_KEY);
   const q = new URLSearchParams();
   if (opts.chat) q.set('chat', '1');
+  else if (opts.sync) q.set('sync', '1');
+  if (opts.idle) q.set('idle', '1');
   if (opts.channel) q.set('ch', opts.channel);
   if (opts.roster) q.set('roster', '1');
-  const attentionSync = opts.chat && opts.seen !== undefined;
+  const attentionSync = Boolean((opts.chat || opts.sync) && pb.authStore.record?.id);
   if (attentionSync) q.set('attention', '1');
   const qs = q.toString();
 
@@ -677,6 +704,7 @@ export async function pingPresence(opts: PingOpts = {}): Promise<PingResult> {
     online?: number; anon_key?: string; anon_threads?: boolean; last_seen?: string;
     channels?: Record<string, number>; mentions?: string[];
     new?: Record<string, number>;
+    follow?: string[];
     who?: ShoutWho[]; guests?: number; hidden?: number; cut?: number;
     here?: ShoutWho[]; here_more?: number;
     reads?: Record<string, number>;
@@ -691,9 +719,11 @@ export async function pingPresence(opts: PingOpts = {}): Promise<PingResult> {
     endpoint?: string;
     seen?: Record<string, number>;
     watch?: string[];
+    base?: number;
   } = {};
   if (Object.keys(readMessages).length) body.read_messages = readMessages;
   if (opts.endpoint) body.endpoint = opts.endpoint;
+  if (opts.base) body.base = Math.floor(opts.base);
   // Trim here, not only on the server: don't ship what the other side drops.
   if (opts.watch?.length) body.watch = opts.watch.slice(0, PING_WATCH_MAX);
   // Don't send an empty map: the header ping goes from every page and an extra key multiplies by
@@ -717,6 +747,7 @@ export async function pingPresence(opts: PingOpts = {}): Promise<PingResult> {
     channels: (res?.channels ?? {}) as Record<string, number>,
     mentions: (res?.mentions ?? []) as string[],
     newCounts: (res?.new ?? {}) as Record<string, number>,
+    follow: res?.follow,
     // No list when not requested — NOT the same as "nobody here": undefined means "not asked" and
     // the screen keeps the previous one.
     who: res?.who,

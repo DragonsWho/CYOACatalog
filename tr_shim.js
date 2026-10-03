@@ -333,12 +333,27 @@
     var host = document.getElementById('cyoa-cheat-host');
     return !!host && (e.composedPath ? e.composedPath().indexOf(host) !== -1 : host.contains(e.target));
   }
+  // Phones: preventDefault on touchstart/pointerdown kills scrolling and the follow-up click, and
+  // iOS fires no click on plain text at all, so a touch pick is a short still tap (pointerdown→up).
+  var tap = null, lastTouch = 0;
   function onPickEvent(e) {
     if (!picking || inCheatUI(e)) return;
-    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-    if (e.type === 'click' && refs) pickAt(e.target);
+    e.stopPropagation(); e.stopImmediatePropagation();
+    var touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (e.type === 'pointerdown' && touch) { tap = { x: e.clientX, y: e.clientY, t: Date.now() }; return; }
+    if (e.type === 'pointercancel') { tap = null; return; }
+    if (e.type === 'pointerup' && touch) {
+      var ok = tap && Math.abs(e.clientX - tap.x) < 12 && Math.abs(e.clientY - tap.y) < 12 && Date.now() - tap.t < 700;
+      tap = null;
+      lastTouch = Date.now();
+      if (ok && refs) pickAt(document.elementFromPoint(e.clientX, e.clientY) || e.target);
+      return;
+    }
+    if (e.type === 'touchstart' || e.type === 'touchend' || e.type === 'pointerdown' || e.type === 'pointerup') return;
+    e.preventDefault(); // mouse down/up and click: keep the engine from selecting the choice
+    if (e.type === 'click' && refs && Date.now() - lastTouch > 800) pickAt(e.target); // not the click a tap synthesizes
   }
-  ['pointerdown', 'mousedown', 'mouseup', 'touchstart', 'click'].forEach(function (t) {
+  ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (t) {
     window.addEventListener(t, onPickEvent, { capture: true, passive: false });
   });
   var pickStyle = null;
@@ -346,7 +361,7 @@
     picking = !!on;
     if (picking && !pickStyle) {
       pickStyle = document.createElement('style');
-      pickStyle.textContent = '*{cursor:crosshair!important}';
+      pickStyle.textContent = '*{cursor:crosshair!important;-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}';
       document.head.appendChild(pickStyle);
     } else if (!picking && pickStyle) { pickStyle.remove(); pickStyle = null; }
   }

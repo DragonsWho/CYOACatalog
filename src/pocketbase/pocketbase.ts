@@ -66,8 +66,16 @@ async function probeSession(): Promise<void> {
   }
 }
 
+// Auth responses (refresh/login/oauth) that carry no token. A page navigating away mid-request gets
+// a 200 with an unreadable body; the SDK then parses it as {} and authStore.save(undefined) — a
+// silent logout on F5 during load. Reject instead, so the current token stays.
+const AUTH_RESPONSE_RE = /\/api\/collections\/[^/]+\/auth-(refresh|with-)/;
+
 // Covers every SDK request (pb.collection(...).create/update/…).
 pb.afterSend = (response, data) => {
+  if (response?.ok && AUTH_RESPONSE_RE.test(response.url) && typeof data?.token !== 'string') {
+    throw new Error('auth response without a token');
+  }
   invalidateStaleSession(response?.status ?? 0);
   noteServerOverload(response?.status ?? 0, data);
   return data;

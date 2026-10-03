@@ -43,8 +43,8 @@ export default function HowItWorks() {
       <Box component="ul" sx={{ pl: 2.5, m: 0, '& li': { typography: 'body2' } }}>
         {item('Each week a few machine-translated games go up here. Play them like normal games: the translation is shown right inside the game.',
           '매주 기계 번역된 게임 몇 개가 올라옵니다. 평소처럼 플레이하세요. 번역은 게임 안에 바로 표시됩니다.')}
-        {item('See a bad line? Turn on [pick] and click the line in the game – it opens on the right. Write a better version and a short reason.',
-          '어색한 문장이 보이면 [pick] 버튼을 켜고 게임에서 그 문장을 클릭하세요. 오른쪽에 그 줄이 열립니다. 더 나은 번역과 짧은 이유를 적어 주세요.')}
+        {item('See a bad line? Turn on [pick] and click (on a phone: tap) the line in the game – it opens next to the game. Write a better version and a short reason.',
+          '어색한 문장이 보이면 [pick] 버튼을 켜고 게임에서 그 문장을 클릭하세요 (휴대폰에서는 탭). 게임 옆에 그 줄이 열립니다. 더 나은 번역과 짧은 이유를 적어 주세요.')}
         {item('Many fixes at once: paste lines in the quick box, one fix per line:  bad translation \\\\ better version \\\\ why',
           '여러 개를 한 번에: 빠른 입력 칸에 한 줄에 하나씩 붙여 넣으세요:  어색한 번역 \\\\ 고친 문장 \\\\ 이유   (₩₩도 됩니다)')}
         {item('Everyone sees all suggestions on the Wall. Vote [up] / [down] and discuss. A suggestion with +3 votes goes into the game by itself; trusted proofreaders can apply at once.',

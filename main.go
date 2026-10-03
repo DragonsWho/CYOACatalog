@@ -2075,6 +2075,7 @@ func main() {
 	registerWorkerSchedule(app)
 
 	registerShoutbox(app)
+	registerRealtimeKeepalive(app)
 
 	// Chat emoji pack (chat_emoji): separate from the shoutbox and not feature-flagged — the reactions
 	// handler validates names against it, so it must be loaded even with chat off.

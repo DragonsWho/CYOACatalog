@@ -862,10 +862,14 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 			}
 			key := shoutPresenceKey(ip, authID)
 
-			if hideMe {
-				shout.pingHidden(key)
-			} else {
-				shout.ping(key, who)
+			// idle=1: the header's minute sync from a tab nobody touched — data only, no "I'm here" (the
+			// online counter must not count forgotten tabs).
+			if !chatFlag(c.Request.URL.Query().Get("idle")) {
+				if hideMe {
+					shout.pingHidden(key)
+				} else {
+					shout.ping(key, who)
+				}
 			}
 			// "THIS DEVICE is in chat now", regardless of visibility (no push for what's on screen). The
 			// device identifies itself by its push endpoint; empty body (v1 client) is fine.
@@ -876,6 +880,8 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 				// cross-device read sync costs no extra request (shoutbox_user_state.go).
 				Seen  map[string]int64 `json:"seen"`
 				Watch []string         `json:"watch"`
+				// Device baseline (unix s): rooms never opened count from here, not from the dawn of time.
+				Base int64 `json:"base"`
 			}
 			bodyOK := c.BindBody(&pd) == nil
 			if bodyOK && pd.Endpoint != "" {
@@ -919,52 +925,30 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 					out["last_seen"] = t.Time().UTC().Format(time.RFC3339)
 				}
 			}
-			// Channel highlights only on pings from the OPEN chat (?chat=1): header pings run on every page
-			// for every visitor — every byte multiplies by site traffic.
-			if q.Get("chat") == "1" {
-
-				if bodyOK {
-					shoutChans.seenMany(authID, pd.Seen)
-				}
+			// Per-channel unread picture (chat_sync.go): the open chat (?chat=1) and the header's minute
+			// sync for signed-in users (?sync=1). Presence-only header pings carry neither — they run on
+			// every page for every visitor, every byte multiplies by site traffic.
+			syncing := q.Get("chat") == "1" || chatFlag(q.Get("sync"))
+			if syncing {
 				allow := map[string]bool{"": true}
 				chans, _ := shoutVisibleChannels(app, authID)
 				for _, ch := range chans {
 					allow[ch.ID] = true
 				}
-				// Topics named by the screen: the gateway verifies each is really public, else a foreign id
-				// would reveal when a private room was active.
-				var watched []string
-				if bodyOK && len(pd.Watch) > 0 {
-					watched = shoutWatch.filter(app, pd.Watch)
-					for _, id := range watched {
-						allow[id] = true
-					}
+				in := chatSyncInput{UID: authID}
+				if bodyOK {
+					in.Seen, in.Base, in.Watch = pd.Seen, pd.Base, pd.Watch
 				}
-				last, mentions := shoutChans.snapshot(authID, allow)
-				out["channels"] = last
-				// Exact new counts only for topics on screen: rooms' times ride in the pulse (browser counts);
-				// topics don't fit in the pulse (see shoutChanState.newSince).
-				if n := shoutChans.newSince(watched, pd.Seen); len(n) > 0 {
-					out["new"] = n
-				}
-				if len(mentions) > 0 {
-					out["mentions"] = mentions
-				}
-				if isUser && bodyOK {
-					if reads := shoutSyncReads(app, authID, pd.Seen); len(reads) > 0 {
-						out["reads"] = reads
-					}
-				}
+				chatSyncBody(app, in, allow, out)
 			} else if isUser {
-				// DMs and private rooms in the header badge: the pulse is one shared edge-cached response, so
-				// private conversations can't go there — their marks come via personal uncacheable POST.
+				// Old header (pre-sync tabs): DMs and private rooms only.
 				if ids := shoutPrivateChannelIDs(app, authID); len(ids) > 0 {
 					if last, _ := shoutChans.snapshot(authID, ids); len(last) > 0 {
 						out["channels"] = last
 					}
 				}
 			}
-			if isUser && q.Get("chat") == "1" && q.Get("attention") == "1" {
+			if isUser && syncing && q.Get("attention") == "1" {
 				if len(pd.ReadMessages) > 0 && len(pd.ReadMessages) <= 100 {
 					if err := chatMarkRead(app, authID, pd.ReadMessages); err == nil {
 						out["read_ack"] = true
@@ -1085,7 +1069,12 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 			chID := rec.GetString("channel")
 			targeted := shoutboxNotify(app, actorID, text, replyTo, rec.Id, chID)
 			// Channel highlights: all in memory — no DB query, no schema field.
-			shoutChans.noteMessage(chID, rec.GetDateTime("created").Time())
+			author := rec.GetString("user")
+			if author == "" {
+				// Masked post by a signed-in user: still "mine" for their own badge.
+				author = rec.GetString("author_ref")
+			}
+			shoutChans.noteMessage(chID, rec.GetDateTime("created").Time(), author)
 			// "Where you posted recently" has a 1-min cache, but your own line must appear there
 			// immediately.
 			shoutMine.forget(actorID)

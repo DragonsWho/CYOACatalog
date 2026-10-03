@@ -343,6 +343,7 @@ func registerShoutboxUserState(app *pocketbase.PocketBase, g *router.RouterGroup
 		// The topics personal block is cached for a minute; drop it after the user's own pin, or F5 shows
 		// the pin "late". Same reason as shoutMine.forget after one's own post.
 		shoutMine.forget(c.Auth.Id)
+		chatFollow.forget(c.Auth.Id)
 		return c.JSON(http.StatusOK, map[string]any{"ok": true, "pins": clean})
 	}).Bind(apis.RequireAuth())
 }

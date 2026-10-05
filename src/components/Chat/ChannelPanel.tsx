@@ -10,7 +10,6 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import AddIcon from '@mui/icons-material/Add';
 import {
   ShoutChannel, avatarUrlOf, channelLastAt, channelTitle, dmPeer, memberCard,
@@ -114,16 +113,27 @@ function RowBtn({ title, onClick, disabled, children }: {
   );
 }
 
-// The whole header toggles, not just the 12×12 arrow (untappable on phones).
-function SectionHead({ label, open, active, onToggle, children }: {
+// The label opens the thread list in the middle (works from inside any topic); only the arrow
+// collapses the section. Arrow gets a 22px hit box, a bare 15px icon is untappable on phones.
+function SectionHead({ label, open, active, onToggle, onOpen, children }: {
   label: string;
   open: boolean;
   active?: boolean;
   onToggle: () => void;
+  onOpen: () => void;
   children?: React.ReactNode;
 }) {
+  const btn = {
+    border: 0,
+    bgcolor: 'transparent',
+    fontFamily: 'inherit',
+    cursor: 'pointer',
+    color: 'inherit',
+    '&:hover': { color: 'text.secondary' },
+  };
   return (
     <Box sx={{
+      ...SECTION_SX,
       display: 'flex', alignItems: 'center', pr: 0.75,
       borderLeft: 2,
       borderLeftColor: active ? 'primary.main' : 'transparent',
@@ -134,23 +144,29 @@ function SectionHead({ label, open, active, onToggle, children }: {
         type="button"
         onClick={onToggle}
         aria-expanded={open}
+        aria-label={open ? `Collapse ${label}` : `Expand ${label}`}
+        title={open ? 'Collapse' : 'Expand'}
         sx={{
-          ...SECTION_SX,
-          flex: 1,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0.25,
-          border: 0,
-          bgcolor: 'transparent',
-          fontFamily: 'inherit',
-          textAlign: 'left',
-          cursor: 'pointer',
-          '&:hover': { color: 'text.secondary' },
+          ...btn,
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          width: 22, height: 22, p: 0, ml: -0.75, flexShrink: 0, borderRadius: '6px',
         }}
       >
         {open
-          ? <ExpandMoreIcon sx={{ fontSize: 15, ml: -0.5 }} />
-          : <ChevronRightIcon sx={{ fontSize: 15, ml: -0.5 }} />}
+          ? <ExpandMoreIcon sx={{ fontSize: 15 }} />
+          : <ChevronRightIcon sx={{ fontSize: 15 }} />}
+      </Box>
+      <Box
+        component="button"
+        type="button"
+        onClick={onOpen}
+        title={`Show all ${label.toLowerCase()}`}
+        sx={{
+          ...btn,
+          flex: 1, alignSelf: 'stretch', p: 0, textAlign: 'left',
+          font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit',
+        }}
+      >
         {label}
       </Box>
       {children}
@@ -378,15 +394,13 @@ export default function ChannelPanel({
             open={communityOpen}
             active={communityListActive}
             onToggle={() => onToggleCommunity?.()}
+            onOpen={onExpandCommunity}
           >
             {onCreateCommunity && (
               <RowBtn title="New thread" onClick={onCreateCommunity}>
                 <AddIcon sx={{ fontSize: 16 }} />
               </RowBtn>
             )}
-            <RowBtn title="Show all threads" onClick={onExpandCommunity}>
-              <OpenInFullIcon sx={{ fontSize: 13 }} />
-            </RowBtn>
           </SectionHead>
           {/* A collapsed section still shows the topic you're in, else it can't be closed. */}
           {(communityOpen ? community : community.filter((c) => c.slug === active)).map((c) => row(c))}

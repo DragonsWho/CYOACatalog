@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,6 +44,34 @@ func trHostedParts(playURL string) (string, string, error) {
 // trPublishSlug: the translated copy's slot, e.g. princess-quest-ko.
 func trPublishSlug(gameSlug, lang string) string {
 	return gameSlug + "-" + strings.ToLower(lang)
+}
+
+// CYOA Plus exports the project as a script too: data/project-data-*.js = this prefix + JSON + ";".
+const trProjectJSHead = "window.__CYOA_PROJECT__="
+
+var trTargetPathRe = regexp.MustCompile(`^[A-Za-z0-9_\-][A-Za-z0-9_\-./]{0,200}\.(json|js)$`)
+
+// trPublishTargets: the hosted files that carry the project (the worker found them; old workers
+// report none → project.json). Each gets the translated project, json or js-wrapped.
+func trPublishTargets(job *core.Record) (map[string]string, error) {
+	var res struct {
+		Targets []struct {
+			Path   string `json:"path"`
+			Format string `json:"format"`
+		} `json:"targets"`
+	}
+	_ = json.Unmarshal([]byte(job.GetString("result")), &res)
+	out := map[string]string{}
+	for _, t := range res.Targets {
+		if !trTargetPathRe.MatchString(t.Path) || strings.Contains(t.Path, "..") || (t.Format != "json" && t.Format != "js") {
+			return nil, fmt.Errorf("bad project file from the worker: %q", t.Path)
+		}
+		out[t.Path] = t.Format
+	}
+	if len(out) == 0 {
+		out["project.json"] = "json"
+	}
+	return out, nil
 }
 
 type trPublishPayload struct {
@@ -80,6 +109,10 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	if err != nil {
 		return errors.New("the original hosted game is gone")
 	}
+	targets, err := trPublishTargets(job)
+	if err != nil {
+		return err
+	}
 	srcPrefix := r2VersionPrefix(p.HostingSlug, p.GameSlug, src.GetInt("version"))
 
 	dst, _ := app.FindFirstRecordByFilter("hosted_games", "owner = {:o} && slug = {:s}", dbx.Params{"o": owner.Id, "s": p.NewSlug})
@@ -102,7 +135,7 @@ func trPublishDone(c trCtx, job *core.Record) error {
 		}
 		for _, obj := range page.Contents {
 			rel := strings.TrimPrefix(*obj.Key, srcPrefix)
-			if rel == "" || rel == "project.json" {
+			if rel == "" || targets[rel] != "" {
 				continue
 			}
 			_, err := hostingR2.CopyObject(context.TODO(), &s3.CopyObjectInput{
@@ -123,15 +156,21 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	if files == 0 {
 		return errors.New("the original hosted game has no files")
 	}
-	if _, err := hostingR2.PutObject(context.TODO(), &s3.PutObjectInput{
-		Bucket: aws.String(hostingBucket), Key: aws.String(dstPrefix + "project.json"),
-		Body: strings.NewReader(string(translated)), ContentType: aws.String("application/json"),
-	}); err != nil {
-		cleanupR2(hostingR2, hostingBucket, dstPrefix)
-		return fmt.Errorf("put project.json: %w", err)
+	for rel, format := range targets {
+		body, ctype := string(translated), "application/json"
+		if format == "js" {
+			body, ctype = trProjectJSHead+body+";\n", "application/javascript"
+		}
+		if _, err := hostingR2.PutObject(context.TODO(), &s3.PutObjectInput{
+			Bucket: aws.String(hostingBucket), Key: aws.String(dstPrefix + rel),
+			Body: strings.NewReader(body), ContentType: aws.String(ctype),
+		}); err != nil {
+			cleanupR2(hostingR2, hostingBucket, dstPrefix)
+			return fmt.Errorf("put %s: %w", rel, err)
+		}
+		files++
+		size += int64(len(body))
 	}
-	files++
-	size += int64(len(translated))
 	// Accepted picture replacements from the desk (the worker pointed them at tr-img/<name>).
 	nImg, sImg, err := trCopyFixImages(c.store, p.Key, dstPrefix)
 	if err != nil {

@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/pocketbase/pocketbase/core"
+)
 
 func TestTrImageTargets(t *testing.T) {
 	p := &trProject{src: &trSource{Units: []trUnit{{U: "r.row-p7oc/o.choice-a691#title"}, {U: "r.d5mx/o.Hsmol/a0#text"}}}}
@@ -18,6 +22,27 @@ func TestTrImageTargets(t *testing.T) {
 		got := trImgTargetRe.MatchString(target) && trTargetKnown(p, target)
 		if got != want {
 			t.Errorf("%s: got %v want %v", target, got, want)
+		}
+	}
+}
+
+func TestTrPublishTargets(t *testing.T) {
+	col := core.NewBaseCollection("worker_jobs")
+	col.Fields.Add(&core.TextField{Name: "result"})
+	job := core.NewRecord(col)
+	got, err := trPublishTargets(job)
+	if err != nil || len(got) != 1 || got["project.json"] != "json" {
+		t.Fatalf("default: %v %v", got, err)
+	}
+	job.Set("result", `{"targets":[{"path":"data/project.json","format":"json"},{"path":"data/project-data-hf122.js","format":"js"}]}`)
+	got, err = trPublishTargets(job)
+	if err != nil || got["data/project-data-hf122.js"] != "js" || len(got) != 2 {
+		t.Fatalf("lands of magi: %v %v", got, err)
+	}
+	for _, bad := range []string{"../x.json", "/etc/x.json", "data/../x.js", "x.html"} {
+		job.Set("result", `{"targets":[{"path":"`+bad+`","format":"json"}]}`)
+		if _, err := trPublishTargets(job); err == nil {
+			t.Errorf("%s accepted", bad)
 		}
 	}
 }

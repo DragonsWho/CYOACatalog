@@ -25,6 +25,8 @@ interface Props {
   picking: boolean;
   onPick: (keys: string[], text: string, img: string) => void;
   onSeen: (keys: string[]) => void;
+  // accepted picture decisions: container → data/https URL, '' = no picture
+  images: Record<string, string>;
 }
 
 const HOST = 'cyoacafe-tr-host';
@@ -42,7 +44,7 @@ function frameSrc(url: string): string {
 }
 
 const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
-  { playUrl, units, current, version, mode, picking, onPick, onSeen }, ref,
+  { playUrl, units, current, version, mode, picking, onPick, onSeen, images }, ref,
 ) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -50,6 +52,7 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
   const [nonce, setNonce] = useState(0);
   const [slow, setSlow] = useState(false);
   const sent = useRef<Record<string, string>>({});
+  const sentImages = useRef<Record<string, string>>({});
   const origin = useMemo(() => { try { return new URL(playUrl, window.location.href).origin; } catch { return ''; } }, [playUrl]);
   const src = useMemo(() => frameSrc(playUrl), [playUrl]);
 
@@ -70,7 +73,19 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
     sent.current = keymap;
     post({ kind: 'mode', mode });
     post({ kind: 'pick', on: picking });
-  }, [keymap, mode, picking, post]);
+    post({ kind: 'images', map: images });
+    sentImages.current = images;
+  }, [keymap, mode, picking, images, post]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const diff: Record<string, string | null> = {};
+    let n = 0;
+    for (const [k, v] of Object.entries(images)) if (sentImages.current[k] !== v) { diff[k] = v; n++; }
+    for (const k of Object.keys(sentImages.current)) if (!(k in images)) { diff[k] = null; n++; }
+    if (n) post({ kind: 'images', map: diff });
+    sentImages.current = images;
+  }, [images, ready, post]);
 
   // Incremental updates after the first full push.
   useEffect(() => {
@@ -120,7 +135,7 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
       const k = unit.keys[0];
       post({ kind: 'highlight', key: Array.isArray(k) ? k[0] : k });
     },
-    reload: () => { setReady(null); sent.current = {}; setNonce((n) => n + 1); },
+    reload: () => { setReady(null); sent.current = {}; sentImages.current = {}; setNonce((n) => n + 1); },
   }), [post]);
 
   return (

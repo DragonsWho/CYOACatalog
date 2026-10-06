@@ -132,6 +132,14 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	}
 	files++
 	size += int64(len(translated))
+	// Accepted picture replacements from the desk (the worker pointed them at tr-img/<name>).
+	nImg, sImg, err := trCopyFixImages(c.store, p.Key, dstPrefix)
+	if err != nil {
+		cleanupR2(hostingR2, hostingBucket, dstPrefix)
+		return fmt.Errorf("replacement pictures: %w", err)
+	}
+	files += nImg
+	size += sImg
 
 	lang := strings.ToUpper(p.Dst)
 	title := proj.GetString("title")

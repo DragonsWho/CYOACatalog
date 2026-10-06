@@ -11,7 +11,7 @@ import CodeIcon from '@mui/icons-material/Code';
 import { KIND_ICON } from './icons';
 import { ApiError, Comment, Edit, WallItem, trApi } from './api';
 import { CommentBox, CommentCard, EditCard } from './cards';
-import { MinorImageDialog } from './MinorImage';
+import { MinorImageDialog, PictureFixStatus } from './MinorImage';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { checkText, isLeftover, readable, restoreSpacing } from './text';
@@ -115,6 +115,8 @@ export default function UnitPanel({ u, compact, onDone }: { u: string; compact?:
       <Box sx={{ p: 1, border: 1, borderColor: 'divider', borderRadius: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word', typography: 'body2', maxHeight: compact ? 110 : 220, overflow: 'auto' }}>
         {cur ? show(cur) : <em>{t('(not translated yet)', '(아직 번역 안 됨)')}</em>}
       </Box>
+
+      <PictureFixStatus u={u} />
 
       {d.canWrite && (
         <Box sx={{ mt: 1.5 }}>

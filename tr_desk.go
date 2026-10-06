@@ -732,6 +732,7 @@ func (c trCtx) exportData(p *trProject) map[string]any {
 	return map[string]any{
 		"project": trProjectMeta(p.rec), "current": cur, "progress": pr, "glossary": glossary,
 		"wishes": wishes, "credits": trCredits(app, p.key()),
+		"images": trLoadImageFixes(c.store, p.key()),
 	}
 }
 
@@ -942,6 +943,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				"project": trProjectMeta(p.rec), "role": role, "can_write": trCanWrite(role, p),
 				"progress": pr, "units": stats, "overrides": overrides, "glossary": glossary,
 				"my_seen": mySeen, "my_signed": mySigned, "now": trNow(),
+				"image_fixes":     trLoadImageFixes(store, p.key()),
 				"votes_to_accept": trVotesToAccept,
 			})
 		}))
@@ -1518,17 +1520,92 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if err != nil || len(data) == 0 || len(data) > trMaxImageBytes {
 				return trErr(e, http.StatusBadRequest, "picture is too big (up to 8 MB)")
 			}
-			ext, ok := trImageExt[http.DetectContentType(data)]
-			if !ok {
-				return trErr(e, http.StatusBadRequest, "png, jpeg, webp or gif only")
-			}
-			sum := sha1.Sum(data)
-			name := "img-" + hex.EncodeToString(sum[:])[:16] + ext
-			if err := store.putBlob(p.key()+"/img/"+name, data, trImageType[ext]); err != nil {
+			name, err := trStoreImage(store, p.key(), data)
+			if err != nil {
 				log.Printf("tr_desk: image put: %v", err)
-				return trErr(e, http.StatusInternalServerError, "upload failed")
+				return trErr(e, http.StatusBadRequest, err.Error())
 			}
 			return e.JSON(http.StatusOK, map[string]string{"name": name})
+		}))
+
+		// Picture decisions (trusted+): {target, src: "tr-img:<name>" | link, remove, cut, note, comment}
+		// sets one; {target, undo: true} drops it. Accepting from a report resolves the report.
+		g.POST("/projects/{key}/image-fixes", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			if !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "trusted proofreaders only")
+			}
+			var req struct {
+				Target  string `json:"target"`
+				Src     string `json:"src"`
+				Remove  bool   `json:"remove"`
+				Cut     bool   `json:"cut"`
+				Undo    bool   `json:"undo"`
+				Note    string `json:"note"`
+				Comment string `json:"comment"`
+			}
+			if err := trDecode(e, 16<<10, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			if !trImgTargetRe.MatchString(req.Target) || !trTargetKnown(p, req.Target) {
+				return trErr(e, http.StatusBadRequest, "unknown picture place")
+			}
+			fix := trImageFix{Remove: req.Remove, Cut: req.Cut, Note: strings.TrimSpace(req.Note), By: trAuthorID(e), At: trNow()}
+			if len(fix.Note) > trReasonMax {
+				fix.Note = fix.Note[:trReasonMax]
+			}
+			if !req.Undo && !req.Remove && !req.Cut {
+				src := strings.TrimSpace(req.Src)
+				switch {
+				case strings.HasPrefix(src, trImgRef):
+					name := strings.TrimPrefix(src, trImgRef)
+					if !trImageNameRe.MatchString(name) {
+						return trErr(e, http.StatusBadRequest, "bad picture")
+					}
+					if _, err := store.get(p.key() + "/img/" + name); err != nil {
+						return trErr(e, http.StatusBadRequest, "no such picture")
+					}
+					fix.Img = src
+				case src != "":
+					name, err := trFetchImage(store, p.key(), src)
+					if err != nil {
+						return trErr(e, http.StatusBadRequest, err.Error())
+					}
+					fix.Img = trImgRef + name
+				default:
+					return trErr(e, http.StatusBadRequest, "no replacement picture")
+				}
+			}
+			var rep *core.Record
+			if req.Comment != "" {
+				rep, err = app.FindRecordById("tr_comments", req.Comment)
+				if err != nil || rep.GetString("project") != p.key() {
+					return trErr(e, http.StatusBadRequest, "unknown report")
+				}
+				fix.Comment = rep.Id
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			fixes := trLoadImageFixes(store, p.key())
+			if req.Undo {
+				delete(fixes, req.Target)
+			} else {
+				fixes[req.Target] = fix
+			}
+			err = trSaveImageFixes(store, p.key(), fixes)
+			mu.Unlock()
+			if err != nil {
+				log.Printf("tr_desk: image fixes: %v", err)
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			if rep != nil && !req.Undo && !rep.GetBool("resolved") {
+				rep.Set("resolved", true)
+				_ = app.Save(rep)
+			}
+			return e.JSON(http.StatusOK, map[string]any{"image_fixes": fixes})
 		}))
 
 		g.GET("/projects/{key}/img/{name}", wrap(true, func(e *core.RequestEvent, role string) error {
@@ -1932,6 +2009,10 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			hs, gs, err := trHostedParts(p.rec.GetString("play_url"))
 			if err != nil {
 				return trErr(e, http.StatusBadRequest, err.Error())
+			}
+			if open, _ := app.CountRecords("tr_comments", dbx.NewExp("project = {:p} && kind = 'minor_image' && resolved = false",
+				dbx.Params{"p": p.key()})); open > 0 {
+				return trErr(e, http.StatusConflict, fmt.Sprintf("%d picture report(s) still open: accept a replacement or mark them done first", open))
 			}
 			source, err := c.store.get(p.key() + "/" + p.rec.GetString("source_file"))
 			if err != nil {

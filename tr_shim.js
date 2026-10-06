@@ -3,6 +3,7 @@
 // postMessage:
 //   host → shim  {source:'cyoacafe-tr-host', kind:'apply', map:{key:text}, full:bool}
 //                {kind:'mode', mode:'dst'|'src'|'both'}  {kind:'pick', on:bool}  {kind:'highlight', key}
+//                {kind:'images', map:{container: url|''|null}}
 //   shim → host  {source:'cyoacafe-tr', kind:'hello'|'ready'|'pick'|'seen'|'lost', ...}
 // Texts are written straight into the engine's reactive store (the same reach as cheat_shim.js), so
 // the page re-renders in place: no reload, selections survive, games with project.json baked into
@@ -189,7 +190,36 @@
         try { r.obj[r.field] = v; n++; } catch (e) { }
       }
     }
+    n += applyImages();
     if (n) commitStore();
+    return n;
+  }
+
+  // Accepted picture replacements (desk → {container: url | '' (removed) | null (back to original)}).
+  // Shown in every mode: they are a decision, not a translation. Rows, options and addons only.
+  var imgMap = {};
+  var imgOrig = {};         // container → {image, defaultImage} as the game shipped
+  function imageObj(container) {
+    for (var i = 0; i < refs.length; i++) if (refs[i].container === container) return refs[i].obj;
+    return null;
+  }
+  function applyImages() {
+    var n = 0;
+    if (!refs) return 0;
+    for (var c in imgMap) {
+      var o = imageObj(c);
+      if (!o) continue;
+      if (!(c in imgOrig)) imgOrig[c] = { image: o.image, defaultImage: o.defaultImage };
+      var orig = imgOrig[c];
+      var v = imgMap[c];
+      var img = v == null ? orig.image : v;
+      var def = v == null ? orig.defaultImage : (orig.defaultImage ? v : orig.defaultImage);
+      try {
+        if (o.image !== img) { o.image = img; n++; }
+        if (o.defaultImage !== def) { o.defaultImage = def; n++; }
+      } catch (e) { }
+    }
+    for (var k in imgMap) if (imgMap[k] == null) delete imgMap[k];
     return n;
   }
 
@@ -416,6 +446,9 @@
     } else if (d.kind === 'mode') {
       mode = d.mode === 'src' || d.mode === 'both' ? d.mode : 'dst';
       applyAll(null);
+    } else if (d.kind === 'images') {
+      for (var c in (d.map || {})) imgMap[c] = d.map[c];
+      applyAll([]);
     } else if (d.kind === 'pick') {
       setPicking(d.on);
     } else if (d.kind === 'highlight') {

@@ -17,7 +17,7 @@ import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { readable } from './text';
 import { KIND_ICON, LlmIcon } from './icons';
-import { MinorReportBody } from './MinorImage';
+import { MinorReportActions, MinorReportBody } from './MinorImage';
 
 export function timeAgo(ts: string): string {
   const t = Date.parse(ts.replace(' ', 'T'));
@@ -190,7 +190,7 @@ export function CommentCard({ c, showUnit, onChanged }: { c: Comment; showUnit?:
       </Stack>
       {showUnit && c.u && <UnitRef u={c.u} />}
       {c.kind === 'minor_image'
-        ? <MinorReportBody text={c.text} />
+        ? <><MinorReportBody text={c.text} />{!c.resolved && <MinorReportActions c={c} onChanged={onChanged} />}</>
         : <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.5 }}>{c.text}</Typography>}
       {(mine || d.canModerate) && (
         <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>

@@ -82,6 +82,18 @@ export interface ProjectState {
   my_signed: string;
   now: string;
   votes_to_accept: number;
+  image_fixes?: Record<string, ImageFix>;
+}
+
+// A picture decision for a row / option / addon (tr_images.go): replacement, removal or cut option.
+export interface ImageFix {
+  img?: string; // tr-img:<name>
+  remove?: boolean;
+  cut?: boolean;
+  note?: string;
+  comment?: string;
+  by: string;
+  at: string;
 }
 
 export type EditStatus = 'open' | 'accepted' | 'rejected' | 'reverted' | 'superseded';
@@ -211,6 +223,8 @@ export const trApi = {
     if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
     return res.blob();
   },
+  imageFix: (key: string, f: { target: string; src?: string; remove?: boolean; cut?: boolean; undo?: boolean; note?: string; comment?: string }) =>
+    post<{ image_fixes: Record<string, ImageFix> }>(`/projects/${enc(key)}/image-fixes`, f),
   commentAction: (id: string, action: 'resolve' | 'reopen' | 'delete') => post<Comment>(`/comments/${enc(id)}/${action}`),
   glossarySave: (key: string, g: Partial<GlossaryEntry>) => post<{ id: string }>(`/projects/${enc(key)}/glossary`, g),
   glossaryDelete: (id: string) => call<{ ok: boolean }>(`/glossary/${enc(id)}`, { method: 'DELETE' }),

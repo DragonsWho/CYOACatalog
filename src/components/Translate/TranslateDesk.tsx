@@ -70,6 +70,8 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   // Phones open on the game: a proofreader reads, taps a line with the picker and fixes it in a sheet.
   const [tab, setTab] = useState<TabId>(() => (window.matchMedia(theme.breakpoints.up('md').replace(/^@media\s*/, '')).matches ? 'lines' : 'game'));
   const [lastPick, setLastPick] = useState<{ u: string; img: string } | null>(null);
+  const [frameImages, setFrameImages] = useState<Record<string, string>>({});
+  const imageData = useRef(new Map<string, string>()); // tr-img name → data URL (the game frame is another origin)
   const [sheet, setSheet] = useState<string | null>(null); // phone: line open in the bottom sheet over the game
   const [mode, setMode] = useState<ViewMode>('dst');
   const [picking, setPicking] = useState(false);
@@ -126,6 +128,34 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     })();
     return () => { off = true; };
   }, [projectKey, signedIn, applyState]);
+
+  const imageFixes = useMemo(() => st?.image_fixes ?? {}, [st]);
+  useEffect(() => {
+    let off = false;
+    (async () => {
+      const out: Record<string, string> = {};
+      for (const [target, f] of Object.entries(imageFixes)) {
+        if (f.cut || f.remove || !f.img) { out[target] = ''; continue; }
+        const name = f.img.replace(/^tr-img:/, '');
+        let url = imageData.current.get(name);
+        if (!url) {
+          try {
+            const b = await trApi.imageBlob(projectKey, name);
+            url = await new Promise<string>((ok, bad) => {
+              const r = new FileReader();
+              r.onload = () => ok(String(r.result));
+              r.onerror = () => bad(r.error);
+              r.readAsDataURL(b);
+            });
+            imageData.current.set(name, url);
+          } catch { continue; }
+        }
+        out[target] = url;
+      }
+      if (!off) setFrameImages(out);
+    })();
+    return () => { off = true; };
+  }, [imageFixes, projectKey]);
 
   const refresh = useCallback(() => {
     window.clearTimeout(refreshTimer.current);
@@ -234,11 +264,17 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       seen: seen.current, glossary: st.glossary,
       openUnit, showInGame, refresh, feedTick,
       pickedImage: (u) => (lastPick?.u === u ? lastPick.img : ''),
+      imageFixes,
+      setImageFix: async (f) => {
+        const r = await trApi.imageFix(projectKey, f);
+        setSt((s) => (s ? { ...s, image_fixes: r.image_fixes } : s));
+        refresh();
+      },
       toast: (msg, sev = 'info') => setToastMsg({ msg, sev }),
     };
     // seenVersion: the seen Set mutates in place
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion, lastPick]);
+  }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion, lastPick, imageFixes]);
 
   // The sheet's line panel: "back" closes the sheet, "show in game" closes it and points at the text.
   const sheetDesk: Desk | null = useMemo(() => desk && {
@@ -337,6 +373,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       picking={picking}
       onPick={onPick}
       onSeen={onSeenKeys}
+      images={frameImages}
     />
   );
 

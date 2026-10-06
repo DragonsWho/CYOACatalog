@@ -6,15 +6,15 @@
 
 import { useEffect, useState } from 'react';
 import {
-  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField, Typography,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField, Typography,
 } from '@mui/material';
-import { ApiError, trApi } from './api';
+import { ApiError, Comment, trApi } from './api';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
 
 const PIC = 'picture: ';
 const REPL = 'replacement: ';
-const OWN = 'tr-img:';
+const OWN = 'tr-img:'; // a desk upload (tr_images.go trImgRef)
 
 function parseMinorReport(text: string): { note: string; picture: string; replacement: string } {
   let picture = '';
@@ -164,5 +164,74 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
         <Button variant="contained" color="error" disabled={busy} onClick={send}>{t('Report', '알리기')}</Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+// Container of a line: r.X/o.Y#text → r.X/o.Y (the picture belongs to the row / option / addon).
+function lineTarget(u: string): string {
+  return u.split('#')[0].replace(/\/[qs]\d+$/, '');
+}
+
+// Trusted+: turn a report into a decision. Accepting resolves the report (server side).
+export function MinorReportActions({ c, onChanged }: { c: Comment; onChanged?: () => void }) {
+  const t = useT();
+  const d = useDesk();
+  const [busy, setBusy] = useState(false);
+  if (!d.canModerate || !c.u) return null;
+  const target = lineTarget(c.u);
+  const { replacement } = parseMinorReport(c.text);
+  const act = async (f: { src?: string; remove?: boolean; cut?: boolean }, done: string) => {
+    setBusy(true);
+    try {
+      await d.setImageFix({ target, comment: c.id, ...f });
+      d.toast(done, 'success');
+      onChanged?.();
+    } catch (e) {
+      d.toast(e instanceof ApiError ? e.message : String(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+      {replacement && (
+        <Button size="small" variant="contained" color="success" disabled={busy}
+          onClick={() => act({ src: replacement }, t('Picture replaced', '그림을 교체했어요'))}>
+          {t('Use this picture', '이 그림으로 교체')}
+        </Button>
+      )}
+      <Button size="small" variant="outlined" disabled={busy}
+        onClick={() => act({ remove: true }, t('Picture removed', '그림을 뺐어요'))}>
+        {t('Remove picture', '그림 빼기')}
+      </Button>
+      <Button size="small" variant="outlined" color="error" disabled={busy}
+        onClick={() => act({ cut: true }, t('The option will be cut on publish', '게시할 때 이 선택지를 빼요'))}>
+        {t('Cut option', '선택지 빼기')}
+      </Button>
+    </Stack>
+  );
+}
+
+// On a line: what was decided for its picture (+ undo for trusted+).
+export function PictureFixStatus({ u }: { u: string }) {
+  const t = useT();
+  const d = useDesk();
+  const target = lineTarget(u);
+  const f = d.imageFixes[target];
+  if (!f) return null;
+  const undo = async () => {
+    try { await d.setImageFix({ target, undo: true }); d.toast(t('Back to the original picture', '원래 그림으로 되돌렸어요'), 'info'); }
+    catch (e) { d.toast(e instanceof ApiError ? e.message : String(e), 'error'); }
+  };
+  const what = f.cut ? t('Option will be cut on publish', '게시할 때 선택지를 빼요')
+    : f.remove ? t('Picture removed', '그림을 뺐어요') : t('Picture replaced', '그림 교체됨');
+  return (
+    <Alert severity={f.cut ? 'warning' : 'success'} sx={{ mt: 1, py: 0 }}
+      action={d.canModerate ? <Button size="small" color="inherit" onClick={undo}>{t('Undo', '되돌리기')}</Button> : undefined}>
+      <Stack spacing={0.5}>
+        <span>{what}</span>
+        {f.img && !f.cut && !f.remove && <ReportImage src={f.img} label="" />}
+      </Stack>
+    </Alert>
   );
 }

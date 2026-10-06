@@ -17,6 +17,7 @@ import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { readable } from './text';
 import { KIND_ICON, LlmIcon } from './icons';
+import { MinorReportBody } from './MinorImage';
 
 export function timeAgo(ts: string): string {
   const t = Date.parse(ts.replace(' ', 'T'));
@@ -165,6 +166,7 @@ const KIND_LABEL: Record<CommentKind, [string, string]> = {
   image_text: ['text in image', '그림 속 글자'],
   layout: ['layout', '레이아웃'],
   unmatched: ['not found', '못 찾음'],
+  minor_image: ['minor in picture', '미성년자 그림'],
 };
 
 export function CommentCard({ c, showUnit, onChanged }: { c: Comment; showUnit?: boolean; onChanged?: () => void }) {
@@ -187,7 +189,9 @@ export function CommentCard({ c, showUnit, onChanged }: { c: Comment; showUnit?:
         {c.resolved && <Chip size="small" color="success" label={t('done', '처리됨')} sx={{ height: 18, fontSize: 10 }} />}
       </Stack>
       {showUnit && c.u && <UnitRef u={c.u} />}
-      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.5 }}>{c.text}</Typography>
+      {c.kind === 'minor_image'
+        ? <MinorReportBody text={c.text} />
+        : <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.5 }}>{c.text}</Typography>}
       {(mine || d.canModerate) && (
         <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
           {c.kind !== 'comment' && (

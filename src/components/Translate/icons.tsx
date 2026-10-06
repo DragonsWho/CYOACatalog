@@ -9,6 +9,7 @@ import CommentOutlinedIcon from '@mui/icons-material/CommentOutlined';
 import PublicIcon from '@mui/icons-material/Public';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import AspectRatioIcon from '@mui/icons-material/AspectRatio';
+import HideImageOutlinedIcon from '@mui/icons-material/HideImageOutlined';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
@@ -43,6 +44,7 @@ export const KIND_ICON: Record<CommentKind, SvgIconComponent> = {
   image_text: ImageOutlinedIcon,
   layout: AspectRatioIcon,
   unmatched: HelpOutlineIcon,
+  minor_image: HideImageOutlinedIcon,
 };
 
 export const BADGE_ICON: Record<string, SvgIconComponent> = {

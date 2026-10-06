@@ -62,6 +62,7 @@ const (
 	trSignoffsToReady = 3
 	trMaxItems        = 300
 	trMaxSourceBytes  = 30 << 20
+	trMaxImageBytes   = 8 << 20 // replacement pictures attached to minor_image reports
 	trPBTime          = "2006-01-02 15:04:05.000Z"
 )
 
@@ -73,14 +74,17 @@ const (
 )
 
 var (
-	trKeyRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,46}$`)
-	trLangRe  = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z]{2,4})?$`)
-	trPackRe  = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
-	trIDRe    = regexp.MustCompile(`^[a-z0-9]{15}$`)
-	trTagRe   = regexp.MustCompile(`<[^>]*>`)
-	trSinceRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{3})?Z$`)
-	trProjMu  sync.Map // project key → *sync.Mutex: votes/apply/seen are read-modify-write
-	trFiles   sync.Map // store rel path → parsed file (immutable: names are content-hashed)
+	trKeyRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,46}$`)
+	trLangRe      = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z]{2,4})?$`)
+	trPackRe      = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	trIDRe        = regexp.MustCompile(`^[a-z0-9]{15}$`)
+	trTagRe       = regexp.MustCompile(`<[^>]*>`)
+	trImageNameRe = regexp.MustCompile(`^img-[0-9a-f]+(\.(?:png|jpg|webp|gif))$`)
+	trImageExt    = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+	trImageType   = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+	trSinceRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{3})?Z$`)
+	trProjMu      sync.Map // project key → *sync.Mutex: votes/apply/seen are read-modify-write
+	trFiles       sync.Map // store rel path → parsed file (immutable: names are content-hashed)
 )
 
 // ---------- store ----------
@@ -88,6 +92,7 @@ var (
 type trStore interface {
 	get(rel string) ([]byte, error)
 	put(rel string, data []byte) error
+	putBlob(rel string, data []byte, ctype string) error
 }
 
 type trR2Store struct {
@@ -107,9 +112,13 @@ func (s trR2Store) get(rel string) ([]byte, error) {
 }
 
 func (s trR2Store) put(rel string, data []byte) error {
+	return s.putBlob(rel, data, "application/json")
+}
+
+func (s trR2Store) putBlob(rel string, data []byte, ctype string) error {
 	_, err := s.client.PutObject(context.TODO(), &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(trR2Prefix + rel),
-		Body: strings.NewReader(string(data)), ContentType: aws.String("application/json"),
+		Body: strings.NewReader(string(data)), ContentType: aws.String(ctype),
 	})
 	return err
 }
@@ -119,6 +128,8 @@ type trDirStore struct{ root string }
 func (s trDirStore) get(rel string) ([]byte, error) {
 	return os.ReadFile(s.root + "/" + rel)
 }
+
+func (s trDirStore) putBlob(rel string, data []byte, _ string) error { return s.put(rel, data) }
 
 func (s trDirStore) put(rel string, data []byte) error {
 	p := s.root + "/" + rel
@@ -1456,7 +1467,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			switch req.Kind {
 			case "":
 				req.Kind = "comment"
-			case "comment", "wish", "image_text", "layout", "unmatched":
+			case "comment", "wish", "image_text", "layout", "unmatched", "minor_image":
 			default:
 				return trErr(e, http.StatusBadRequest, "bad kind")
 			}
@@ -1485,6 +1496,57 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			names := trCollectNames(app, nil, []*core.Record{r})
 			return e.JSON(http.StatusOK, trCommentJSON(r, names))
+		}))
+
+		// Replacement picture for a minor_image report: stored next to the project files in R2,
+		// served only to members (the game may be NSFW). Name = content hash, so re-uploads dedupe.
+		g.POST("/projects/{key}/images", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			e.Request.Body = http.MaxBytesReader(e.Response, e.Request.Body, trMaxImageBytes+64<<10)
+			if err := e.Request.ParseMultipartForm(trMaxImageBytes); err != nil {
+				return trErr(e, http.StatusBadRequest, "picture is too big (up to 8 MB)")
+			}
+			f, _, err := e.Request.FormFile("file")
+			if err != nil {
+				return trErr(e, http.StatusBadRequest, "no file")
+			}
+			defer f.Close()
+			data, err := io.ReadAll(io.LimitReader(f, trMaxImageBytes+1))
+			if err != nil || len(data) == 0 || len(data) > trMaxImageBytes {
+				return trErr(e, http.StatusBadRequest, "picture is too big (up to 8 MB)")
+			}
+			ext, ok := trImageExt[http.DetectContentType(data)]
+			if !ok {
+				return trErr(e, http.StatusBadRequest, "png, jpeg, webp or gif only")
+			}
+			sum := sha1.Sum(data)
+			name := "img-" + hex.EncodeToString(sum[:])[:16] + ext
+			if err := store.putBlob(p.key()+"/img/"+name, data, trImageType[ext]); err != nil {
+				log.Printf("tr_desk: image put: %v", err)
+				return trErr(e, http.StatusInternalServerError, "upload failed")
+			}
+			return e.JSON(http.StatusOK, map[string]string{"name": name})
+		}))
+
+		g.GET("/projects/{key}/img/{name}", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			name := e.Request.PathValue("name")
+			m := trImageNameRe.FindStringSubmatch(name)
+			if m == nil {
+				return trErr(e, http.StatusNotFound, "no such picture")
+			}
+			data, err := store.get(p.key() + "/img/" + name)
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no such picture")
+			}
+			e.Response.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			return e.Blob(http.StatusOK, trImageType[m[1]], data)
 		}))
 
 		// Resolve / reopen a comment (trusted+ or its author); delete (author or coordinator).

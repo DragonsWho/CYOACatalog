@@ -14,7 +14,7 @@ function KindItem({ kind }: { kind: CommentKind }) {
   return <I fontSize="small" sx={{ mr: 1, color: 'text.secondary', verticalAlign: 'middle' }} />;
 }
 
-type Filter = '' | 'edits' | 'wish' | 'comment' | 'image_text' | 'layout' | 'unmatched';
+type Filter = '' | 'edits' | 'wish' | 'comment' | 'image_text' | 'layout' | 'minor_image' | 'unmatched';
 
 type Block = { kind: 'item'; item: WallItem } | { kind: 'pack'; pack: string; edits: Edit[] };
 
@@ -54,7 +54,8 @@ export default function WallPanel({ initialFilter = '' }: { initialFilter?: Filt
   const filters: [Filter, string][] = [
     ['', t('All', '전체')], ['edits', t('Suggestions', '제안')], ['wish', t('Wishes', '요청')],
     ['comment', t('Comments', '댓글')], ['image_text', t('Text in images', '그림 속 글자')],
-    ['layout', t('Layout', '레이아웃')], ['unmatched', t('Not found', '못 찾음')],
+    ['layout', t('Layout', '레이아웃')], ['minor_image', t('Minor in picture', '미성년자 그림')],
+    ['unmatched', t('Not found', '못 찾음')],
   ];
 
   return (

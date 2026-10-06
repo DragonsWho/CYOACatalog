@@ -20,6 +20,8 @@ export interface Desk {
   seen: Set<string>;
   glossary: GlossaryEntry[];
   openUnit: (u: string | null) => void;
+  // game picture under the last pick of this line ('' = none / inline image)
+  pickedImage: (u: string) => string;
   showInGame: (u: string) => void;
   refresh: () => void;
   // bumped whenever the feed brought something new (panels refetch their lists)

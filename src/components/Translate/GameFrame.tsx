@@ -23,7 +23,7 @@ interface Props {
   version: number; // bump when current texts changed
   mode: ViewMode;
   picking: boolean;
-  onPick: (keys: string[], text: string) => void;
+  onPick: (keys: string[], text: string, img: string) => void;
   onSeen: (keys: string[]) => void;
 }
 
@@ -99,7 +99,7 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
         for (const u of units) for (const k of u.keys) if (Array.isArray(k) && !live.has(k[0])) missing++;
         setReady({ engine: d.engine, missing });
         pushAll();
-      } else if (d.kind === 'pick') onPick(d.keys || [], d.text || '');
+      } else if (d.kind === 'pick') onPick(d.keys || [], d.text || '', typeof d.img === 'string' ? d.img : '');
       else if (d.kind === 'seen') onSeen(d.keys || []);
     };
     window.addEventListener('message', onMsg);

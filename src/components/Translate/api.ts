@@ -108,7 +108,7 @@ export interface Edit {
   updated: string;
 }
 
-export type CommentKind = 'comment' | 'wish' | 'image_text' | 'layout' | 'unmatched';
+export type CommentKind = 'comment' | 'wish' | 'image_text' | 'layout' | 'unmatched' | 'minor_image';
 
 export interface Comment {
   type?: 'comment';
@@ -199,6 +199,18 @@ export const trApi = {
     post<{ done: number }>(`/projects/${enc(key)}/packs/${enc(pack)}/${action}`),
   comment: (key: string, c: { u?: string; edit?: string; kind?: CommentKind; text: string }) =>
     post<Comment>(`/projects/${enc(key)}/comments`, c),
+  // Replacement picture for a minor_image report → its name (`tr-img:<name>` in the comment text).
+  uploadImage: (key: string, file: Blob) => {
+    const form = new FormData();
+    form.append('file', file);
+    return call<{ name: string }>(`/projects/${enc(key)}/images`, { method: 'POST', body: form });
+  },
+  // Members-only picture: fetched with the auth header, shown through an object URL.
+  imageBlob: async (key: string, name: string): Promise<Blob> => {
+    const res = await authedFetch(`/api/tr/projects/${enc(key)}/img/${enc(name)}`);
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    return res.blob();
+  },
   commentAction: (id: string, action: 'resolve' | 'reopen' | 'delete') => post<Comment>(`/comments/${enc(id)}/${action}`),
   glossarySave: (key: string, g: Partial<GlossaryEntry>) => post<{ id: string }>(`/projects/${enc(key)}/glossary`, g),
   glossaryDelete: (id: string) => call<{ ok: boolean }>(`/glossary/${enc(id)}`, { method: 'DELETE' }),

@@ -69,6 +69,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const [unit, setUnit] = useState<string | null>(null);
   // Phones open on the game: a proofreader reads, taps a line with the picker and fixes it in a sheet.
   const [tab, setTab] = useState<TabId>(() => (window.matchMedia(theme.breakpoints.up('md').replace(/^@media\s*/, '')).matches ? 'lines' : 'game'));
+  const [lastPick, setLastPick] = useState<{ u: string; img: string } | null>(null);
   const [sheet, setSheet] = useState<string | null>(null); // phone: line open in the bottom sheet over the game
   const [mode, setMode] = useState<ViewMode>('dst');
   const [picking, setPicking] = useState(false);
@@ -196,9 +197,10 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     setUnit(u);
     if (u && tab === 'game') setTab('lines');
   }, [tab]);
-  const onPick = useCallback((keys: string[]) => {
+  const onPick = useCallback((keys: string[], _text: string, img: string) => {
     const u = keys.map((k) => k2u.get(k)).find(Boolean);
     if (u) {
+      setLastPick({ u, img });
       if (wide) setUnit(u); else setSheet(u);
     } else setToastMsg({ msg: t('No translatable text there – try clicking right on the words.', '번역할 글자를 찾지 못했어요. 글자 위를 정확히 클릭해 보세요.'), sev: 'info' });
   }, [k2u, wide, t]);
@@ -231,11 +233,12 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       current, isEdited: (u) => u in overrides, stat: (u) => st.units[u] ?? {},
       seen: seen.current, glossary: st.glossary,
       openUnit, showInGame, refresh, feedTick,
+      pickedImage: (u) => (lastPick?.u === u ? lastPick.img : ''),
       toast: (msg, sev = 'info') => setToastMsg({ msg, sev }),
     };
     // seenVersion: the seen Set mutates in place
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion]);
+  }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion, lastPick]);
 
   // The sheet's line panel: "back" closes the sheet, "show in game" closes it and points at the text.
   const sheetDesk: Desk | null = useMemo(() => desk && {

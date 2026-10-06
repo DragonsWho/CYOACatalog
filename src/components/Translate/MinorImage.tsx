@@ -1,0 +1,168 @@
+// "Minor in picture" reports: a proofreader flags a game picture showing a minor (or someone who
+// looks like one) and may attach a replacement (file / paste / link). One tr_comments row,
+// kind=minor_image; the text carries machine-readable lines the card turns back into thumbnails:
+//   picture: <url of the picked game image>
+//   replacement: tr-img:<uploaded name> | <url>
+
+import { useEffect, useState } from 'react';
+import {
+  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField, Typography,
+} from '@mui/material';
+import { ApiError, trApi } from './api';
+import { useDesk } from './deskContext';
+import { useT } from './i18n';
+
+const PIC = 'picture: ';
+const REPL = 'replacement: ';
+const OWN = 'tr-img:';
+
+function parseMinorReport(text: string): { note: string; picture: string; replacement: string } {
+  let picture = '';
+  let replacement = '';
+  const note: string[] = [];
+  for (const line of text.split('\n')) {
+    if (line.startsWith(PIC)) picture = line.slice(PIC.length).trim();
+    else if (line.startsWith(REPL)) replacement = line.slice(REPL.length).trim();
+    else note.push(line);
+  }
+  return { note: note.join('\n').trim(), picture, replacement };
+}
+
+const thumb = { maxWidth: 160, maxHeight: 160, borderRadius: 4, display: 'block' } as const;
+
+function isHttp(s: string) { return /^https?:\/\//i.test(s); }
+
+// A picture the desk stored (members only → fetched with auth) or a plain link.
+export function ReportImage({ src, label }: { src: string; label: string }) {
+  const d = useDesk();
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!src.startsWith(OWN)) { setUrl(isHttp(src) ? src : ''); return; }
+    let obj = '';
+    let live = true;
+    trApi.imageBlob(d.key, src.slice(OWN.length))
+      .then((b) => { obj = URL.createObjectURL(b); if (live) setUrl(obj); else URL.revokeObjectURL(obj); })
+      .catch(() => {});
+    return () => { live = false; if (obj) URL.revokeObjectURL(obj); };
+  }, [src, d.key]);
+  if (!url) return null;
+  return (
+    <Box>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Link href={url} target="_blank" rel="noopener noreferrer">
+        <img src={url} alt={label} style={thumb} referrerPolicy="no-referrer" />
+      </Link>
+    </Box>
+  );
+}
+
+export function MinorReportBody({ text }: { text: string }) {
+  const t = useT();
+  const r = parseMinorReport(text);
+  return (
+    <>
+      {r.note && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.5 }}>{r.note}</Typography>}
+      {(r.picture || r.replacement) && (
+        <Stack direction="row" spacing={1.5} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
+          {r.picture && <ReportImage src={r.picture} label={t('In the game', '게임 속 그림')} />}
+          {r.replacement && <ReportImage src={r.replacement} label={t('Suggested replacement', '교체 제안')} />}
+        </Stack>
+      )}
+    </>
+  );
+}
+
+export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
+  u: string; picked: string; open: boolean; onClose: () => void; onDone: () => void;
+}) {
+  const t = useT();
+  const d = useDesk();
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [link, setLink] = useState('');
+  const [preview, setPreview] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!file) { setPreview(''); return; }
+    const p = URL.createObjectURL(file);
+    setPreview(p);
+    return () => URL.revokeObjectURL(p);
+  }, [file]);
+  useEffect(() => { if (!open) { setNote(''); setFile(null); setLink(''); } }, [open]);
+
+  const takeFile = (f: File | null | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith('image/')) { d.toast(t('That is not a picture.', '그림 파일이 아니에요.'), 'error'); return; }
+    if (f.size > 8 << 20) { d.toast(t('Up to 8 MB, please.', '8MB 이하로 올려 주세요.'), 'error'); return; }
+    setFile(f);
+    setLink('');
+  };
+
+  const send = async () => {
+    const url = link.trim();
+    if (url && !isHttp(url)) { d.toast(t('The link must start with https://', '링크는 https:// 로 시작해야 해요.'), 'error'); return; }
+    setBusy(true);
+    try {
+      let replacement = url;
+      if (file) replacement = OWN + (await trApi.uploadImage(d.key, file)).name;
+      const lines = [note.trim() || t('This picture shows a minor.', '이 그림에 미성년자가 나와요.')];
+      if (picked) lines.push(PIC + picked);
+      if (replacement) lines.push(REPL + replacement);
+      await trApi.comment(d.key, { u, kind: 'minor_image', text: lines.join('\n') });
+      d.toast(t('Reported, thanks! We will replace it before publishing.', '알려 주셔서 고마워요! 게시 전에 교체할게요.'), 'success');
+      onDone();
+    } catch (e) {
+      d.toast(e instanceof ApiError ? e.message : String(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>{t('Minor in this picture', '이 그림에 미성년자가 있어요')}</DialogTitle>
+      <DialogContent onPaste={(e) => takeFile(Array.from(e.clipboardData.files)[0])}>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          {t('The picture of this option shows a child or someone who looks underage. We replace such pictures before the game is published. A replacement suggestion helps a lot.',
+            '이 선택지의 그림에 아이나 미성년자로 보이는 인물이 나와요. 이런 그림은 게시 전에 교체합니다. 교체할 그림을 제안해 주시면 큰 도움이 돼요.')}
+        </Typography>
+        {picked
+          ? <Box sx={{ mb: 1 }}><ReportImage src={picked} label={t('Picked in the game', '게임에서 고른 그림')} /></Box>
+          : (
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1 }}>
+              {t('Tip: pick the picture itself in the game, so we know which one.', '팁: 게임에서 그림 자체를 선택하면 어떤 그림인지 정확히 알 수 있어요.')}
+            </Typography>
+          )}
+        <TextField
+          label={t('What is wrong (optional)', '무엇이 문제인지 (선택)')} fullWidth multiline minRows={2} size="small"
+          value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 1500 }}
+        />
+        <Typography variant="subtitle2" sx={{ mt: 1.5 }}>{t('Replacement (optional)', '교체할 그림 (선택)')}</Typography>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+          <Button size="small" variant="outlined" component="label">
+            {t('Choose file', '파일 선택')}
+            <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => takeFile(e.target.files?.[0])} />
+          </Button>
+          <Typography variant="caption" color="text.secondary">{t('or paste (Ctrl+V)', '또는 붙여넣기 (Ctrl+V)')}</Typography>
+        </Stack>
+        {preview && (
+          <Stack direction="row" spacing={1} alignItems="flex-end" sx={{ mt: 1 }}>
+            <img src={preview} alt="" style={thumb} />
+            <Button size="small" color="inherit" onClick={() => setFile(null)}>{t('Remove', '빼기')}</Button>
+          </Stack>
+        )}
+        {!file && (
+          <TextField
+            label={t('…or a link to a picture', '…또는 그림 링크')} fullWidth size="small" sx={{ mt: 1 }}
+            value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://"
+          />
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} color="inherit">{t('Cancel', '취소')}</Button>
+        <Button variant="contained" color="error" disabled={busy} onClick={send}>{t('Report', '알리기')}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

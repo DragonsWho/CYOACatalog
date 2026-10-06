@@ -327,7 +327,23 @@
       if (s > 0) scored.push({ key: r.key, s: s });
     }
     scored.sort(function (a, b) { return b.s - a.s; });
-    send({ kind: 'pick', keys: scored.slice(0, 8).map(function (x) { return x.key; }), text: snippet.slice(0, 200) });
+    send({ kind: 'pick', keys: scored.slice(0, 8).map(function (x) { return x.key; }), text: snippet.slice(0, 200), img: imageAt(node) });
+  }
+  // The picture under the pick (an <img> or a CSS background up the tree) for "minor in picture"
+  // reports. Inline data: images are skipped: the option key already says where it is.
+  function imageAt(node) {
+    for (var el = node, i = 0; el && el.nodeType === 1 && i < 5; el = el.parentElement, i++) {
+      var src = el.tagName === 'IMG' ? (el.currentSrc || el.src) : '';
+      if (!src) {
+        var m = /url\(["']?([^"')]+)/.exec(getComputedStyle(el).backgroundImage || '');
+        src = m ? m[1] : '';
+      }
+      if (src) {
+        if (src.slice(0, 5) === 'data:') return '';
+        try { return new URL(src, location.href).href.slice(0, 1000); } catch (e) { return ''; }
+      }
+    }
+    return '';
   }
   function inCheatUI(e) {
     var host = document.getElementById('cyoa-cheat-host');

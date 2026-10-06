@@ -11,6 +11,7 @@ import CodeIcon from '@mui/icons-material/Code';
 import { KIND_ICON } from './icons';
 import { ApiError, Comment, Edit, WallItem, trApi } from './api';
 import { CommentBox, CommentCard, EditCard } from './cards';
+import { MinorImageDialog } from './MinorImage';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { checkText, isLeftover, readable, restoreSpacing } from './text';
@@ -27,6 +28,7 @@ export default function UnitPanel({ u, compact, onDone }: { u: string; compact?:
   const [text, setText] = useState(cur || unit?.src || '');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [minorOpen, setMinorOpen] = useState(false);
 
   const load = useCallback(() => {
     trApi.wall(d.key, { u }).then((r) => setItems(r.items)).catch(() => setItems([]));
@@ -145,7 +147,12 @@ export default function UnitPanel({ u, compact, onDone }: { u: string; compact?:
             <Box sx={{ flex: 1 }} />
             <Tooltip title={t('Text in a picture here', '그림 속 글자')}><Button size="small" color="inherit" onClick={() => flag('image_text')}><KIND_ICON.image_text fontSize="small" /></Button></Tooltip>
             <Tooltip title={t('Layout is broken here', '레이아웃 깨짐')}><Button size="small" color="inherit" onClick={() => flag('layout')}><KIND_ICON.layout fontSize="small" /></Button></Tooltip>
+            <Tooltip title={t('Minor in the picture', '그림에 미성년자')}><Button size="small" color="error" onClick={() => setMinorOpen(true)}><KIND_ICON.minor_image fontSize="small" /></Button></Tooltip>
           </Stack>
+          <MinorImageDialog
+            u={u} picked={d.pickedImage(u)} open={minorOpen} onClose={() => setMinorOpen(false)}
+            onDone={() => { setMinorOpen(false); load(); d.refresh(); }}
+          />
         </Box>
       )}
 

@@ -11,9 +11,9 @@ package main
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -469,6 +469,9 @@ func hostingAccountJSON(app core.App, u *core.Record) map[string]any {
 
 // ---- routes ----
 
+// Placeholder token while /pair/confirm saves the device (blocks a double confirm).
+const pairReserved = "pending"
+
 func registerModkit(app *pocketbase.PocketBase) {
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		g := se.Router.Group("/api/modkit")
@@ -525,7 +528,8 @@ func registerModkit(app *pocketbase.PocketBase) {
 			if p == nil {
 				return jsonErr(c, http.StatusNotFound, "the pairing code expired — start again")
 			}
-			if p.Token == "" {
+			// pairReserved: confirm is still writing the device; the real token isn't there yet.
+			if p.Token == "" || p.Token == pairReserved {
 				return c.JSON(http.StatusOK, map[string]any{"status": "pending"})
 			}
 			// The token leaves the server exactly once.
@@ -550,7 +554,7 @@ func registerModkit(app *pocketbase.PocketBase) {
 			}
 			// Reserve it before the DB write so a double click can't create two devices.
 			token := randomHex(32)
-			p.Token = "pending"
+			p.Token = pairReserved
 			pairMu.Unlock()
 
 			col, err := app.FindCollectionByNameOrId(helperDevicesColl)
@@ -581,7 +585,7 @@ func registerModkit(app *pocketbase.PocketBase) {
 
 			logModAction(app, c, modAction{
 				Action: "helper.pair", Target: helperDevicesColl + ":" + dev.Id,
-				After:  map[string]any{"name": name, "platform": p.Platform, "ip": p.IP},
+				After:      map[string]any{"name": name, "platform": p.Platform, "ip": p.IP},
 				Reversible: true, Note: "undo = disconnect the helper on the Mod Tools page",
 			})
 			return c.JSON(http.StatusOK, map[string]any{"device": deviceJSON(dev)})
@@ -774,7 +778,7 @@ func registerModkit(app *pocketbase.PocketBase) {
 			}
 			logModAction(app, c, modAction{
 				Action: "modkit.reserved_create", Target: "users:" + u.Id + " " + slug,
-				After:  map[string]any{"username": slug, "hosting_slug": slug, "name": name},
+				After:      map[string]any{"username": slug, "hosting_slug": slug, "name": name},
 				Reversible: true,
 				Note:       "reserved author account; the real author can claim it at " + makeHomeURL(slug),
 			})
@@ -973,7 +977,7 @@ func registerModkit(app *pocketbase.PocketBase) {
 			}
 			logModAction(app, c, modAction{
 				Action: "modkit.upload", Target: "hosted_games:" + res.RecordID + " " + slotKey,
-				After:  map[string]any{"url": res.URL, "files": res.Files, "size": res.Size, "job": job.Id},
+				After:      map[string]any{"url": res.URL, "files": res.Files, "size": res.Size, "job": job.Id},
 				Reversible: true, Note: "undo = block/purge the hosted game on the hosting moderation page",
 			})
 			return err

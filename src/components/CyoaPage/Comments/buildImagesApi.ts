@@ -7,7 +7,7 @@
 // art), so `code` stays a valid native build string. sha256 dedup makes this cheap: "Update my
 // build" after every edit only probes the hash after the first time.
 
-import { pb } from '../../../pocketbase/pocketbase';
+import { authedFetch } from '../../../pocketbase/pocketbase';
 import type { CheatBuild } from './buildComment';
 
 const ENDPOINT = '/api/custom/build-image';
@@ -70,9 +70,7 @@ function absolute(url: string): string {
 
 // Probe for an existing upload with this content: cheaper than sending the bytes.
 async function probe(hash: string): Promise<string | null> {
-  const res = await fetch(`${ENDPOINT}?hash=${hash}`, {
-    headers: { Authorization: pb.authStore.token },
-  });
+  const res = await authedFetch(`${ENDPOINT}?hash=${hash}`);
   if (!res.ok) return null;
   const data = (await res.json()) as { url?: string };
   return data.url ? absolute(data.url) : null;
@@ -84,11 +82,7 @@ async function upload(bytes: Uint8Array, mime: string): Promise<string> {
   const name = `${size ? `${size.w}x${size.h}` : 'build-image'}${EXT[mime] || '.png'}`;
   const fd = new FormData();
   fd.append('image', new File([blob], name, { type: mime }));
-  const res = await fetch(ENDPOINT, {
-    method: 'POST',
-    headers: { Authorization: pb.authStore.token },
-    body: fd,
-  });
+  const res = await authedFetch(ENDPOINT, { method: 'POST', body: fd });
   const data = (await res.json().catch(() => ({}))) as { url?: string; message?: string };
   if (!res.ok || !data.url) throw new Error(data.message || 'Could not upload the image');
   return absolute(data.url);

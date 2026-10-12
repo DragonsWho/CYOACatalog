@@ -220,8 +220,8 @@ func pqItems(app core.App, c *core.RequestEvent) error {
 				}
 				return r.GetString("description")
 			}(),
-			"hosted_url":      r.GetString("hosted_url"),
-			"source_url":      r.GetString("source_url"),
+			"hosted_url": r.GetString("hosted_url"),
+			"source_url": r.GetString("source_url"),
 		})
 	}
 

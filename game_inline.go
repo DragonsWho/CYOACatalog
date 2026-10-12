@@ -83,10 +83,6 @@ func buildGameInline(app core.App, rec *core.Record, withPreload bool) string {
 	}
 	if tags := rec.ExpandedAll("tags"); len(tags) > 0 {
 		// expand.tags[].expand.tag_categories_via_tags (back-relation), as the frontend requests it.
-		ids := make([]any, 0, len(tags))
-		for _, t := range tags {
-			ids = append(ids, t.Id)
-		}
 		catsOf := map[string][]map[string]any{}
 		if cats, err := app.FindAllRecords("tag_categories"); err == nil {
 			for _, c := range cats {

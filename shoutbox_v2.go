@@ -215,21 +215,6 @@ func (s *shoutChanState) noteMention(userID, chID string) {
 	s.mu.Unlock()
 }
 
-// Clears "you were mentioned"; the "new" dot is cleared by the frontend (per-device mark).
-func (s *shoutChanState) seen(userID, chID string) {
-	if userID == "" {
-		return
-	}
-	s.mu.Lock()
-	if m := s.mentions[userID]; m != nil {
-		delete(m, chID)
-		if len(m) == 0 {
-			delete(s.mentions, userID)
-		}
-	}
-	s.mu.Unlock()
-}
-
 // Clear mentions using read marks the ping already carries. Previously only the channel open AT the
 // ping second (?ch=) cleared them — reading ten topics in 30 s and the "@"s came back a minute
 // later.
@@ -524,7 +509,7 @@ func shoutMutedUser(uid string) bool {
 }
 
 var (
-	shoutPulseCache    struct {
+	shoutPulseCache struct {
 		mu   sync.Mutex
 		at   time.Time
 		body map[string]any

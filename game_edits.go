@@ -46,21 +46,6 @@ const (
 	maxEditFormBytes = 256 << 20
 )
 
-// Content-swap fields (iframe_url, files) stay out of the uploader set on purpose: replacing the
-// playable game must not be silent self-serve (hosted versions go through the hosting upload, which
-// never deletes old prefixes).
-var ownerEditable = map[string]bool{
-	"title": true, "description": true, "release_date": true,
-	"original_link": true,
-}
-
-// `aliases` is mod-only: it feeds search (title ~ q || aliases ~ q), so owners must not pull other
-// games' queries onto their card. `authors` is mod-only: attribution of someone's work can't be
-// self-rewritten.
-var modOnlyEditable = map[string]bool{
-	"iframe_url": true, "img_or_link": true, "aliases": true, "authors": true,
-}
-
 // Aliases are newline-separated: split on
 // , trim, drop empties and case-insensitive dups. Commas are NOT separators.
 func normalizeAliases(s string) string {
@@ -259,6 +244,9 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 				maxLen  int
 				modOnly bool
 			}
+			// modOnly: content-swap fields (iframe_url) must not be silent self-serve (hosted versions go
+			// through the hosting upload, which never deletes old prefixes); `aliases` feeds search, so owners
+			// must not pull other games' queries onto their card; `authors` (below) can't be self-rewritten.
 			scalars := []scalarEdit{
 				{payload.Title, "title", maxTitleLen, false},
 				{payload.Description, "description", maxDescLen, false},

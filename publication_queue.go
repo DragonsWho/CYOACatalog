@@ -270,7 +270,7 @@ func copyFiles(fsys *filesystem.System, q *core.Record, names []string) ([]*file
 	out := make([]*filesystem.File, 0, len(names))
 	for _, name := range names {
 		key := base + "/" + name
-		reader, err := fsys.GetFile(key)
+		reader, err := fsys.GetReader(key)
 		if err != nil {
 			return nil, fmt.Errorf("get %s: %w", key, err)
 		}

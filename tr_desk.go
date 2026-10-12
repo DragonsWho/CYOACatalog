@@ -77,7 +77,6 @@ var (
 	trKeyRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,46}$`)
 	trLangRe      = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z]{2,4})?$`)
 	trPackRe      = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
-	trIDRe        = regexp.MustCompile(`^[a-z0-9]{15}$`)
 	trTagRe       = regexp.MustCompile(`<[^>]*>`)
 	trImageNameRe = regexp.MustCompile(`^img-[0-9a-f]+(\.(?:png|jpg|webp|gif))$`)
 	trImageExt    = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}

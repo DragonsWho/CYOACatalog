@@ -199,12 +199,6 @@ func (s *catalogSnapshot) get() string {
 	return s.scriptTag
 }
 
-func (s *catalogSnapshot) set(tag string) {
-	s.mu.Lock()
-	s.scriptTag = tag
-	s.mu.Unlock()
-}
-
 // On error keep the previous value (frontend falls back to its normal fetch).
 // Reports whether the layout-relevant part changed (not on the first build: deploys purge via make).
 func (s *catalogSnapshot) refresh(app core.App) bool {

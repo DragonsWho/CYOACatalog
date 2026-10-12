@@ -866,12 +866,6 @@ func trackDailyUpload(app *pocketbase.PocketBase, user *core.Record, uploadedByt
 	}
 }
 
-func generateRandomPassword() string {
-	b := make([]byte, 24)
-	crand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 type claimInfo struct {
 	Token   string
 	Expires time.Time

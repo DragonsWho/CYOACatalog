@@ -570,7 +570,11 @@ routerAdd("GET", "/api/pipeline/review/{id}/screenshot", (e) => {
       const ct = /\.png$/i.test(filename) ? "image/png"
         : /\.jpe?g$/i.test(filename) ? "image/jpeg"
         : "image/webp";
-      e.stream(200, ct, reader);
+      try {
+        e.stream(200, ct, reader);
+      } finally {
+        try { reader.close(); } catch (_) {}
+      }
     } finally {
       try { fsys.close(); } catch (_) {}
     }

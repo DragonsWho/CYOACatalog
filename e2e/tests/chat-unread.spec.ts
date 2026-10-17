@@ -6,7 +6,7 @@
 
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { TEST_USER, TEST_USER2 } from '../constants';
-import { getUserToken } from '../helpers/pb-api';
+import { getAdminToken, getUserToken } from '../helpers/pb-api';
 import { loginViaApi } from '../helpers/login';
 
 const API = '/api/custom/shoutbox';
@@ -14,14 +14,33 @@ const API = '/api/custom/shoutbox';
 const FAST = 10_000;
 
 // The server enforces a min gap between one user's posts; ride 429s out.
-async function post(request: APIRequestContext, token: string, channel: string, text: string) {
+async function post(request: APIRequestContext, token: string, channel: string, text: string, replyTo?: string) {
   const headers = { Authorization: `Bearer ${token}` };
-  let res = await request.post(API, { data: { text, channel }, headers });
+  const data = replyTo ? { text, channel, reply_to: replyTo } : { text, channel };
+  let res = await request.post(API, { data, headers });
   for (let i = 0; res.status() === 429 && i < 15; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    res = await request.post(API, { data: { text, channel }, headers });
+    res = await request.post(API, { data, headers });
   }
   expect(res.status(), await res.text()).toBe(200);
+  return ((await res.json()) as { id: string }).id;
+}
+
+// "New game: ..." announcement: written by the server WITHOUT a channel, shown in the default room.
+async function systemPost(request: APIRequestContext, text: string) {
+  const res = await request.post('/api/collections/shoutbox_messages/records', {
+    data: { text, kind: 'system', channel: '' },
+    headers: { Authorization: `Bearer ${await getAdminToken()}` },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+}
+
+// "@" next to a room: side panel row and the index's room pill.
+async function mentionMarks(page: Page, name: string): Promise<number> {
+  return page.evaluate((n) => Array.from(document.querySelectorAll('button'))
+    .filter((b) => (b.textContent ?? '').replace(/[#@\s]/gu, '') === n
+      && Array.from(b.querySelectorAll('span,div')).some((x) => x.textContent === '@'))
+    .length, name);
 }
 
 async function newThread(request: APIRequestContext, token: string, title: string) {
@@ -234,5 +253,42 @@ test.describe('chat unread marks', () => {
     await read(page, `/chat/t/${t.slug}`);
     await synced(page);
     expect(await headerBadge(page)).toBe(0);
+  });
+
+  test('room opened from the index lands at its tail', async ({ page, request }) => {
+    // Short viewport so a few long messages overflow the feed.
+    await page.setViewportSize({ width: 1400, height: 520 });
+    for (let i = 0; i < 6; i++) {
+      await post(request, writer, 'general', `tail ${i}\n` + 'line\n'.repeat(12) + `end ${i}`);
+    }
+    await openIndex(page);
+    await page.locator('button', { hasText: /^#?General$/ }).first().click();
+    await expect(page).toHaveURL(/\/chat\/r\/general/);
+    await page.waitForTimeout(2500);
+    const gap = await page.evaluate(() => {
+      const feed = Array.from(document.querySelectorAll<HTMLElement>('div'))
+        .find((d) => d.querySelector('[data-mid]') && /auto|scroll/.test(getComputedStyle(d).overflowY));
+      return feed ? feed.scrollHeight - feed.scrollTop - feed.clientHeight : -1;
+    });
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(60);
+  });
+
+  test('reply "@" clears on reading even when a system post is the newest', async ({ page, request }) => {
+    const me = await getUserToken(TEST_USER.username, TEST_USER.password);
+    const mine = await post(request, me, 'general', `quote me ${Date.now()}`);
+    await post(request, writer, 'general', 'replying to you', mine);
+    await systemPost(request, `New game: Test ${Date.now()}`);
+    await openIndex(page);
+    // Both places: side panel and the room pill in the middle.
+    await expect.poll(() => mentionMarks(page, 'General'), { timeout: FAST }).toBe(2);
+    await read(page, '/chat/r/general');
+    await openIndex(page);
+    await page.waitForTimeout(2000);
+    expect(await mentionMarks(page, 'General')).toBe(0);
+    // Server side too: a reload must not bring it back.
+    await synced(page, '/chat/threads');
+    await page.waitForTimeout(2000);
+    expect(await mentionMarks(page, 'General')).toBe(0);
   });
 });

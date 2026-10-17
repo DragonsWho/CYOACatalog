@@ -604,15 +604,12 @@ export default function ChatView({
   type ReadingPosition = { id: string; top: number; atBottom: boolean };
   type EntryPlan = {
     channelId: string;
-    kind: 'restore' | 'thread-start' | 'unread' | 'latest';
-    targetId?: string;
-    top?: number;
+    kind: 'thread-start' | 'latest';
     applied: boolean;
     cancelled: boolean;
   };
   const readingPositionsRef = useRef(new Map<string, ReadingPosition>());
   const entryPlanRef = useRef<EntryPlan | null>(null);
-  const forceLatestRef = useRef(false);
   // An explicit deep link creates a hole in the sequential read boundary: one shown message doesn't
   // mean everything before it was seen.
   const readGapChannelRef = useRef('');
@@ -651,6 +648,7 @@ export default function ChatView({
       .filter((id) => unread.mention(id)),
     [unread],
   );
+  const channelMentioned = useCallback((id: string) => chanMentions.includes(id), [chanMentions]);
 
   // "Closed and nothing written since"; compared with last message time, not read state — else it
   // vanishes the moment you finish reading.
@@ -1005,20 +1003,18 @@ export default function ChatView({
     const chId = activeChannel?.id;
     const seen = chId ? getUnread().read(chId) || undefined : undefined;
     if (chId) seenAtOpenRef.current = { ...seenAtOpenRef.current, [chId]: seen ?? 0 };
-    const saved = chId ? readingPositionsRef.current.get(chId) : undefined;
     const isTopic = Boolean(activeChannel?.community);
-    const forceLatest = forceLatestRef.current;
-    forceLatestRef.current = false;
-    const plan: EntryPlan = forceLatest
-      ? { channelId: chId ?? '', kind: 'latest', applied: false, cancelled: false }
-      : saved && !saved.atBottom
-      ? { channelId: chId ?? '', kind: 'restore', targetId: saved.id, top: saved.top, applied: false, cancelled: false }
-      : isTopic && !seen
-        ? { channelId: chId ?? '', kind: 'thread-start', applied: false, cancelled: false }
-        : seen
-          ? { channelId: chId ?? '', kind: 'unread', applied: false, cancelled: false }
-          : { channelId: chId ?? '', kind: 'latest', applied: false, cancelled: false };
+    // Entry rule (author's call, 2026-10-12): rooms and DMs always open at the bottom; a topic opens
+    // on its header only until it has been read once, then at the bottom too. Jumping to the first
+    // unread / last position used a read mark synced across devices and kept landing screens above
+    // the tail; the NEW divider still shows when scrolling up.
+    const plan: EntryPlan = isTopic && !seen
+      ? { channelId: chId ?? '', kind: 'thread-start', applied: false, cancelled: false }
+      : { channelId: chId ?? '', kind: 'latest', applied: false, cancelled: false };
     entryPlanRef.current = plan;
+    // A position saved before this load must not override the plan when the feed mounts later
+    // (chat opened on the thread index, room clicked from the sidebar).
+    if (chId) readingPositionsRef.current.delete(chId);
     atBottomRef.current = plan.kind === 'latest';
     setAtBottom(plan.kind === 'latest');
     if (isTopic) setOpCollapsed(plan.kind !== 'thread-start');
@@ -1045,67 +1041,7 @@ export default function ChatView({
 
     const initialIds = new Set(messagesRef.current.map((m) => m.id));
     try {
-      let items: ShoutMessage[];
-      let loadedHasNewer = false;
-      let loadedHasMore = false;
-      const loadUnreadWindow = async () => {
-        if (!seen) return null;
-        const newer = await fetchNewer(new Date(seen * 1000).toISOString(), chId, isDefaultChannel);
-        if (newer.length === 0) return null;
-        plan.targetId = newer[0].id;
-        const older = await fetchMessages(newer[0].created, chId, isDefaultChannel);
-        return {
-          items: [...older.slice(-12), ...newer],
-          hasMore: older.length >= SHOUT_PAGE,
-          hasNewer: newer.length >= SHOUT_PAGE,
-        };
-      };
-      if (plan.kind === 'restore' && plan.targetId) {
-        try {
-          const target = await fetchMessage(plan.targetId);
-          if (!messageInChannel(target, chId, isDefaultChannel)) throw new Error('wrong channel');
-          const [older, newer] = await Promise.all([
-            fetchMessages(target.created, chId, isDefaultChannel),
-            fetchNewer(target.created, chId, isDefaultChannel),
-          ]);
-          items = [...older.slice(-12), target, ...newer];
-          loadedHasMore = older.length >= SHOUT_PAGE;
-          loadedHasNewer = newer.length >= SHOUT_PAGE;
-        } catch {
-          // The anchor may have been deleted while away — forget it and apply the normal
-          // unread/tail rule.
-          if (chId) readingPositionsRef.current.delete(chId);
-          const unread = await loadUnreadWindow();
-          if (unread) {
-            plan.kind = 'unread';
-            items = unread.items;
-            loadedHasMore = unread.hasMore;
-            loadedHasNewer = unread.hasNewer;
-          } else {
-            plan.kind = 'latest';
-            atBottomRef.current = true;
-            setAtBottom(true);
-            items = await fetchMessages(undefined, chId, isDefaultChannel);
-            loadedHasMore = items.length >= SHOUT_PAGE;
-          }
-        }
-      } else if (plan.kind === 'unread' && seen) {
-        const unread = await loadUnreadWindow();
-        if (unread) {
-          items = unread.items;
-          loadedHasMore = unread.hasMore;
-          loadedHasNewer = unread.hasNewer;
-        } else {
-          plan.kind = 'latest';
-          atBottomRef.current = true;
-          setAtBottom(true);
-          items = await fetchMessages(undefined, chId, isDefaultChannel);
-          loadedHasMore = items.length >= SHOUT_PAGE;
-        }
-      } else {
-        items = await fetchMessages(undefined, chId, isDefaultChannel);
-        loadedHasMore = items.length >= SHOUT_PAGE;
-      }
+      const items = await fetchMessages(undefined, chId, isDefaultChannel);
       // Startup reload may run twice (without channels, then with the restored room); drop the
       // previous generation's response or it can land second and show another room.
       if (gen !== feedGenRef.current) return;
@@ -1115,9 +1051,7 @@ export default function ChatView({
           && messageInChannel(m, chId, isDefaultChannel));
         return [...items, ...arrived].sort((a, b) => a.created.localeCompare(b.created));
       });
-      setHasMore(loadedHasMore);
-      setHasNewer(loadedHasNewer);
-      hasNewerRef.current = loadedHasNewer;
+      setHasMore(items.length >= SHOUT_PAGE);
     } catch {
       if (gen === feedGenRef.current) setError('Could not load messages.');
     } finally {
@@ -1513,7 +1447,9 @@ export default function ChatView({
 
     const latest = messagesRef.current.at(-1);
     if (latest && !messageInChannel(latest, activeChannelId, isDefaultChannel)) return undefined;
-    if (latest && activeChannelId && latest.channel === activeChannelId) {
+    // messageInChannel, not `channel ===`: system posts ("New game") are channel-less and live in
+    // the default room; one at the tail used to block every read mark there.
+    if (latest && activeChannelId) {
       void dismissChatNotifications(activeChannelId, pbDateMs(latest.created));
     }
 
@@ -1524,7 +1460,8 @@ export default function ChatView({
       // At the live tail everything here was seen, including a newer message the store knows of
       // that the feed never shows (deleted). Empty topic: its creation time (server clock).
       const at = Math.max(tail ? pbDateMs(tail.created) / 1000 : activeCreatedAt, getUnread().last(chId));
-      const verified = tail && tail.channel === chId ? { id: tail.id, created: tail.created } : undefined;
+      const verified = tail && messageInChannel(tail, chId, isDefaultChannel)
+        ? { id: tail.id, created: tail.created } : undefined;
       markRead(chId, at, verified);
     };
     // At most once per second; a trailing timer marks the last message of a burst.
@@ -1553,9 +1490,10 @@ export default function ChatView({
 
   useEffect(() => {
     const latest = messages.at(-1);
-    setChatReading(awake && !midView && atBottom && !loading && !hasNewer && latest?.channel === activeChannelId ? activeChannelId ?? '' : '', latest ? pbDateMs(latest.created) : 0);
+    const inRoom = Boolean(latest && activeChannelId && messageInChannel(latest, activeChannelId, isDefaultChannel));
+    setChatReading(awake && !midView && atBottom && !loading && !hasNewer && inRoom ? activeChannelId ?? '' : '', latest ? pbDateMs(latest.created) : 0);
     return () => setChatReading('', 0);
-  }, [activeChannelId, awake, midView, atBottom, loading, hasNewer, messages]);
+  }, [activeChannelId, awake, midView, atBottom, loading, hasNewer, messages, isDefaultChannel]);
 
   useEffect(() => {
     if (awake && signedIn) return listenAttentionNotifications();
@@ -1636,7 +1574,8 @@ export default function ChatView({
     if (feedContentRef.current) observer.observe(feedContentRef.current);
     if (opRef.current) observer.observe(opRef.current);
     return () => observer.disconnect();
-  }, [threadTopic?.id, activeChannel?.id]);
+  // midView: the feed element is remounted after the index/composer, re-attach to the new one.
+  }, [threadTopic?.id, activeChannel?.id, midView]);
 
   // Memory-window cap on the realtime path: pagination trims itself, but live appends never did —
   // an evening-long tab accumulated thousands of DOM nodes. Trim from the top (hasMore=true again);
@@ -1753,7 +1692,6 @@ export default function ChatView({
     // Detached from the tail: fetch the fresh page directly (one request instead of ten catch-up
     // pages).
     if (hasNewerRef.current) {
-      forceLatestRef.current = true;
       reload();
       return;
     }
@@ -1812,7 +1750,6 @@ export default function ChatView({
       // Sent while detached in history: realtime won't bring our own message into that feed — go
       // back to the live tail.
       if (hasNewerRef.current) {
-        forceLatestRef.current = true;
         await reload();
       } else if (newId) {
         try {
@@ -2028,30 +1965,21 @@ export default function ChatView({
   useLayoutEffect(() => {
     const plan = entryPlanRef.current;
     const el = listRef.current;
-    if (!plan || plan.applied || plan.cancelled || loading || !el) return;
+    if (!plan || plan.applied || plan.cancelled || loading || !el || midView) return;
     if (plan.channelId !== (activeChannel?.id ?? '')) return;
 
     if (plan.kind === 'thread-start') {
       if (!opRef.current) return;
       el.scrollTop = 0;
-    } else if (plan.kind === 'latest') {
-      el.scrollTop = el.scrollHeight;
     } else {
-      const node = plan.targetId
-        ? el.querySelector<HTMLElement>(`[data-mid="${plan.targetId}"]`)
-        : null;
-      if (!node) return;
-      const current = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      // For unread, keep ~5 lines of previous conversation visible; the NEW divider and target row
-      // stay below the header.
-      const wanted = plan.kind === 'unread' ? 100 : (plan.top ?? 0);
-      el.scrollTop += current - wanted;
+      el.scrollTop = el.scrollHeight;
     }
     plan.applied = true;
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
     setAtBottom(atBottomRef.current);
     captureReadingPosition(activeChannel?.id);
-  }, [activeChannel?.id, loading, messages, threadTopic?.id, opCollapsed,
+  // midView in deps: a room loaded behind the thread index gets its feed element only on return.
+  }, [activeChannel?.id, loading, messages, threadTopic?.id, opCollapsed, midView,
     captureReadingPosition]);
 
   // Index/topic editor temporarily replace the feed in the same tab: save the anchor before unmount
@@ -2068,17 +1996,23 @@ export default function ChatView({
     if (!previous || midView || !activeChannelId) return;
     const saved = readingPositionsRef.current.get(activeChannelId);
     const el = listRef.current;
-    if (!saved || saved.atBottom || !el) {
-      if (saved?.atBottom && el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    // Rooms and DMs always come back at the bottom (same rule as entry); only a topic keeps the
+    // reader's place.
+    if (!activeChannel?.community || saved?.atBottom) {
+      el.scrollTop = el.scrollHeight;
+      atBottomRef.current = true;
+      setAtBottom(true);
       return;
     }
+    if (!saved) return;
     const node = el.querySelector<HTMLElement>(`[data-mid="${saved.id}"]`);
     if (!node) return;
     const current = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
     el.scrollTop += current - saved.top;
     atBottomRef.current = false;
     setAtBottom(false);
-  }, [midView, activeChannelId]);
+  }, [midView, activeChannelId, activeChannel?.community]);
 
   // Composer grew (reply strip, expanded) → feed got shorter; restore bottom for bottom-pinned
   // readers only.
@@ -3273,6 +3207,7 @@ export default function ChatView({
           rooms={permanentRooms}
           onOpenRoom={openChannel}
           hasNew={channelHasNew}
+          mentioned={channelMentioned}
           onWatch={setWatchIds}
           onRoomTimes={noteRoomTimes}
           newCount={channelNewCount}

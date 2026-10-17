@@ -117,7 +117,9 @@ func chatMarkRead(app core.App, uid string, messages map[string]string) error {
 				}
 			}
 			msg, err := tx.FindRecordById(shoutboxCol, id)
-			if err != nil || msg.GetString("channel") != ch {
+			// System posts ("New game: ...") are stored channel-less and shown in the default room; when
+			// one is the newest on screen it is the read mark, or the room's cursor never moves.
+			if err != nil || !shoutSameChannel(tx, msg.GetString("channel"), ch) {
 				continue
 			}
 			at := msg.GetDateTime("created").Time().UnixMilli()

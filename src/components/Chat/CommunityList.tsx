@@ -122,6 +122,8 @@ type Props = {
   // "Channel has unread" — shared chat machinery: server last-message mark newer than local read
   // mark.
   hasNew?: (id: string) => boolean;
+  // "@": a reply/mention to me is waiting there — same source as the side panel's "@".
+  mentioned?: (id: string) => boolean;
   // Tell the parent which topics we watch (ids go into the ping). The screen decides; nothing
   // beyond the horizon (page 2, older topics): thousands of topics would make every ping of every
   // tab a megabyte.
@@ -219,6 +221,24 @@ export function OpReacts({ top, max = 3 }: { top?: CommunityReact[]; max?: numbe
 }
 
 // "Something new" dot — the same as rooms in the left list; one signal for both.
+// Same red "@" as the side panel: a reply to me must be visible from the index too.
+function MentionMark() {
+  return (
+    <Box component="span" sx={{
+      px: 0.5,
+      borderRadius: 1,
+      bgcolor: 'error.main',
+      color: '#fff',
+      fontSize: 11,
+      fontWeight: 800,
+      lineHeight: 1.45,
+      flexShrink: 0,
+    }}>
+      @
+    </Box>
+  );
+}
+
 function NewDot() {
   return (
     <Box sx={{
@@ -235,10 +255,11 @@ function NewDot() {
 // choosing among strangers); but not a bare title either — one text line in an empty strip read as
 // "broken". Same language as the feed (author face, tags, like), denser, one line.
 function MiniRow({
-  room, fresh, pinned, onOpen, onPin, onLike, signedIn,
+  room, fresh, mentioned, pinned, onOpen, onPin, onLike, signedIn,
 }: {
   room: CommunityRoom;
   fresh: boolean;
+  mentioned?: boolean;
   pinned?: boolean;
   onOpen: (room: CommunityRoom) => void;
   onPin?: (room: CommunityRoom) => void;
@@ -276,7 +297,7 @@ function MiniRow({
         }}
       >
         {/* Dot slot on the left always reserved, or titles shift sideways when a reply arrives. */}
-        {fresh ? <NewDot /> : <Box sx={{ width: 7, flexShrink: 0 }} />}
+        {mentioned ? <MentionMark /> : fresh ? <NewDot /> : <Box sx={{ width: 7, flexShrink: 0 }} />}
 
         <Avatar
           src={avatarUrlOf(owner)}
@@ -438,7 +459,7 @@ function SectionCap({ children }: { children: ReactNode }) {
 
 export default function CommunityList({
   rating, signedIn, onOpen, onCreate, reloadKey = 0,
-  rooms: permanentRooms = [], onOpenRoom, hasNew, onWatch, onRoomTimes, newCount, onLiveMessage, onLiveRoom,
+  rooms: permanentRooms = [], onOpenRoom, hasNew, mentioned, onWatch, onRoomTimes, newCount, onLiveMessage, onLiveRoom,
   meId, actions,
 }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1168,6 +1189,7 @@ export default function CommunityList({
                 wordBreak: 'break-word',
                 minWidth: 0,
               }}>
+                {mentioned?.(r.id) && <><MentionMark />{' '}</>}
                 {r.title}
                 {knownTags(r.tags).map((t) => <Fragment key={t}>{' '}<TagWord tag={t} /></Fragment>)}
               </Typography>
@@ -1376,6 +1398,7 @@ export default function CommunityList({
           key={r.id}
           room={r}
           fresh={Boolean(hasNew?.(r.id))}
+          mentioned={Boolean(mentioned?.(r.id))}
           pinned
           onOpen={onOpen}
           onPin={togglePin}
@@ -1583,6 +1606,7 @@ export default function CommunityList({
             }}>
               {permanentRooms.map((ch) => {
                 const fresh = Boolean(hasNew?.(ch.id));
+                const pinged = Boolean(mentioned?.(ch.id));
                 return (
                   <Box
                     key={ch.id}
@@ -1596,18 +1620,18 @@ export default function CommunityList({
                       px: 1,
                       py: 0.35,
                       border: 1,
-                      borderColor: 'divider',
+                      borderColor: pinged ? 'error.main' : 'divider',
                       borderRadius: 999,
                       bgcolor: 'transparent',
-                      color: fresh ? 'text.primary' : 'text.secondary',
+                      color: fresh || pinged ? 'text.primary' : 'text.secondary',
                       fontFamily: 'inherit',
                       fontSize: 12,
-                      fontWeight: fresh ? 800 : 600,
+                      fontWeight: fresh || pinged ? 800 : 600,
                       cursor: 'pointer',
                       '&:hover': { bgcolor: 'rgba(255,255,255,0.07)' },
                     }}
                   >
-                    {fresh && <NewDot />}
+                    {pinged ? <MentionMark /> : fresh && <NewDot />}
                     {/*
                       "#" and name are ONE element: pill gap 0.5 would separate a child "#" ("#
                       General"). Muted so it reads as a sign, not a letter.
@@ -1639,6 +1663,7 @@ export default function CommunityList({
                 key={r.id}
                 room={r}
                 fresh={Boolean(hasNew?.(r.id))}
+                mentioned={Boolean(mentioned?.(r.id))}
                 pinned
                 onOpen={onOpen}
                 onLike={like}

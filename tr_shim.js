@@ -8,7 +8,8 @@
 // Texts are written straight into the engine's reactive store (the same reach as cheat_shim.js), so
 // the page re-renders in place: no reload, selections survive, games with project.json baked into
 // app.js work too. Keys MUST match the Harvester extractor (tools/tr_desk/icc_keys.py): walk() below
-// and iter_fields() there are the same algorithm.
+// and iter_fields() there are the same algorithm. The author's own engine (CYOA Engine v5, window.game)
+// has its own walk: dwWalk() = tools/tr_desk/dw_keys.py; it renders from data once, so writes re-render.
 
 (function () {
   'use strict';
@@ -46,7 +47,16 @@
   ];
   var accessor = null;
   function isAppShape(a) { return !!(a && Array.isArray(a.rows) && Array.isArray(a.pointTypes)); }
+  // CYOA Engine v5: GAME_DATA lives in window.game.data, UI strings in window.game.ui.
+  function dwGame() {
+    var g = window.game;
+    return g && g.data && Array.isArray(g.data.sections) && g.ui && typeof g.initialRender === 'function' ? g : null;
+  }
+  function isDw() { return !!dwGame(); }
+  function appReady(a) { return !!a && (isDw() ? a.sections.length > 0 : a.rows.length > 0); }
   function getApp() {
+    var g = dwGame();
+    if (g) return g.data;
     if (accessor) {
       var c; try { c = accessor(); } catch (e) { c = null; }
       if (isAppShape(c)) return c;
@@ -59,6 +69,7 @@
     return null;
   }
   function engineKind() {
+    if (isDw()) return 'dw5';
     var i = STORE_ACCESSORS.indexOf(accessor);
     return i === 1 ? 'classic' : i === 2 ? 'nuxt' : 'iccplus2';
   }
@@ -66,7 +77,20 @@
     try { return document.getElementById('__nuxt').__vue_app__.$nuxt.$pinia._s.get('project'); } catch (e) { return null; }
   }
   // Nuxt keeps the project under a shallowRef: in-place writes render only after fresh identities.
+  // v5 builds its DOM from data once: re-render after writes, keeping state and scroll.
+  var dwTimer = 0;
+  function dwRerender() {
+    clearTimeout(dwTimer);
+    dwTimer = setTimeout(function () {
+      var g = dwGame();
+      if (!g) return;
+      var x = window.scrollX, y = window.scrollY;
+      try { g.initialRender(); g.updateAfterToggle(); } catch (e) { }
+      window.scrollTo(x, y);
+    }, 120);
+  }
   function commitStore() {
+    if (isDw()) { dwRerender(); return; }
     if (engineKind() !== 'nuxt') return;
     var s = nuxtStore();
     if (!s || !s.store || !s.store.file || !s.store.file.data) return;
@@ -92,7 +116,47 @@
     var v = isObj(x) ? x.id : null;
     return v == null || typeof v === 'boolean' ? '' : String(v);
   }
+  // Same as dw_keys.iter_fields (= translate.py entries_of): address card:<id>/text, section:<id>/title,
+  // game/ui/<key>; TECH_KEYS hold ids, conditions and paths, not text.
+  var DW_TECH = {};
+  ['id', 'image', 'images', 'titleImage', 'cardTemplate', 'saveKey', 'defaultCardTemplate', 'requirements',
+    'requiresOr', 'requires', 'incompatible', 'showIf', 'hideIf', 'purchasableIf', 'grants', 'grantBonus',
+    'limitModifiers', 'onSelect', 'onDeselect', 'sharedLimit', 'music', 'logo', 'cost', 'type', 'imageSide',
+    'gridSettings', 'contributes', 'flags'].forEach(function (k) { DW_TECH[k] = 1; });
+  var DW_LETTER = /[A-Za-z\u0410-\u044f\u0401\u0451\uac00-\ud7a3]/;
+  var DW_FILE = /\.(png|jpe?g|gif|webp|avif|svg|mp4|webm|mp3|ogg|wav)$/i;
+  function dwWalk(data) {
+    var out = [];
+    var seen = {};
+    var ui = dwGame().ui;
+    function w(val, path, container, parent, field) {
+      if (isObj(val)) {
+        var inUi = path[0] === 'game' && path[1] === 'ui';
+        Object.keys(val).forEach(function (k) {
+          if ((inUi || !DW_TECH[k]) && !(path.length === 1 && (k === 'sections' || k === 'cards'))) {
+            // the engine reads UI strings from its merged copy, not from data.ui
+            w(path.length === 1 && path[0] === 'game' && k === 'ui' ? ui : val[k], path.concat([k]), container, val, k);
+          }
+        });
+      } else if (Array.isArray(val)) {
+        val.forEach(function (v, i) { w(v, path.concat([String(i)]), container, val, i); });
+      } else if (typeof val === 'string' && DW_LETTER.test(val) && !DW_FILE.test(val.trim())) {
+        var p = path.join('/');
+        while (seen[p]) p += '~';
+        seen[p] = 1;
+        out.push({ key: p, obj: parent, field: field, container: container });
+      }
+    }
+    w(data, ['game'], 'game', null, null);
+    arr(data.sections).forEach(function (sec) {
+      var sk = 'section:' + sec.id;
+      w(sec, [sk], sk, null, null);
+      arr(sec.cards).forEach(function (card) { var ck = 'card:' + card.id; w(card, [ck], ck, null, null); });
+    });
+    return out;
+  }
   function walk(app) {
+    if (isDw()) return dwWalk(app);
     var out = [];
     var used = {};
     function add(container, obj, field) {
@@ -274,6 +338,11 @@
   function domTargets() {
     var out = [];
     var k = engineKind();
+    if (k === 'dw5') {
+      document.querySelectorAll('.card-wrapper[data-card-id]').forEach(function (el) { out.push({ kind: 'o', id: el.dataset.cardId, el: el }); });
+      document.querySelectorAll('[data-section-id]').forEach(function (el) { out.push({ kind: 'r', id: el.dataset.sectionId, el: el }); });
+      return out;
+    }
     if (k === 'classic') {
       classicEachVm(function (vm) {
         if (!vm.$el || vm.$el.nodeType !== 1) return;
@@ -303,6 +372,13 @@
   }
   function targetOf(node) {
     var k = engineKind();
+    if (k === 'dw5') {
+      var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+      var c = el && el.closest('[data-card-id]');
+      if (c) return { kind: 'o', id: c.dataset.cardId };
+      var s = el && el.closest('[data-section-id]');
+      return s ? { kind: 'r', id: s.dataset.sectionId } : null;
+    }
     if (k === 'classic') {
       for (var cur = node, i = 0; cur && i < 14; cur = cur.parentElement, i++) {
         var vm = cur.__vue__;
@@ -325,6 +401,8 @@
   }
   // container of a ref: 'r.<row>' / 'r.<row>/o.<obj>' / 'r.<row>/o.<obj>/a0' ...
   function refTarget(r) {
+    if (r.container.indexOf('card:') === 0) return { kind: 'o', id: r.container.slice(5) };
+    if (r.container.indexOf('section:') === 0) return { kind: 'r', id: r.container.slice(8) };
     var m = /^[rk]\.(.*?)(?:\/o\.(.*?))?(?:\/[asq]\d+)*$/.exec(r.container);
     if (!m) return null;
     return m[2] != null ? { kind: 'o', id: m[2] } : { kind: 'r', id: m[1] };
@@ -362,11 +440,13 @@
   // ---- pick ----
   function pickAt(node) {
     var snippet = plain(node && (node.innerText || node.textContent)).slice(0, 600);
+    var md = isDw() && dwGame().data.markdown; // v5 renders **bold**/*em* from markdown
     var t = targetOf(node);
     var scored = [];
     for (var i = 0; i < refs.length; i++) {
       var r = refs[i];
       var p = plain(r.obj[r.field]);
+      if (md) p = p.replace(/[*_`]+/g, '');
       if (!p) continue;
       var s = 0;
       if (snippet) {
@@ -483,7 +563,7 @@
   var started = Date.now();
   function tick() {
     var app = getApp();
-    if (app && app.rows.length) {
+    if (appReady(app)) {
       if (!announced || app !== lastApp || app.rows !== lastRows) {
         rewalk(app);
         applyAll(null);

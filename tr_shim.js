@@ -76,12 +76,15 @@
   }
 
   // ---- keys (same walk as tools/tr_desk/icc_keys.py) ----
-  var ROOT_FIELDS = ['defaultBeforePoint', 'defaultAfterPoint', 'defaultBeforeReq', 'defaultAfterReq'];
-  var ROW_FIELDS = ['title', 'titleText'];
-  var OBJ_FIELDS = ['title', 'text', 'wordPromptText'];
+  var ROOT_FIELDS = ['defaultBeforePoint', 'defaultAfterPoint', 'defaultBeforeReq', 'defaultAfterReq', 'defaultOrReq'];
+  var VIEWER_FIELDS = ['title', 'loadingText'];
+  var ROW_FIELDS = ['title', 'titleText', 'buttonText'];
+  var OBJ_FIELDS = ['title', 'text', 'wordPromptText', 'wordChangeSelect', 'wordChangeDeselect'];
   var ADDON_FIELDS = ['title', 'text'];
-  var AFFIX_FIELDS = ['beforeText', 'afterText'];
+  var AFFIX_FIELDS = ['beforeText', 'afterText', 'customText'];
   var PT_FIELDS = ['name', 'beforeText', 'afterText'];
+  var CFIELD_FIELDS = ['label', 'placeholder']; // CYOA Plus customFields[] (+ options[] strings)
+  var TIER_FIELDS = ['label', 'text'];          // CYOA Plus practicalTiers[]
 
   function arr(x) { return Array.isArray(x) ? x : []; }
   function isObj(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
@@ -93,16 +96,27 @@
     var out = [];
     var used = {};
     function add(container, obj, field) {
-      if (!isObj(obj) || typeof obj[field] !== 'string') return;
-      var k = container + '#' + field;
+      if (Array.isArray(obj)) {
+        // options[] of a custom field: field = index
+        if (typeof field !== 'number' || typeof obj[field] !== 'string') return;
+      } else if (!isObj(obj) || typeof obj[field] !== 'string') return;
+      var k = container + '#' + (typeof field === 'number' ? 'v' + field : field);
       if (used[k]) { used[k]++; k = k + '~' + used[k]; } else used[k] = 1;
       out.push({ key: k, obj: obj, field: field, container: container });
     }
     function fields(container, obj, list) { for (var i = 0; i < list.length; i++) add(container, obj, list[i]); }
     function affixes(base, list, letter) {
-      arr(list).forEach(function (x, i) { fields(base + '/' + letter + i, x, AFFIX_FIELDS); });
+      // requirements nest (requireds/orRequireds inside requireds and scores): walk them all
+      arr(list).forEach(function (x, i) {
+        if (!isObj(x)) return;
+        var b = base + '/' + letter + i;
+        fields(b, x, AFFIX_FIELDS);
+        affixes(b, x.requireds, 'q');
+        affixes(b, x.orRequireds, 'or');
+      });
     }
     fields('$', app, ROOT_FIELDS);
+    if (isObj(app.viewerConfig)) fields('$v', app.viewerConfig, VIEWER_FIELDS);
     arr(app.pointTypes).forEach(function (pt) { if (isObj(pt)) fields('p.' + idOf(pt), pt, PT_FIELDS); });
     arr(app.words).forEach(function (w) { if (isObj(w)) add('w.' + idOf(w), w, 'replaceText'); });
     function rowsOf(list, prefix) {
@@ -119,9 +133,16 @@
             if (!isObj(a)) return;
             fields(ok + '/a' + i, a, ADDON_FIELDS);
             affixes(ok + '/a' + i, a.requireds, 'q');
+            affixes(ok + '/a' + i, a.scores, 's');
           });
           affixes(ok, o.scores, 's');
           affixes(ok, o.requireds, 'q');
+          arr(o.customFields).forEach(function (cf, i) {
+            if (!isObj(cf)) return;
+            fields(ok + '/f' + i, cf, CFIELD_FIELDS);
+            arr(cf.options).forEach(function (_v, j) { add(ok + '/f' + i, cf.options, j); });
+          });
+          arr(o.practicalTiers).forEach(function (tier, i) { fields(ok + '/t' + i, tier, TIER_FIELDS); });
         });
       });
     }
@@ -187,7 +208,8 @@
       if (!r) continue;
       var v = valueFor(r);
       if (v != null && r.obj[r.field] !== v) {
-        try { r.obj[r.field] = v; n++; } catch (e) { }
+        // splice: Vue 2 does not see arr[i] = v (custom field options)
+        try { if (Array.isArray(r.obj)) r.obj.splice(r.field, 1, v); else r.obj[r.field] = v; n++; } catch (e) { }
       }
     }
     n += applyImages();

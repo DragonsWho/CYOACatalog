@@ -82,7 +82,11 @@ export interface ProjectState {
   my_signed: string;
   now: string;
   votes_to_accept: number;
+  // tr_comments has the wish fields: wishes take support, replies and the coordinator's decision
+  wish_votes?: boolean;
   image_fixes?: Record<string, ImageFix>;
+  // lines marked "keep as is" (no translation needed): u → who and when
+  keep?: Record<string, { by: string; at: string }>;
 }
 
 // A picture decision for a row / option / addon (tr_images.go): replacement, removal or cut option.
@@ -134,6 +138,15 @@ export interface Comment {
   resolved: boolean;
   created: string;
   updated: string;
+  // Wishes (with st.wish_votes): support / against as a signal
+  // for the coordinator, the coordinator's decision with a note, replies, the pack the wish became.
+  status?: '' | 'accepted' | 'declined' | 'done';
+  note?: string;
+  reply_to?: string;
+  pack?: string;
+  up?: number;
+  down?: number;
+  my?: number;
 }
 
 export type WallItem = (Edit & { type: 'edit' }) | (Comment & { type: 'comment' });
@@ -167,9 +180,12 @@ export interface ImportJob {
   created: string;
   finished: string;
   payload: { key?: string; title?: string; src?: string; dst?: string } | null;
-  result: { units?: number; translated?: number; leftover?: number; url?: string; version?: number } | null;
+  result: { units?: number; translated?: number; leftover?: number; url?: string; version?: number; text?: string } | null;
   workers_online?: number;
 }
+
+// A home machine problem for the coordinator (worker_hub.go workerProblems)
+export interface HomeAlert { worker: string; alert: 'claude-login' | 'claude-login-soon' | 'offline' | string }
 
 export class ApiError extends Error {
   status: number;
@@ -192,7 +208,7 @@ const post = <T>(path: string, body?: unknown) =>
 const enc = encodeURIComponent;
 
 export const trApi = {
-  me: () => call<{ role: Role; votes_to_accept: number; signoffs_to_ready: number }>('/me'),
+  me: () => call<{ role: Role; votes_to_accept: number; signoffs_to_ready: number; alerts?: HomeAlert[] }>('/me'),
   projects: () => call<{ items: ProjectMeta[] }>('/projects'),
   project: (key: string) => call<ProjectState>(`/projects/${enc(key)}`),
   file: <T>(key: string, name: string) => call<T>(`/projects/${enc(key)}/file/${enc(name)}`),
@@ -209,7 +225,7 @@ export const trApi = {
     post<{ edit: Edit; current: string }>(`/edits/${enc(id)}/${action}`),
   packAction: (key: string, pack: string, action: 'apply' | 'reject' | 'revert') =>
     post<{ done: number }>(`/projects/${enc(key)}/packs/${enc(pack)}/${action}`),
-  comment: (key: string, c: { u?: string; edit?: string; kind?: CommentKind; text: string }) =>
+  comment: (key: string, c: { u?: string; edit?: string; reply_to?: string; kind?: CommentKind; text: string }) =>
     post<Comment>(`/projects/${enc(key)}/comments`, c),
   // Replacement picture for a minor_image report → its name (`tr-img:<name>` in the comment text).
   uploadImage: (key: string, file: Blob) => {
@@ -225,7 +241,12 @@ export const trApi = {
   },
   imageFix: (key: string, f: { target: string; src?: string; remove?: boolean; cut?: boolean; undo?: boolean; note?: string; comment?: string }) =>
     post<{ image_fixes: Record<string, ImageFix> }>(`/projects/${enc(key)}/image-fixes`, f),
+  keep: (key: string, u: string, keep: boolean) => post<{ keep: Record<string, { by: string; at: string }> }>(`/projects/${enc(key)}/keep`, { u, keep }),
   commentAction: (id: string, action: 'resolve' | 'reopen' | 'delete') => post<Comment>(`/comments/${enc(id)}/${action}`),
+  // Wishes (st.wish_votes); the coordinator's done may name the pack made from the wish.
+  commentVote: (id: string, v: -1 | 0 | 1) => post<Comment>(`/comments/${enc(id)}/vote`, { v }),
+  wishDecide: (id: string, status: '' | 'accepted' | 'declined' | 'done', note = '') =>
+    post<Comment>(`/comments/${enc(id)}/decide`, { status, note }),
   glossarySave: (key: string, g: Partial<GlossaryEntry>) => post<{ id: string }>(`/projects/${enc(key)}/glossary`, g),
   glossaryDelete: (id: string) => call<{ ok: boolean }>(`/glossary/${enc(id)}`, { method: 'DELETE' }),
   replace: (key: string, r: { from: string; to: string; ignore_case?: boolean; whole_word?: boolean; dry?: boolean; units?: string[]; reason?: string }) =>

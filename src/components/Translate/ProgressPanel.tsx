@@ -1,4 +1,5 @@
 // Progress of the game: reading coverage, fixes, disputes, sign-offs → "ready"; my part; leaderboard.
+// A passed deadline says so in words; a guest is told that reading is not saved.
 
 import { useState } from 'react';
 import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material';
@@ -18,6 +19,7 @@ export default function ProgressPanel() {
   const mine = d.units.filter((u) => d.seen.has(u.u)).length;
   const signed = !!d.st.my_signed;
   const left = deadlineLeft(d.st.project.deadline);
+  const guest = d.role === 'guest';
 
   const sign = async (on: boolean) => {
     setBusy(true);
@@ -33,7 +35,7 @@ export default function ProgressPanel() {
   };
 
   const checks: [boolean, string][] = [
-    [p.signoffs.length >= p.need_signoffs, t(`${p.signoffs.length}/${p.need_signoffs} proofreaders played it through`, `검수자 ${p.signoffs.length}/${p.need_signoffs}명이 끝까지 플레이`)],
+    [p.signoffs.length >= p.need_signoffs, t(`${p.signoffs.length}/${p.need_signoffs} proofreaders finished the game`, `검수자 ${p.signoffs.length}/${p.need_signoffs}명이 끝까지 플레이`)],
     [p.disputed === 0, p.disputed ? t(`${p.disputed} disputed lines to settle`, `해결할 논쟁 ${p.disputed}줄`) : t('No open disputes', '남은 논쟁 없음')],
     [p.leftover === 0, p.leftover ? t(`${p.leftover} lines still in the original language`, `원문 언어가 남은 줄 ${p.leftover}개`) : t('Everything translated', '모두 번역됨')],
   ];
@@ -42,7 +44,9 @@ export default function ProgressPanel() {
     <Box sx={{ p: 1.5 }}>
       {p.ready
         ? <Alert severity="success" sx={{ mb: 1.5 }}>{t('Ready! This translation goes to publication.', '완료! 이 번역은 게시됩니다.')}</Alert>
-        : left && <Alert severity="info" icon={<DeadlineIcon fontSize="inherit" />} sx={{ mb: 1.5 }}>{t(`${left} left this week`, `이번 주 남은 시간 ${left}`)}</Alert>}
+        : left && (left === 'time is up'
+          ? <Alert severity="warning" icon={<DeadlineIcon fontSize="inherit" />} sx={{ mb: 1.5 }}>{t('This week’s deadline has passed – edits are still open until the coordinator closes the game.', '이번 주 마감이 지났어요. 코디네이터가 닫을 때까지 수정할 수 있어요.')}</Alert>
+          : <Alert severity="info" icon={<DeadlineIcon fontSize="inherit" />} sx={{ mb: 1.5 }}>{t(`${left} left this week`, `이번 주 남은 시간 ${left}`)}</Alert>)}
 
       <Stack spacing={0.5} sx={{ mb: 2 }}>
         {checks.map(([ok, label]) => (
@@ -68,16 +72,23 @@ export default function ProgressPanel() {
         </Stack>
       )}
 
-      <Box sx={{ mt: 2, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+      <Box data-tour="points" sx={{ mt: 2, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
         <Typography variant="subtitle2">{t('My part', '내 기여')}</Typography>
-        <Typography variant="body2" sx={{ mb: 1 }}>{t(`I have read ${mine} of ${p.total} lines (${pct(mine)}%).`, `${p.total}줄 중 ${mine}줄 읽음 (${pct(mine)}%).`)}</Typography>
+        {guest ? (
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            {t('Reading without an account is not saved. Sign in, and every line that appears on your screen counts towards the game and your points.',
+              '로그인하지 않으면 읽은 줄이 저장되지 않아요. 로그인하면 화면에 나온 줄이 모두 게임 진행과 점수에 반영됩니다.')}
+          </Typography>
+        ) : (
+          <Typography variant="body2" sx={{ mb: 1 }}>{t(`I have read ${mine} of ${p.total} lines (${pct(mine)}%).`, `${p.total}줄 중 ${mine}줄 읽음 (${pct(mine)}%).`)}</Typography>
+        )}
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
           {t('Lines count as read when they appear on your screen in the game. Try different routes!',
             '게임 화면에 나타난 줄은 읽은 것으로 셉니다. 다른 루트도 시도해 보세요!')}
         </Typography>
         {d.canWrite && (signed
-          ? <Button size="small" onClick={() => sign(false)} disabled={busy}>{t('Withdraw my sign-off', '서명 취소')}</Button>
-          : <Button variant="contained" size="small" color="success" startIcon={<SignoffIcon />} onClick={() => sign(true)} disabled={busy}>{t('I played it through', '끝까지 해 봤어요')}</Button>)}
+          ? <Button size="small" onClick={() => sign(false)} disabled={busy} sx={{ textTransform: 'none' }}>{t('Withdraw my sign-off', '서명 취소')}</Button>
+          : <Button variant="contained" size="small" color="success" startIcon={<SignoffIcon />} onClick={() => sign(true)} disabled={busy} sx={{ textTransform: 'none' }}>{t('Finished the game', '게임을 끝냈어요')}</Button>)}
       </Box>
 
       <Box sx={{ mt: 2 }}><Leaderboard compact /></Box>

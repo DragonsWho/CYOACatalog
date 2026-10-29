@@ -3,8 +3,14 @@
 // postMessage:
 //   host → shim  {source:'cyoacafe-tr-host', kind:'apply', map:{key:text}, full:bool}
 //                {kind:'mode', mode:'dst'|'src'|'both'}  {kind:'pick', on:bool}  {kind:'highlight', key}
-//                {kind:'images', map:{container: url|''|null}}
+//                {kind:'images', map:{container: url|''|null}}  {kind:'expand', on:bool} (ICC: show hidden rows)
+//                {kind:'follow', on:bool} – stream where the cards are while the game scrolls
 //   shim → host  {source:'cyoacafe-tr', kind:'hello'|'ready'|'pick'|'seen'|'lost', ...}
+//                {kind:'present', keys} – fields whose row/card is rendered now (the desk can point there)
+//                {kind:'expanded', on, rows, cards}  {kind:'clicked', keys, target} – a click while playing
+//                following: {kind:'targets', map:{'o:<id>'|'r:<id>': keys}} after each walk,
+//                {kind:'view', keys} – fields on screen, top to bottom,
+//                {kind:'pos', h, t:[target, top, bottom, …]} – every scrolled frame, rows: their own part
 // Texts are written straight into the engine's reactive store (the same reach as cheat_shim.js), so
 // the page re-renders in place: no reload, selections survive, games with project.json baked into
 // app.js work too. Keys MUST match the Harvester extractor (tools/tr_desk/icc_keys.py): walk() below
@@ -24,17 +30,20 @@
     }
   } catch (e) { }
 
-  // Dark thin scrollbars instead of the browser's white ones. Prepended to <head>: the cheat
-  // companion (same iframe, ?__cheat=1) appends its author-themed version, which wins.
+  // With a mouse: dark scrollbars instead of the browser's white ones, wider than the cheat companion's
+  // thin ones (same iframe, ?__cheat=1) – on the desk the game's bar sits right next to the panel's
+  // drag strip. Touch screens keep the companion's bar, the catalogue's one. !important beats the
+  // companion's rules; both standard properties go back to auto, or Chrome ignores the
+  // ::-webkit-scrollbar ones (Firefox then shows its default bar).
   try {
     var sb = document.createElement('style');
     sb.id = 'cyoa-tr-scrollbar-style';
-    sb.textContent =
-      '*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.22) transparent}' +
-      '::-webkit-scrollbar{width:10px;height:10px}' +
-      '::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}' +
-      '::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:8px;border:2px solid transparent;background-clip:padding-box}' +
-      '::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.36);background-clip:padding-box}';
+    sb.textContent = '@media (pointer:fine){' +
+      '*{scrollbar-width:auto!important;scrollbar-color:auto!important}' +
+      '::-webkit-scrollbar{width:16px!important;height:16px!important}' +
+      '::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent!important}' +
+      '::-webkit-scrollbar-thumb{background:rgba(255,255,255,.26)!important;border-radius:8px!important;border:3px solid transparent!important;background-clip:padding-box!important}' +
+      '::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.42)!important;background-clip:padding-box!important}}';
     var hd = document.head || document.documentElement;
     hd.insertBefore(sb, hd.firstChild);
   } catch (e) { }
@@ -226,6 +235,9 @@
   var lastApp = null, lastRows = null;
   var seenSent = {};
   var seenQueue = [];
+  var keysByTarget = {};    // 'o:<id>' / 'r:<id>' → keys inside that card / row
+  var presentSig = '', viewSig = '';
+  var following = false;
 
   function allowedHost(o) {
     var h = ''; try { h = new URL(o).hostname; } catch (e) { }
@@ -253,12 +265,16 @@
   function rewalk(app) {
     refs = walk(app);
     refByKey = {};
+    keysByTarget = {};
     for (var i = 0; i < refs.length; i++) {
       var r = refs[i];
       refByKey[r.key] = r;
       if (!(r.key in originals)) originals[r.key] = r.obj[r.field];
+      var t = refTarget(r);
+      if (t) (keysByTarget[t.kind + ':' + t.id] = keysByTarget[t.kind + ':' + t.id] || []).push(r.key);
     }
     lastApp = app; lastRows = app.rows;
+    if (following) send({ kind: 'targets', map: keysByTarget });
   }
 
   function applyAll(keys) {
@@ -423,22 +439,171 @@
   }
   function scanSeen() {
     if (!refs || document.hidden) return;
-    var vis = { o: {}, r: {} };
-    domTargets().forEach(function (t) { if (isVisible(t.el)) vis[t.kind][String(t.id)] = true; });
+    var vis = { o: {}, r: {} }, rendered = { o: {}, r: {} };
+    domTargets().forEach(function (t) {
+      rendered[t.kind][String(t.id)] = true;
+      if (isVisible(t.el)) vis[t.kind][String(t.id)] = true;
+    });
+    var present = [];
     for (var i = 0; i < refs.length; i++) {
       var r = refs[i];
-      if (seenSent[r.key]) continue;
       var t = refTarget(r);
+      if (!t || rendered[t.kind][String(t.id)]) present.push(r.key);
+      if (seenSent[r.key]) continue;
       if (!t) { markSeen(r.key); continue; } // root, point types, words: always on screen somewhere
       if (vis[t.kind][String(t.id)]) markSeen(r.key);
     }
     if (seenQueue.length && hostOrigin) {
       send({ kind: 'seen', keys: seenQueue.splice(0, seenQueue.length) });
     }
+    // present: only when it changed (rows appear and vanish as the reader picks)
+    var sig = present.length + ':' + hashStr(present.join('|'));
+    if (hostOrigin && sig !== presentSig) { presentSig = sig; send({ kind: 'present', keys: present }); }
+  }
+  function hashStr(str) {
+    var h = 5381;
+    for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    return h;
+  }
+
+  // ---- view: what is on screen, for the desk's list to follow the game ----
+  // Only while following. Screen order; what counts as on screen is said below.
+  function scanView() {
+    if (!following || !refs || !hostOrigin || document.hidden) return;
+    var h = window.innerHeight, hits = [];
+    liveTargets().forEach(function (t) {
+      var b = t.el.getBoundingClientRect();
+      if (b.height < 2) return;
+      // A row's own lines (title, text) sit at its top: the row counts while that top is on screen.
+      // A card counts while most of it is visible, also when its top edge is scrolled off.
+      var vis = Math.min(b.bottom, h) - Math.max(b.top, 0);
+      if (t.kind === 'r' ? (b.top < -20 || b.top > h * 0.9) : vis < Math.min(b.height, h) * 0.4) return;
+      hits.push({ k: t.kind + ':' + t.id, top: Math.max(b.top, 0), left: b.left });
+    });
+    hits.sort(function (a, b) { return a.top - b.top || a.left - b.left; });
+    var keys = [], seen = {};
+    hits.forEach(function (x) { (keysByTarget[x.k] || []).forEach(function (k) { if (!seen[k]) { seen[k] = 1; keys.push(k); } }); });
+    keys = keys.slice(0, 80);
+    var sig = keys.join('|');
+    if (sig !== viewSig) { viewSig = sig; send({ kind: 'view', keys: keys }); }
+  }
+  var viewTimer = 0;
+  document.addEventListener('scroll', function () {
+    queuePos();
+    if (viewTimer) return;
+    viewTimer = setTimeout(function () { viewTimer = 0; scanView(); }, 250);
+  }, { capture: true, passive: true });
+  window.addEventListener('resize', function () { tcache = null; queuePos(); });
+
+  // ---- follow: where cards and rows are, every frame the game scrolls. The desk maps them to its
+  // list and scrolls along. A row reports only its own part (title, text): its top down to its first
+  // card. Targets are re-collected at most twice a second (the classic engine walks all its components).
+  var posRaf = 0, tcache = null, tcacheAt = 0;
+  function liveTargets() {
+    var now = Date.now();
+    if (tcache && now - tcacheAt < 500) return tcache;
+    // One element per card / row: the outermost (classic ICC wraps each line of a row's grid in a
+    // component that carries the row too).
+    var seen = {}, rowByEl = new Map();
+    var ts = domTargets().filter(function (t) { var k = t.kind + ':' + t.id; if (seen[k]) return false; seen[k] = 1; return true; });
+    ts.forEach(function (t) { if (t.kind === 'r') rowByEl.set(t.el, t); });
+    ts.forEach(function (t) {
+      if (t.kind !== 'o') return;
+      for (var p = t.el.parentElement, i = 0; p && i < 40; p = p.parentElement, i++) {
+        var r = rowByEl.get(p);
+        if (r) { if (!r.first) r.first = t; return; }
+      }
+    });
+    tcache = ts; tcacheAt = now;
+    return ts;
+  }
+  // Everything from a screen above to two below, plus the nearest few with text beyond that: the desk
+  // always has something above and below the screen to measure between (long picture stretches).
+  function sendPos() {
+    posRaf = 0;
+    if (!following || !refs || !hostOrigin || document.hidden) return;
+    var h = window.innerHeight, w = window.innerWidth, out = [], above = [], below = [];
+    liveTargets().forEach(function (t) {
+      if (!t.el.isConnected) return;
+      var b = t.el.getBoundingClientRect();
+      if (b.height < 2 || b.right < 0 || b.left > w) return;
+      var bottom = b.bottom;
+      if (t.first && t.first.el.isConnected) {
+        var f = t.first.el.getBoundingClientRect();
+        if (f.height >= 2) bottom = Math.max(b.top + 1, Math.min(bottom, f.top));
+      }
+      var x = [t.kind + ':' + t.id, Math.round(b.top), Math.round(bottom)];
+      if (bottom < -h) { if (keysByTarget[x[0]]) above.push(x); } else if (b.top > 2 * h) { if (keysByTarget[x[0]]) below.push(x); } else out.push(x[0], x[1], x[2]);
+    });
+    above.sort(function (a, b) { return b[2] - a[2]; });
+    below.sort(function (a, b) { return a[1] - b[1]; });
+    above.slice(0, 3).concat(below.slice(0, 3)).forEach(function (x) { out.push(x[0], x[1], x[2]); });
+    send({ kind: 'pos', h: h, t: out });
+  }
+  function queuePos() { if (following && !posRaf) posRaf = requestAnimationFrame(sendPos); }
+  function setFollowing(on) {
+    following = !!on;
+    if (!following) return;
+    viewSig = ''; tcache = null;
+    send({ kind: 'targets', map: keysByTarget });
+    scanView();
+    queuePos();
+  }
+
+  // ---- expand (ICC): show what the game hides until something is picked – rows with requirements,
+  // cards hidden by styling filters, addons. Restorable. The same reach as cheat_shim.js
+  // "Expand hidden sections" / "Show hidden cards" / "Show all addons". Plus cards the author hid
+  // outright (secret endings and the like), so a proofreader reaches every text: field → shown value.
+  var VIS_FLAGS = ['reqFilterVisibleIsOn', 'unselFilterVisibleIsOn', 'selFilterVisibleIsOn'];
+  var OBJ_SHOWN = { viewerHidden: false, hideUntilRequired: false, isVisible: true };
+  var expanded = null;
+  function eachObj(row, fn) {
+    (row.objects || []).forEach(function (o) { fn(o); if (o.objects && o.objects.length) eachObj(o, fn); });
+  }
+  function stylingsOf(app) {
+    var out = [];
+    function push(st) { if (st && typeof st === 'object' && out.indexOf(st) === -1) out.push(st); }
+    push(app.styling);
+    (app.rows || []).forEach(function (r) { push(r.styling); eachObj(r, function (o) { push(o.styling); }); });
+    ['objectDesignGroups', 'rowDesignGroups'].forEach(function (k) { (app[k] || []).forEach(function (g) { push(g.styling); }); });
+    return out;
+  }
+  function setExpand(on) {
+    var app = getApp();
+    if (!app || isDw()) { send({ kind: 'expanded', on: false, rows: 0, unsupported: true }); return; }
+    if (on && !expanded) {
+      expanded = { rows: [], styl: [], objs: [], addons: 'showAllAddons' in app ? app.showAllAddons : undefined };
+      app.rows.forEach(function (r) {
+        if (r.requireds && r.requireds.length) { expanded.rows.push([r, r.requireds]); r.requireds = []; }
+        eachObj(r, function (o) {
+          Object.keys(OBJ_SHOWN).forEach(function (f) {
+            if (f in o && !!o[f] !== OBJ_SHOWN[f]) { expanded.objs.push([o, f, o[f]]); o[f] = OBJ_SHOWN[f]; }
+          });
+        });
+      });
+      stylingsOf(app).forEach(function (st) {
+        var snap = {}, any = false;
+        VIS_FLAGS.forEach(function (f) { if (st[f]) { snap[f] = st[f]; st[f] = false; any = true; } });
+        if (any) expanded.styl.push([st, snap]);
+      });
+      if (expanded.addons !== undefined) app.showAllAddons = 1000000;
+    } else if (!on && expanded) {
+      expanded.rows.forEach(function (x) { x[0].requireds = x[1]; });
+      expanded.styl.forEach(function (x) { Object.keys(x[1]).forEach(function (f) { x[0][f] = x[1][f]; }); });
+      expanded.objs.forEach(function (x) { x[0][x[1]] = x[2]; });
+      if (expanded.addons !== undefined) app.showAllAddons = expanded.addons;
+      expanded = null;
+    }
+    commitStore();
+    var cards = [];
+    (expanded ? expanded.objs : []).forEach(function (x) { if (cards.indexOf(x[0]) === -1) cards.push(x[0]); });
+    send({ kind: 'expanded', on: !!expanded, rows: expanded ? expanded.rows.length : 0, cards: cards.length });
+    setTimeout(function () { presentSig = ''; tcache = null; scanSeen(); scanView(); queuePos(); }, 400);
   }
 
   // ---- pick ----
-  function pickAt(node) {
+  // The fields under a node, best match first: its text against every field, plus its card / row.
+  function keysAt(node) {
     var snippet = plain(node && (node.innerText || node.textContent)).slice(0, 600);
     var md = isDw() && dwGame().data.markdown; // v5 renders **bold**/*em* from markdown
     var t = targetOf(node);
@@ -459,7 +624,11 @@
       if (s > 0) scored.push({ key: r.key, s: s });
     }
     scored.sort(function (a, b) { return b.s - a.s; });
-    send({ kind: 'pick', keys: scored.slice(0, 8).map(function (x) { return x.key; }), text: snippet.slice(0, 200), img: imageAt(node) });
+    return { keys: scored.slice(0, 8).map(function (x) { return x.key; }), snippet: snippet, target: t };
+  }
+  function pickAt(node) {
+    var k = keysAt(node);
+    send({ kind: 'pick', keys: k.keys, text: k.snippet.slice(0, 200), img: imageAt(node) });
   }
   // The picture under the pick (an <img> or a CSS background up the tree) for "minor in picture"
   // reports. Inline data: images are skipped: the option key already says where it is.
@@ -504,6 +673,13 @@
   ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (t) {
     window.addEventListener(t, onPickEvent, { capture: true, passive: false });
   });
+  // A click while playing (not picking) goes to the game as usual; the desk only marks those lines.
+  window.addEventListener('click', function (e) {
+    if (picking || !refs || !hostOrigin || inCheatUI(e)) return;
+    var k = keysAt(e.target);
+    if (!k.target || !k.keys.length) return;
+    send({ kind: 'clicked', keys: k.keys, target: keysByTarget[k.target.kind + ':' + k.target.id] || [] });
+  }, true);
   var pickStyle = null;
   function setPicking(on) {
     picking = !!on;
@@ -555,6 +731,10 @@
       setPicking(d.on);
     } else if (d.kind === 'highlight') {
       highlight(d.key);
+    } else if (d.kind === 'expand') {
+      setExpand(!!d.on);
+    } else if (d.kind === 'follow') {
+      setFollowing(d.on);
     }
   });
 
@@ -573,6 +753,7 @@
         }
       }
       scanSeen();
+      scanView();
     } else if (!announced) {
       send({ kind: 'hello' });
       if (Date.now() - started > 120000) return; // engine never showed up: stop polling

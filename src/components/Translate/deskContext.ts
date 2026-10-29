@@ -19,17 +19,44 @@ export interface Desk {
   stat: (u: string) => UnitStat;
   seen: Set<string>;
   glossary: GlossaryEntry[];
-  openUnit: (u: string | null) => void;
+  // from 'list': opened from the lines list (then pointed at in the game)
+  openUnit: (u: string | null, from?: 'list') => void;
+  // lines in the order the list shows them now (filter + search), for prev / next
+  listOrder: () => string[];
+  setListOrder: (us: string[]) => void;
+  // lines whose card or row is rendered in the game now (null: the shim
+  // doesn't tell), and the lines on the game screen, top to bottom
+  present: Set<string> | null;
+  view: string[];
+  // the header's Follow toggle is on; the shim's cards / rows → their field keys (targetsVer
+  // bumps when that changes); onGamePos gets the positions streamed while the game scrolls, every
+  // frame, without re-rendering the desk
+  follow: boolean;
+  gameTargets: () => Record<string, string[]>;
+  targetsVer: number;
+  onGamePos: (fn: (h: number, t: (string | number)[]) => void) => () => void;
+  // a click in the game while playing – the best line there and all lines of that card
+  found: { u?: string; card: string[]; n: number } | null;
+  // unfold this line in the list (a pick in the game)
+  inlineReq: { u: string; n: number } | null;
+  // point at the line in the game, or tell that it is not on the game page now
+  pointAt: (u: string) => void;
   // game picture under the last pick of this line ('' = none / inline image)
   pickedImage: (u: string) => string;
   // accepted picture decisions by container (r.X/o.Y[/aN]); setImageFix → server, then the game
   imageFixes: Record<string, ImageFix>;
   setImageFix: (f: { target: string; src?: string; remove?: boolean; cut?: boolean; undo?: boolean; note?: string; comment?: string }) => Promise<void>;
+  // "keep as is": the line needs no translation and stops counting as untranslated – an accepted
+  // suggestion of the original itself (voted like any fix), or an older direct mark (trusted+)
+  kept: (u: string) => boolean;
+  setKeep: (u: string, on: boolean) => Promise<void>;
   showInGame: (u: string) => void;
   refresh: () => void;
   // bumped whenever the feed brought something new (panels refetch their lists)
   feedTick: number;
   toast: (msg: string, severity?: 'success' | 'error' | 'info') => void;
+  // on a phone a line opens in the bottom sheet, from the list as from the game
+  openSheet?: (u: string) => void;
 }
 
 export const DeskContext = createContext<Desk | null>(null);

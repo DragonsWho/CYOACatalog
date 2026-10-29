@@ -1,22 +1,32 @@
 // Translation desk hub (/translate): this week's games with progress, leaderboard, how it works.
 // Access: open. Signed-out visitors read and play (guest); any signed-in user suggests and votes.
+// Game cards: cover, stats in words, one reading bar, a clear button; three steps on top. Phones: one
+// title row, a compact intro, no empty cover block.
 
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CardActionArea, CardContent, Chip, CircularProgress, Container, LinearProgress,
-  MenuItem, Paper, Select, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, CardActionArea, CardContent, Chip, CircularProgress, Container,
+  IconButton, MenuItem, Paper, Select, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
+import type { Theme } from '@mui/material/styles';
+import CloseIcon from '@mui/icons-material/Close';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import SportsEsportsOutlinedIcon from '@mui/icons-material/SportsEsportsOutlined';
+import HowToVoteOutlinedIcon from '@mui/icons-material/HowToVoteOutlined';
 import TranslateIcon from '@mui/icons-material/Translate';
 import LanguageIcon from '@mui/icons-material/Language';
 import EmojiEventsOutlinedIcon from '@mui/icons-material/EmojiEventsOutlined';
-import { AuthContext } from '../../pocketbase/pocketbase';
-import { ApiError, LeaderRow, ProjectMeta, Role, trApi } from './api';
+import { AuthContext, pb } from '../../pocketbase/pocketbase';
+import { cfImage } from '../../utils/cfImage';
+import { ApiError, HomeAlert, LeaderRow, ProjectMeta, Role, trApi } from './api';
+import HomeAlerts from './HomeAlerts';
 import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } from './i18n';
 import HowItWorks from './HowItWorks';
 import ImportPanel from './ImportPanel';
 import { badgesFor, deadlineLeft, weekStart } from './progress';
-import { BADGE_ICON, DeadlineIcon, DisputedIcon, EditedIcon, IconChip, OpenSuggestionsIcon, SignoffIcon } from './icons';
+import { BADGE_ICON, DeadlineIcon, PickIcon } from './icons';
+import { DeskPathContext } from './lab/flags';
 
 export default function TranslateHub() {
   const [ui, setUi] = useState<UiLang>(initialUiLang);
@@ -28,13 +38,15 @@ export default function TranslateHub() {
 }
 
 // Interface language (not the game's): the globe keeps it apart from the game's language toggle.
-export function UiToggle({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
+export function UiToggle({ ui, setUi, short }: { ui: UiLang; setUi: (l: UiLang) => void; short?: boolean }) {
   return (
     <Tooltip title={ui === 'ko' ? '화면 언어' : 'Interface language'}>
-      <Stack direction="row" alignItems="center" spacing={0.5}>
+      {/* one line, no caps: a narrow title row squeezed 한국어 onto two lines */}
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ flexShrink: 0 }}>
         <LanguageIcon fontSize="small" sx={{ color: 'text.secondary' }} />
-        <ToggleButtonGroup size="small" exclusive value={ui} onChange={(_, v) => v && setUi(v)}>
-          <ToggleButton value="en" sx={{ px: 1, py: 0.25 }}>English</ToggleButton>
+        <ToggleButtonGroup size="small" exclusive value={ui} onChange={(_, v) => v && setUi(v)}
+          sx={{ '& .MuiToggleButton-root': { whiteSpace: 'nowrap', textTransform: 'none' } }}>
+          <ToggleButton value="en" sx={{ px: 1, py: 0.25 }}>{short ? 'EN' : 'English'}</ToggleButton>
           <ToggleButton value="ko" sx={{ px: 1, py: 0.25 }}>한국어</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
@@ -45,14 +57,19 @@ export function UiToggle({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void
 function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
   const t = useT();
   const { signedIn } = useContext(AuthContext);
+  const phone = useMediaQuery((th: Theme) => th.breakpoints.down('sm'));
   const [role, setRole] = useState<Role | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
+  const deskPath = useContext(DeskPathContext);
+  const [alerts, setAlerts] = useState<HomeAlert[]>([]);
 
   const load = useCallback(async () => {
     setErr(null);
     try {
-      setRole((await trApi.me()).role);
+      const me = await trApi.me();
+      setRole(me.role);
+      setAlerts(me.alerts ?? []);
       setProjects((await trApi.projects()).items);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : String(e));
@@ -68,13 +85,15 @@ function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
   const done = useMemo(() => (projects ?? []).filter((p) => p.status === 'frozen' || p.status === 'published'), [projects]);
 
   return (
-    <Container maxWidth="lg" sx={{ py: 2 }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2 }}>
+    // phone: the site's main box already adds 32px on top
+    <Container maxWidth="lg" sx={phone ? { pt: 0, pb: 2, mt: -2 } : { py: 2 }}>
+      <Stack direction="row" alignItems="center" spacing={phone ? 1 : 1.5} sx={{ mb: phone ? 1.5 : 2 }}>
         <TranslateIcon color="primary" />
-        <Typography variant="h5" sx={{ flex: 1 }}>{t('Translation desk', '번역 검수실')}</Typography>
-        <UiToggle ui={ui} setUi={setUi} />
+        <Typography variant={phone ? 'h6' : 'h5'} sx={{ flex: 1, minWidth: 0 }} noWrap={phone}>{t('Translation desk', '번역 검수실')}</Typography>
+        <UiToggle ui={ui} setUi={setUi} short={phone} />
       </Stack>
 
+      <HubIntro compact={phone} />
       {!signedIn && (
         <Alert severity="info" sx={{ mb: 2 }}>
           {t('Anyone can read and play here. Sign in (top right) to suggest fixes, vote and comment.',
@@ -85,27 +104,34 @@ function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
       {role === null && !err && <CircularProgress size={28} />}
 
       {role && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 340px' }, gap: 2, alignItems: 'start' }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 340px' }, gap: 2, alignItems: 'start' }}>
           <Box>
             <Typography variant="h6" sx={{ mb: 1 }}>{t('Games this week', '이번 주 게임')}</Typography>
             {projects === null && <CircularProgress size={24} />}
             {projects && active.length === 0 && (
               <Typography color="text.secondary">{t('No games on the desk right now.', '지금은 검수할 게임이 없습니다.')}</Typography>
             )}
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
               {active.map((p) => <ProjectCard key={p.key} p={p} />)}
             </Box>
             {done.length > 0 && (
               <>
                 <Typography variant="h6" sx={{ mt: 3, mb: 1 }}>{t('Finished', '완료')}</Typography>
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
                   {done.map((p) => <ProjectCard key={p.key} p={p} />)}
                 </Box>
               </>
             )}
-            <Box sx={{ mt: 3 }}><HowItWorks /></Box>
+            <Accordion disableGutters variant="outlined" sx={{ mt: 3, bgcolor: 'transparent' }}>
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography variant="subtitle2">{t('All the rules: votes, wishes, pictures, points', '전체 규칙: 투표, 요청, 그림, 점수')}</Typography></AccordionSummary>
+              <AccordionDetails sx={{ p: 0 }}><HowItWorks /></AccordionDetails>
+            </Accordion>
           </Box>
           <Stack spacing={2}>
+            {role === 'coordinator' && <HomeAlerts alerts={alerts} />}
+            {role === 'coordinator' && (
+              <Button variant="contained" component={RouterLink} to={`${deskPath}/coord`} sx={{ textTransform: 'none' }}>{t('Coordinator page', '코디네이터 페이지')}</Button>
+            )}
             {role === 'coordinator' && <ImportPanel onImported={reloadProjects} />}
             <Leaderboard />
             {role === 'coordinator' && <MembersPanel />}
@@ -116,53 +142,150 @@ function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
   );
 }
 
-function ProjectCard({ p }: { p: ProjectMeta }) {
+// What this place is, in three steps, before the list of games. Looks like a tour tip and goes
+// away for good (in this browser) with Got it / ✕.
+const LS_INTRO = 'tr.hubIntro';
+function HubIntro({ compact }: { compact?: boolean }) {
   const t = useT();
-  const pr = p.progress;
-  const left = deadlineLeft(p.deadline);
-  const pct = (n: number) => (pr && pr.total ? Math.round((n / pr.total) * 100) : 0);
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(LS_INTRO) === 'done'; } catch { return false; } });
+  if (hidden) return null;
+  const close = () => {
+    setHidden(true);
+    try { localStorage.setItem(LS_INTRO, 'done'); } catch { /* storage off */ }
+  };
+  const steps: [typeof PickIcon, string, string][] = [
+    [SportsEsportsOutlinedIcon, t('Open a game and play it', '게임을 열고 플레이하세요'), t('The machine translation is already inside the game.', '기계 번역이 이미 게임 안에 들어 있어요.')],
+    [PickIcon, t('See a clumsy line? Fix it', '어색한 문장? 고치세요'), compact
+      ? t('Tap the square pipette button at the bottom left, then the text in the game.', '왼쪽 아래 네모난 스포이트 버튼을 누르고 게임 속 글자를 탭하세요.')
+      : t('Press “Fix a line” and click the text in the game.', '"문장 고치기"를 누르고 게임에서 글자를 클릭하세요.')],
+    [HowToVoteOutlinedIcon, t('Vote and sign off', '투표하고 서명하세요'), t('+3 votes put a fix into the game. Finished the game? Press “Finished the game”.', '+3표면 게임에 반영돼요. 끝까지 했다면 "게임을 끝냈어요".')],
+  ];
   return (
-    <Card variant="outlined">
-      <CardActionArea component={RouterLink} to={`/translate/${p.key}`}>
-        <CardContent>
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1 }} noWrap>{p.title}</Typography>
-            <Chip size="small" label={`${LANG_LABEL[p.src_lang] ?? p.src_lang} → ${LANG_LABEL[p.dst_lang] ?? p.dst_lang}`} />
-            {p.status !== 'active' && <Chip size="small" color={p.status === 'published' ? 'success' : 'default'} label={p.status} />}
+    <Paper elevation={12} sx={{ p: compact ? 1.5 : 2, mb: 2, borderRadius: 2, border: 2, borderColor: 'warning.main' }}>
+      <Stack direction="row" alignItems="flex-start" spacing={1} sx={{ mb: compact ? 1 : 1.25 }}>
+        <Typography variant={compact ? 'subtitle2' : 'subtitle1'} sx={{ fontWeight: 700, flex: 1, lineHeight: 1.3 }}>
+          {t('Fan translations of CYOA games, polished by players. You need no translation skills – only a feel for your own language.',
+            '플레이어들이 다듬는 CYOA 팬 번역입니다. 번역 실력은 필요 없어요 – 모국어 감각만 있으면 됩니다.')}
+        </Typography>
+        <IconButton size="small" aria-label={t('Close', '닫기')} onClick={close} sx={{ mt: -0.5, mr: -1 }}><CloseIcon fontSize="small" /></IconButton>
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' }, gap: compact ? 1 : 1.5 }}>
+        {steps.map(([I, title, text], i) => (
+          <Stack key={title} direction="row" spacing={compact ? 1 : 1.25} alignItems="flex-start">
+            <Box sx={{ width: compact ? 30 : 36, height: compact ? 30 : 36, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,167,38,.15)', color: 'warning.light' }}>
+              <I fontSize="small" />
+            </Box>
+            <Box>
+              <Typography variant="subtitle2" sx={compact ? { lineHeight: 1.4 } : undefined}>{i + 1}. {title}</Typography>
+              <Typography variant={compact ? 'caption' : 'body2'} color="text.secondary" sx={compact ? { display: 'block', lineHeight: 1.4 } : undefined}>{text}</Typography>
+            </Box>
           </Stack>
-          {pr && (
-            <Stack spacing={0.75}>
-              <Bar label={t('Read by someone', '누군가 읽음')} value={pct(pr.seen1)} />
-              <Bar label={t('Read by two', '두 명이 읽음')} value={pct(pr.seen2)} />
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Tooltip title={t('Sign-offs: "I played it through"', '서명: "끝까지 해 봤어요"')}>
-                  <Chip size="small" color={pr.signoffs.length >= pr.need_signoffs ? 'success' : 'default'}
-                    icon={<SignoffIcon sx={{ fontSize: 16 }} />} label={`${pr.signoffs.length}/${pr.need_signoffs}`} />
-                </Tooltip>
-                <Tooltip title={t('Lines changed by proofreaders', '검수자가 수정한 줄')}><IconChip icon={EditedIcon} label={pr.edited} /></Tooltip>
-                {pr.open > 0 && <Tooltip title={t('Open suggestions', '진행 중 제안')}><IconChip icon={OpenSuggestionsIcon} label={pr.open} /></Tooltip>}
-                {pr.disputed > 0 && <Tooltip title={t('Disputed lines', '논쟁 중인 줄')}><IconChip icon={DisputedIcon} color="warning" label={pr.disputed} /></Tooltip>}
-                {pr.leftover > 0 && <Chip size="small" color="error" variant="outlined" label={`${t('untranslated', '미번역')} ${pr.leftover}`} />}
-                {pr.ready && <Chip size="small" color="success" label={t('Ready!', '완료!')} />}
-              </Stack>
-            </Stack>
-          )}
-          {left && <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1, color: 'text.secondary' }}><DeadlineIcon sx={{ fontSize: 14 }} /><Typography variant="caption">{left}</Typography></Stack>}
-        </CardContent>
-      </CardActionArea>
-    </Card>
+        ))}
+      </Box>
+      <Stack direction="row" sx={{ mt: 1.5 }}>
+        <Box sx={{ flex: 1 }} />
+        <Button size="small" variant="contained" color="warning" onClick={close} sx={{ textTransform: 'none' }}>{t('Got it', '알겠어요')}</Button>
+      </Stack>
+    </Paper>
   );
 }
 
-function Bar({ label, value }: { label: string; value: number }) {
+// The catalogue cover when the project is linked to a card (or the card is found by the
+// play URL); else the desk's own screenshot of the game (desk.py cover), if one was taken;
+// otherwise a coloured placeholder. The site should ship the cover with /api/tr/projects.
+function useCover(p: ProjectMeta): string {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let live = true;
+    // no /cdn-cgi on the dev server (also opened by IP)
+    const sized = (path: string) => (/^(localhost|127\.0\.0\.1|[\d.]+)$/.test(window.location.hostname) ? path : cfImage(path, { width: 640 }));
+    const own = () => {
+      const img = new Image();
+      img.onload = () => { if (live) setUrl(img.src); };
+      img.src = sized(`/api/tr/projects/${encodeURIComponent(p.key)}/cover`);
+    };
+    const base = p.play_url.replace(/index\.html?$/, '').replace(/\/$/, '');
+    const q = p.game
+      ? pb.collection('games').getOne(p.game, { fields: 'id,collectionId,image', requestKey: null })
+      : pb.collection('games').getFirstListItem(pb.filter('iframe_url ~ {:u}', { u: base }), { fields: 'id,collectionId,image', requestKey: null });
+    q.then((r) => {
+      if (!live) return;
+      if (r.image) setUrl(sized(`/api/files/${r.collectionId}/${r.id}/${r.image}`));
+      else own();
+    }).catch(() => { if (live) own(); });
+    return () => { live = false; };
+  }, [p.key, p.game, p.play_url]);
+  return url;
+}
+
+function ProjectCard({ p }: { p: ProjectMeta }) {
+  const t = useT();
+  const deskPath = useContext(DeskPathContext);
+  const cover = useCover(p);
+  const narrow = useMediaQuery((th: Theme) => th.breakpoints.down('sm'));
+  // on a phone a card without a cover gets a thin colour strip, not an empty 120px block
+  const strip = narrow && !cover;
+  const langChip = <Chip size="small" label={`${LANG_LABEL[p.src_lang] ?? p.src_lang} → ${LANG_LABEL[p.dst_lang] ?? p.dst_lang}`} sx={strip ? { flexShrink: 0 } : { position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,.65)' }} />;
+  const pr = p.progress;
+  const left = deadlineLeft(p.deadline);
+  const late = left === 'time is up';
+  const pct = (n: number) => (pr && pr.total ? Math.round((n / pr.total) * 100) : 0);
+  const hue = [...p.key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const stat = (label: string, color?: string) => <Typography variant="caption" sx={{ color: color ?? 'text.secondary', whiteSpace: 'nowrap' }}>{label}</Typography>;
   return (
-    <Box>
-      <Stack direction="row" justifyContent="space-between">
-        <Typography variant="caption" color="text.secondary">{label}</Typography>
-        <Typography variant="caption">{value}%</Typography>
+    <Card variant="outlined" sx={{ display: 'flex', flexDirection: 'column' }}>
+      <CardActionArea component={RouterLink} to={`${deskPath}/${p.key}`} sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
+        <Box sx={{
+          height: strip ? 6 : 120, position: 'relative', bgcolor: `hsl(${hue} 35% 22%)`,
+          backgroundImage: cover ? `url("${cover}")` : `linear-gradient(135deg, hsl(${hue} 45% 28%), hsl(${(hue + 50) % 360} 40% 16%))`,
+          backgroundSize: 'cover', backgroundPosition: 'center top',
+        }}>
+          {!cover && !strip && <Typography sx={{ position: 'absolute', left: 12, bottom: 6, fontSize: 40, fontWeight: 800, opacity: 0.25, lineHeight: 1 }}>{p.title.slice(0, 2)}</Typography>}
+          {!strip && langChip}
+          {pr?.ready && !strip && <Chip size="small" color="success" label={t('Ready!', '완료!')} sx={{ position: 'absolute', top: 8, left: 8 }} />}
+        </Box>
+        <CardContent sx={{ pb: 1 }}>
+          {strip ? (
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1, minWidth: 0 }} noWrap>{p.title}</Typography>
+              {pr?.ready && <Chip size="small" color="success" label={t('Ready!', '완료!')} />}
+              {langChip}
+            </Stack>
+          ) : <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>{p.title}</Typography>}
+          {pr && (
+            <>
+              <Tooltip title={t(`Read by someone: ${pct(pr.seen1)}% · read by two: ${pct(pr.seen2)}%`, `누군가 읽음 ${pct(pr.seen1)}% · 두 명 ${pct(pr.seen2)}%`)}>
+                <Box sx={{ position: 'relative', height: 6, borderRadius: 3, bgcolor: 'action.hover', overflow: 'hidden', my: 0.75 }}>
+                  <Box sx={{ position: 'absolute', inset: 0, width: `${pct(pr.seen1)}%`, bgcolor: 'primary.main', opacity: 0.35 }} />
+                  <Box sx={{ position: 'absolute', inset: 0, width: `${pct(pr.seen2)}%`, bgcolor: 'primary.main' }} />
+                </Box>
+              </Tooltip>
+              <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap>
+                {stat(t(`${pr.total} lines`, `${pr.total}줄`))}
+                {stat(t(`read ${pct(pr.seen1)}%`, `읽음 ${pct(pr.seen1)}%`))}
+                {stat(t(`${pr.signoffs.length} of ${pr.need_signoffs} sign-offs`, `서명 ${pr.signoffs.length}/${pr.need_signoffs}`), pr.signoffs.length >= pr.need_signoffs ? 'success.light' : undefined)}
+                {pr.open > 0 && stat(t(`${pr.open} to vote on`, `투표 ${pr.open}`), 'info.light')}
+                {pr.disputed > 0 && stat(t(`${pr.disputed} disputed`, `논쟁 ${pr.disputed}`), 'warning.light')}
+                {pr.edited > 0 && stat(t(`${pr.edited} fixed`, `수정 ${pr.edited}`))}
+                {pr.leftover > 0 && stat(t(`${pr.leftover} untranslated`, `미번역 ${pr.leftover}`), 'error.light')}
+              </Stack>
+            </>
+          )}
+        </CardContent>
+      </CardActionArea>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, pb: 1.5 }}>
+        {left && (
+          <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: late ? 'warning.light' : 'text.secondary', flex: 1, minWidth: 0 }}>
+            <DeadlineIcon sx={{ fontSize: 16 }} />
+            <Typography variant="caption" noWrap>{late ? t('Deadline passed · still open', '마감 지남 · 수정 가능') : t(`${left} left`, `${left} 남음`)}</Typography>
+          </Stack>
+        )}
+        {!left && <Box sx={{ flex: 1 }} />}
+        <Button size="small" variant="contained" component={RouterLink} to={`${deskPath}/${p.key}`} sx={{ textTransform: 'none' }}>
+          {p.status === 'active' || p.status === 'draft' ? t('Proofread', '검수하기') : t('Open', '열기')}
+        </Button>
       </Stack>
-      <LinearProgress variant="determinate" value={value} sx={{ height: 6, borderRadius: 3 }} />
-    </Box>
+    </Card>
   );
 }
 
@@ -180,7 +303,7 @@ export function Leaderboard({ compact }: { compact?: boolean }) {
         <EmojiEventsOutlinedIcon fontSize="small" color="warning" />
         <Typography variant="subtitle2" sx={{ flex: 1 }}>{t('Leaderboard', '순위')}</Typography>
       </Stack>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 32, '& .MuiTab-root': { minHeight: 32, py: 0 } }}>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 32, '& .MuiTab-root': { minHeight: 32, py: 0, textTransform: 'none' } }}>
         <Tab value="week" label={t('This week', '이번 주')} />
         <Tab value="all" label={t('All time', '전체')} />
       </Tabs>
@@ -202,7 +325,7 @@ export function Leaderboard({ compact }: { compact?: boolean }) {
   );
 }
 
-function MembersPanel() {
+export function MembersPanel() {
   const t = useT();
   const [items, setItems] = useState<{ id: string; user: string; role: Role; joined: string }[]>([]);
   const [name, setName] = useState('');

@@ -144,12 +144,12 @@ function JobRow({ j, onChanged }: { j: ImportJob; onChanged: () => void }) {
     done: t('ready', '완료'), failed: t('failed', '실패'), cancelled: t('cancelled', '취소됨'),
   };
   return (
-    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 0.75 }}>
-      <Stack direction="row" spacing={0.75} alignItems="center">
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 0.75, minWidth: 0 }}>
+      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
         {j.status === 'done' && p.key
-          ? <Typography component={RouterLink} to={`/translate/${p.key}`} variant="body2" sx={{ flex: 1, color: 'inherit', fontWeight: 600 }} noWrap>{p.title}</Typography>
-          : <Typography variant="body2" sx={{ flex: 1, fontWeight: 600 }} noWrap>{p.title}</Typography>}
-        <Typography variant="caption" color="text.secondary">{j.kind === 'tr_publish' ? t('publish', '게시') + ' · ' : ''}{p.src} → {p.dst} · {timeAgo(j.created)}</Typography>
+          ? <Typography component={RouterLink} to={`/translate/${p.key}`} variant="body2" sx={{ flex: 1, minWidth: 0, color: 'inherit', fontWeight: 600 }} noWrap>{p.title}</Typography>
+          : <Typography variant="body2" sx={{ flex: 1, minWidth: 0, fontWeight: 600 }} noWrap>{p.title}</Typography>}
+        <Typography variant="caption" color="text.secondary" noWrap sx={{ flexShrink: 0 }}>{j.kind === 'tr_publish' ? t('publish', '게시') + ' · ' : ''}{p.src} → {p.dst} · {timeAgo(j.created)}</Typography>
         <Chip size="small" color={STATUS_COLOR[j.status]} label={label[j.status]} sx={{ height: 20, fontSize: 11 }} />
         {active && (
           <Tooltip title={t('Cancel', '취소')}>
@@ -160,7 +160,7 @@ function JobRow({ j, onChanged }: { j: ImportJob; onChanged: () => void }) {
       {j.status === 'running' && <LinearProgress sx={{ mt: 0.5, height: 3 }} />}
       {active && j.progress && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>{j.progress}</Typography>}
       {j.status === 'done' && j.kind === 'tr_publish' && j.result?.url && (
-        <Typography variant="caption" sx={{ display: 'block' }} noWrap>
+        <Typography variant="caption" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
           {t('published: ', '게시됨: ')}<a href={j.result.url} target="_blank" rel="noreferrer">{j.result.url}</a>
         </Typography>
       )}

@@ -90,6 +90,7 @@ const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px
         <MenuItem onClick={() => { setAnchorEl(null); navigate('/profile'); }}>Profile</MenuItem>
         <MenuItem onClick={() => { setAnchorEl(null); navigate('/hosting'); }}>Hosting</MenuItem>
         <MenuItem onClick={() => { setAnchorEl(null); navigate('/roulette'); }}>🎲 Bump roulette</MenuItem>
+        <MenuItem onClick={() => { setAnchorEl(null); navigate('/translate'); }}>Translation desk</MenuItem>
         {/*
           External community links: out of the header nav row; this menu is their home for
           signed-in users, guests use the header ⋮ menu.

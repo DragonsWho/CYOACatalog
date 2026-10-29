@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -63,6 +64,7 @@ const (
 	trMaxItems        = 300
 	trMaxSourceBytes  = 30 << 20
 	trMaxImageBytes   = 8 << 20 // replacement pictures attached to minor_image reports
+	trMaxCoverBytes   = 4 << 20 // hub card covers (a 960×1280 WebP is ~100–300 KB)
 	trPBTime          = "2006-01-02 15:04:05.000Z"
 )
 
@@ -454,6 +456,9 @@ func (c trCtx) current(p *trProject, u string) string {
 func trVotes(r *core.Record) map[string]int {
 	m := map[string]int{}
 	_ = json.Unmarshal([]byte(r.GetString("votes")), &m)
+	if m == nil { // an empty json field reads as "null"
+		m = map[string]int{}
+	}
 	return m
 }
 
@@ -477,12 +482,44 @@ func trEditJSON(r *core.Record, names map[string]string, me string) map[string]a
 	}
 }
 
-func trCommentJSON(r *core.Record, names map[string]string) map[string]any {
-	return map[string]any{
+// Wishes also carry support / against (a signal for the coordinator), the coordinator's decision
+// (empty status = waiting, note = why declined) and the pack made from them; replies point at a wish
+// by reply_to. Empty until pb_scripts/2026-10-29_tr_wish_votes.py adds the fields.
+func trCommentJSON(r *core.Record, names map[string]string, me string) map[string]any {
+	v := map[string]any{
 		"id": r.Id, "u": r.GetString("unit"), "edit": r.GetString("edit"), "kind": r.GetString("kind"),
 		"text": r.GetString("text"), "author_id": r.GetString("author"), "author": names[r.GetString("author")],
 		"resolved": r.GetBool("resolved"), "created": r.GetString("created"), "updated": r.GetString("updated"),
+		"reply_to": r.GetString("reply_to"),
 	}
+	if r.GetString("kind") == "wish" {
+		votes := trVotes(r)
+		up, down := 0, 0
+		for _, x := range votes {
+			if x > 0 {
+				up++
+			} else if x < 0 {
+				down++
+			}
+		}
+		v["status"], v["note"], v["pack"] = r.GetString("status"), r.GetString("note"), r.GetString("pack")
+		v["up"], v["down"], v["my"] = up, down, votes[me]
+	}
+	return v
+}
+
+// The wish fields of tr_comments (votes, status, note, reply_to, pack) are in the schema.
+func (c trCtx) wishVotes() bool {
+	col, err := c.app.FindCachedCollectionByNameOrId("tr_comments")
+	if err != nil {
+		return false
+	}
+	for _, n := range []string{"votes", "status", "note", "reply_to", "pack"} {
+		if col.Fields.GetByName(n) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func trCollectNames(app core.App, edits, comments []*core.Record) map[string]string {
@@ -549,6 +586,7 @@ func (c trCtx) progress(p *trProject) (trProgress, map[string]*trUnitStat, map[s
 		overrides[u] = r.GetString("text")
 	}
 	pr := trProgress{Total: len(p.src.Units), NeedSigns: trSignoffsToReady, Signoffs: []map[string]any{}}
+	keep := trLoadKeep(c.store, key)
 	for _, un := range p.src.Units {
 		cur, ok := overrides[un.U]
 		if ok {
@@ -559,7 +597,8 @@ func (c trCtx) progress(p *trProject) (trProgress, map[string]*trUnitStat, map[s
 		if cur == "" {
 			cur = un.Src // untranslated: the game still shows the original
 		}
-		if trLeftover(p.srcRe, p.dstRe, un.Src, cur) {
+		// an accepted edit that is the original itself = voted "no translation needed"
+		if _, kept := keep[un.U]; !kept && !(ok && cur == un.Src) && trLeftover(p.srcRe, p.dstRe, un.Src, cur) {
 			pr.Leftover++
 		}
 	}
@@ -708,9 +747,13 @@ func (c trCtx) exportData(p *trProject) map[string]any {
 	app := c.app
 	pr, _, overrides := c.progress(p)
 	cur := make(map[string]string, len(p.src.Units))
+	keep := maps.Clone(trLoadKeep(c.store, p.key()))
 	for _, un := range p.src.Units {
 		if t, ok := overrides[un.U]; ok {
 			cur[un.U] = t
+			if _, marked := keep[un.U]; !marked && t == un.Src {
+				keep[un.U] = trKeepMark{By: "votes"}
+			}
 		} else if t, ok := p.base[un.U]; ok {
 			cur[un.U] = t
 		}
@@ -721,17 +764,23 @@ func (c trCtx) exportData(p *trProject) map[string]any {
 			glossary = append(glossary, map[string]string{"kind": r.GetString("kind"), "src": r.GetString("src"), "dst": r.GetString("dst")})
 		}
 	}
+	// With the wish fields only the wishes the coordinator accepted go to the LLM pass.
+	wishVotes := c.wishVotes()
 	wishes := []map[string]any{}
 	if rows, err := app.FindRecordsByFilter("tr_comments", "project = {:p} && resolved = false && (kind = 'wish' || kind = 'unmatched')",
 		"created", 0, 0, dbx.Params{"p": p.key()}); err == nil {
 		for _, r := range rows {
-			wishes = append(wishes, map[string]any{"id": r.Id, "kind": r.GetString("kind"), "text": r.GetString("text"), "u": r.GetString("unit")})
+			if wishVotes && r.GetString("kind") == "wish" && r.GetString("status") != "accepted" {
+				continue
+			}
+			wishes = append(wishes, trCommentJSON(r, nil, ""))
 		}
 	}
 	return map[string]any{
 		"project": trProjectMeta(p.rec), "current": cur, "progress": pr, "glossary": glossary,
-		"wishes": wishes, "credits": trCredits(app, p.key()),
+		"wishes": wishes, "wish_votes": wishVotes, "credits": trCredits(app, p.key()),
 		"images": trLoadImageFixes(c.store, p.key()),
+		"keep":   keep,
 	}
 }
 
@@ -814,9 +863,13 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		}
 
 		g.GET("/me", wrap(false, func(e *core.RequestEvent, role string) error {
-			return e.JSON(http.StatusOK, map[string]any{
+			out := map[string]any{
 				"role": role, "votes_to_accept": trVotesToAccept, "signoffs_to_ready": trSignoffsToReady,
-			})
+			}
+			if role == trRoleCoordinator {
+				out["alerts"] = workerProblems() // home machines: Claude logged out, worker silent
+			}
+			return e.JSON(http.StatusOK, out)
 		}))
 
 		g.GET("/members", wrap(true, func(e *core.RequestEvent, role string) error {
@@ -943,7 +996,9 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				"progress": pr, "units": stats, "overrides": overrides, "glossary": glossary,
 				"my_seen": mySeen, "my_signed": mySigned, "now": trNow(),
 				"image_fixes":     trLoadImageFixes(store, p.key()),
+				"keep":            trLoadKeep(store, p.key()),
 				"votes_to_accept": trVotesToAccept,
+				"wish_votes":      c.wishVotes(),
 			})
 		}))
 
@@ -989,7 +1044,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			outC := make([]map[string]any, 0, len(comments))
 			for _, r := range comments {
-				outC = append(outC, trCommentJSON(r, names))
+				outC = append(outC, trCommentJSON(r, names, me))
 			}
 			cur := map[string]any{}
 			if len(touched) > 0 {
@@ -1013,7 +1068,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		}))
 
 		// Wall: edits + comments, newest first. ?u=<unit> = everything about one unit (history view).
-		// ?kind=wish|image_text|layout|unmatched|comment|edits narrows it; ?before=<created> pages.
+		// ?kind=wish|image_text|layout|unmatched|minor_image|comment|edits narrows it, open = suggestions
+		// still waiting for votes, problems = every report kind; ?before=<created> pages.
 		g.GET("/projects/{key}/wall", wrap(true, func(e *core.RequestEvent, role string) error {
 			p, err := withProject(e, role, false)
 			if p == nil {
@@ -1040,11 +1096,18 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			kind := q.Get("kind")
 			var edits, comments []*core.Record
-			if kind == "" || kind == "edits" {
+			if kind == "" || kind == "edits" || kind == "open" {
+				if kind == "open" {
+					ef += " && status = 'open'"
+				}
 				edits, _ = app.FindRecordsByFilter("tr_edits", ef, "-created", limit, 0, params)
 			}
-			if kind != "edits" {
-				if kind != "" {
+			if kind != "edits" && kind != "open" {
+				switch kind {
+				case "":
+				case "problems":
+					cf += " && kind != 'comment' && kind != 'wish'"
+				default:
 					cf += " && kind = {:k}"
 					params["k"] = kind
 				}
@@ -1063,7 +1126,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				items = append(items, item{r.GetString("created"), v})
 			}
 			for _, r := range comments {
-				v := trCommentJSON(r, names)
+				v := trCommentJSON(r, names, me)
 				v["type"] = "comment"
 				items = append(items, item{r.GetString("created"), v})
 			}
@@ -1135,7 +1198,11 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					skipped = append(skipped, map[string]string{"u": it.U, "why": "too long"})
 					continue
 				}
-				if it.Text == c.current(p, it.U) {
+				// The original itself is a suggestion too ("no translation needed"), even when the
+				// machine pass left the line untouched – unless an accepted edit already keeps it.
+				un := p.src.Units[p.src.Index[it.U]]
+				_, edited := c.acceptedByUnit(p.key(), []string{it.U})[it.U]
+				if it.Text == c.current(p, it.U) && (it.Text != un.Src || edited) {
 					skipped = append(skipped, map[string]string{"u": it.U, "why": "same as current"})
 					continue
 				}
@@ -1453,10 +1520,11 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				return err
 			}
 			var req struct {
-				U    string `json:"u"`
-				Edit string `json:"edit"`
-				Kind string `json:"kind"`
-				Text string `json:"text"`
+				U       string `json:"u"`
+				Edit    string `json:"edit"`
+				ReplyTo string `json:"reply_to"`
+				Kind    string `json:"kind"`
+				Text    string `json:"text"`
 			}
 			if err := trDecode(e, 64<<10, &req); err != nil {
 				return trErr(e, http.StatusBadRequest, "bad json")
@@ -1484,6 +1552,14 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				}
 				req.U = ed.GetString("unit")
 			}
+			// a reply under a wish: a plain comment pointing at it
+			if req.ReplyTo != "" {
+				w, err := app.FindRecordById("tr_comments", req.ReplyTo)
+				if !c.wishVotes() || err != nil || w.GetString("project") != p.key() || w.GetString("kind") != "wish" {
+					return trErr(e, http.StatusBadRequest, "unknown wish")
+				}
+				req.U, req.Edit, req.Kind = "", "", "comment"
+			}
 			col, _ := app.FindCollectionByNameOrId("tr_comments")
 			r := core.NewRecord(col)
 			r.Set("project", p.key())
@@ -1492,11 +1568,14 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			r.Set("kind", req.Kind)
 			r.Set("text", req.Text)
 			r.Set("author", trAuthorID(e))
+			if req.ReplyTo != "" {
+				r.Set("reply_to", req.ReplyTo)
+			}
 			if err := app.Save(r); err != nil {
 				return trErr(e, http.StatusInternalServerError, "save failed")
 			}
 			names := trCollectNames(app, nil, []*core.Record{r})
-			return e.JSON(http.StatusOK, trCommentJSON(r, names))
+			return e.JSON(http.StatusOK, trCommentJSON(r, names, trAuthorID(e)))
 		}))
 
 		// Replacement picture for a minor_image report: stored next to the project files in R2,
@@ -1607,6 +1686,46 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			return e.JSON(http.StatusOK, map[string]any{"image_fixes": fixes})
 		}))
 
+		// "Keep as is": this line needs no translation, stop counting it as untranslated (trusted+).
+		g.POST("/projects/{key}/keep", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, true)
+			if p == nil {
+				return err
+			}
+			if !trCanModerate(role) {
+				return trErr(e, http.StatusForbidden, "trusted proofreaders only")
+			}
+			var req struct {
+				U    string `json:"u"`
+				Keep bool   `json:"keep"`
+			}
+			if err := trDecode(e, 4<<10, &req); err != nil {
+				return trErr(e, http.StatusBadRequest, "bad json")
+			}
+			if _, ok := p.src.Index[req.U]; !ok {
+				return trErr(e, http.StatusBadRequest, "unknown line")
+			}
+			mu := trLock(p.key())
+			mu.Lock()
+			old := trLoadKeep(store, p.key())
+			marks := make(map[string]trKeepMark, len(old)+1)
+			for k, v := range old {
+				marks[k] = v
+			}
+			if req.Keep {
+				marks[req.U] = trKeepMark{By: trAuthorID(e), At: trNow()}
+			} else {
+				delete(marks, req.U)
+			}
+			err = trSaveKeep(store, p.key(), marks)
+			mu.Unlock()
+			if err != nil {
+				log.Printf("tr_desk: keep: %v", err)
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
+			return e.JSON(http.StatusOK, map[string]any{"keep": marks})
+		}))
+
 		g.GET("/projects/{key}/img/{name}", wrap(true, func(e *core.RequestEvent, role string) error {
 			p, err := withProject(e, role, false)
 			if p == nil {
@@ -1625,15 +1744,112 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			return e.Blob(http.StatusOK, trImageType[m[1]], data)
 		}))
 
+		// Hub card picture for a game without a catalogue cover: a screenshot taken the catalogue's way
+		// (desk.py cover), ahead of the game's own card.
+		g.GET("/projects/{key}/cover", wrap(true, func(e *core.RequestEvent, role string) error {
+			p, err := withProject(e, role, false)
+			if p == nil {
+				return err
+			}
+			data, err := store.get(p.key() + "/cover.webp")
+			if err != nil {
+				return trErr(e, http.StatusNotFound, "no cover")
+			}
+			e.Response.Header().Set("Cache-Control", "public, max-age=3600")
+			return e.Blob(http.StatusOK, "image/webp", data)
+		}))
+
 		// Resolve / reopen a comment (trusted+ or its author); delete (author or coordinator).
+		// resolve / reopen / delete; on wishes (with the wish fields) also vote (members, a signal: no
+		// threshold) and decide (coordinator: accepted, declined with a note, done with its pack, empty back
+		// to waiting). A wish's author may delete it only while it waits.
 		g.POST("/comments/{id}/{action}", wrap(true, func(e *core.RequestEvent, role string) error {
 			action := e.Request.PathValue("action")
 			r, err := app.FindRecordById("tr_comments", e.Request.PathValue("id"))
 			if err != nil {
 				return trErr(e, http.StatusNotFound, "no such comment")
 			}
-			own := trAuthorID(e) != "" && r.GetString("author") == trAuthorID(e)
+			me := trAuthorID(e)
+			own := me != "" && r.GetString("author") == me
+			wish := r.GetString("kind") == "wish" && c.wishVotes()
+			if action == "vote" || action == "decide" {
+				if !wish {
+					return trErr(e, http.StatusBadRequest, "only wishes take votes and decisions")
+				}
+				e.Request.SetPathValue("key", r.GetString("project"))
+				p, err := withProject(e, role, true)
+				if p == nil {
+					return err
+				}
+				mu := trLock(p.key())
+				mu.Lock()
+				defer mu.Unlock()
+				if r, err = app.FindRecordById("tr_comments", r.Id); err != nil { // re-read under the lock
+					return trErr(e, http.StatusNotFound, "no such comment")
+				}
+			}
 			switch action {
+			case "vote":
+				var req struct {
+					V int `json:"v"`
+				}
+				if err := trDecode(e, 1024, &req); err != nil || req.V < -1 || req.V > 1 {
+					return trErr(e, http.StatusBadRequest, "v must be -1, 0 or 1")
+				}
+				if me == "" {
+					return trErr(e, http.StatusForbidden, "sign in with a user account")
+				}
+				if own {
+					return trErr(e, http.StatusBadRequest, "you can't vote for your own wish")
+				}
+				if st := r.GetString("status"); st != "" && st != "accepted" {
+					return trErr(e, http.StatusConflict, "this wish is already decided")
+				}
+				votes := trVotes(r)
+				if req.V == 0 {
+					delete(votes, me)
+				} else {
+					votes[me] = req.V
+				}
+				r.Set("votes", votes)
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
+			case "decide":
+				if role != trRoleCoordinator {
+					return trErr(e, http.StatusForbidden, "only the coordinator decides on wishes")
+				}
+				var req struct {
+					Status string `json:"status"`
+					Note   string `json:"note"`
+					Pack   string `json:"pack"`
+				}
+				if err := trDecode(e, 8<<10, &req); err != nil {
+					return trErr(e, http.StatusBadRequest, "bad json")
+				}
+				req.Note = strings.TrimSpace(req.Note)
+				switch req.Status {
+				case "", "accepted", "done":
+					req.Note = ""
+				case "declined":
+					if req.Note == "" || len(req.Note) > 2000 {
+						return trErr(e, http.StatusBadRequest, "say why (up to 2000 characters)")
+					}
+				default:
+					return trErr(e, http.StatusBadRequest, "bad status")
+				}
+				if len(req.Pack) > 40 {
+					return trErr(e, http.StatusBadRequest, "bad pack")
+				}
+				r.Set("status", req.Status)
+				r.Set("note", req.Note)
+				if req.Status == "done" && req.Pack != "" {
+					r.Set("pack", req.Pack)
+				}
+				r.Set("resolved", req.Status == "declined" || req.Status == "done")
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
 			case "resolve", "reopen":
 				if !own && !trCanModerate(role) {
 					return trErr(e, http.StatusForbidden, "not allowed")
@@ -1643,18 +1859,25 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					return trErr(e, http.StatusInternalServerError, "save failed")
 				}
 			case "delete":
-				if !own && role != trRoleCoordinator {
+				if role != trRoleCoordinator && (!own || (wish && r.GetString("status") != "")) {
 					return trErr(e, http.StatusForbidden, "not allowed")
 				}
 				if err := app.Delete(r); err != nil {
 					return trErr(e, http.StatusInternalServerError, "delete failed")
+				}
+				if wish { // its replies go with it
+					if rows, err := app.FindRecordsByFilter("tr_comments", "reply_to = {:w}", "", 0, 0, dbx.Params{"w": r.Id}); err == nil {
+						for _, x := range rows {
+							_ = app.Delete(x)
+						}
+					}
 				}
 				return e.JSON(http.StatusOK, map[string]any{"ok": true})
 			default:
 				return trErr(e, http.StatusNotFound, "unknown action")
 			}
 			names := trCollectNames(app, nil, []*core.Record{r})
-			return e.JSON(http.StatusOK, trCommentJSON(r, names))
+			return e.JSON(http.StatusOK, trCommentJSON(r, names, me))
 		}))
 
 		// Glossary upsert: any member adds; the author or trusted+ edits.
@@ -1977,6 +2200,41 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			return e.JSON(http.StatusOK, map[string]any{"project": trProjectMeta(r), "job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
 		})).Bind(apis.BodyLimit(2*trMaxSourceBytes + (1 << 20)))
+
+		// The hub cover of a project (coordinators, desk.py cover): one WebP, replaced in place.
+		g.POST("/admin/projects/{key}/cover", wrap(true, func(e *core.RequestEvent, role string) error {
+			if role != trRoleCoordinator {
+				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			key := e.Request.PathValue("key")
+			if !trKeyRe.MatchString(key) {
+				return trErr(e, http.StatusNotFound, "no such project")
+			}
+			if _, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key}); err != nil {
+				return trErr(e, http.StatusNotFound, "no such project")
+			}
+			e.Request.Body = http.MaxBytesReader(e.Response, e.Request.Body, trMaxCoverBytes+64<<10)
+			if err := e.Request.ParseMultipartForm(trMaxCoverBytes); err != nil {
+				return trErr(e, http.StatusBadRequest, "cover is too big (up to 4 MB)")
+			}
+			f, _, err := e.Request.FormFile("file")
+			if err != nil {
+				return trErr(e, http.StatusBadRequest, "no file")
+			}
+			defer f.Close()
+			data, err := io.ReadAll(io.LimitReader(f, trMaxCoverBytes+1))
+			if err != nil || len(data) > trMaxCoverBytes {
+				return trErr(e, http.StatusBadRequest, "cover is too big (up to 4 MB)")
+			}
+			if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+				return trErr(e, http.StatusBadRequest, "the cover must be a WebP picture")
+			}
+			if err := store.putBlob(key+"/cover.webp", data, "image/webp"); err != nil {
+				log.Printf("tr_desk: cover put: %v", err)
+				return trErr(e, http.StatusInternalServerError, "store failed")
+			}
+			return e.JSON(http.StatusOK, map[string]any{"size": len(data)})
+		}))
 
 		g.GET("/admin/imports", wrap(true, func(e *core.RequestEvent, role string) error {
 			if role != trRoleCoordinator {

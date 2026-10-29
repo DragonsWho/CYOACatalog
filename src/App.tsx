@@ -51,6 +51,7 @@ const ScreenshotStudio = lazy(() => import('./components/ModeratorPanel/Screensh
 const ModToolsPage = lazy(() => import('./components/ModTools/ModToolsPage'));
 const TranslateHub = lazy(() => import('./components/Translate/TranslateHub'));
 const TranslateDesk = lazy(() => import('./components/Translate/TranslateDesk'));
+const CoordinatorPage = lazy(() => import('./components/Translate/CoordinatorPage'));
 
 import {
   AuthContext,
@@ -622,6 +623,7 @@ export default function App() {
                 <Route path="/static-lab4/:key" element={<StaticLab4 />} />
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
                 <Route path="/translate" element={<TranslateHub />} />
+                <Route path="/translate/coord" element={<CoordinatorPage />} />
                 <Route path="/translate/:key" element={<TranslateDesk />} />
                 <Route path="/chat-lab" element={<Navigate to="/chat" replace />} />
                 <Route path="/chat-swipe-lab" element={<Navigate to="/chat" replace />} />

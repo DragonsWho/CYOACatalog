@@ -1,12 +1,16 @@
 // Translation desk for one game (/translate/<key>): the game on the left (ICC in an iframe with the
 // translation shim, static in the static viewer), lines / wall / glossary / progress on the right.
 // Texts: source + base files (immutable, cached) + overrides (accepted edits) polled from the feed.
+// On a phone the desk is one screen: a slim top bar with a ⋯ menu, the game edge to edge with the
+// picker as a square button level with the cheat companion's dice and a full-screen button, the tabs
+// as a bottom bar; a picked line opens as a two-step sheet (text → why); the rules full screen.
+// lab('…') picks a variant still tried in the UI lab (/translate-lab); outside the lab it is off.
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, Drawer, Fab, IconButton, LinearProgress, MenuItem, Select, Snackbar, Stack, Tab,
-  Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme,
+  Alert, Badge, BottomNavigation, BottomNavigationAction, Box, Button, ButtonBase, Chip, CircularProgress, Dialog, DialogContent, Drawer, Fab, IconButton, LinearProgress, MenuItem, Select, Snackbar, Stack, Tab,
+  Tabs, TextField, Theme, ThemeProvider, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
@@ -14,29 +18,87 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import PublishIcon from '@mui/icons-material/Publish';
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
+import MoveDownIcon from '@mui/icons-material/MoveDown';
+import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
+import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
+import CloseIcon from '@mui/icons-material/Close';
+import SportsEsportsOutlinedIcon from '@mui/icons-material/SportsEsportsOutlined';
+import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
+import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
+import ReplayIcon from '@mui/icons-material/Replay';
+import type { SvgIconComponent } from '@mui/icons-material';
+import { createTheme } from '@mui/material/styles';
 import { AuthContext } from '../../pocketbase/pocketbase';
 import StaticViewer from '../StaticViewer/StaticViewer';
 import { STATIC_JUMP_EVENT } from '../StaticViewer/bundle';
 import { ApiError, ImportJob, ProjectState, SourceFile, Unit, cachedFile, trApi } from './api';
 import { Desk, DeskContext, useDesk } from './deskContext';
+import DeskTour, { tourSignal } from './DeskTour';
 import GameFrame, { GameFrameHandle, ViewMode } from './GameFrame';
 import GlossaryPanel from './GlossaryPanel';
 import HowItWorks from './HowItWorks';
 import LinesPanel from './LinesPanel';
 import ProgressPanel from './ProgressPanel';
-import QuickFixPanel from './QuickFixPanel';
 import UnitPanel from './UnitPanel';
 import WallPanel from './WallPanel';
 import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } from './i18n';
 import { UiToggle } from './TranslateHub';
 import { deadlineLeft } from './progress';
-import { keyToUnit } from './text';
+import { inGameOrder, keyToUnit } from './text';
 import { DeadlineIcon, PickIcon, SignoffIcon } from './icons';
+import { safeAreaBottom, useVisibleArea } from './viewport';
+import { DeskPathContext, DeskSignInContext, useLab } from './lab/flags';
 
-type TabId = 'game' | 'lines' | 'quick' | 'wall' | 'wishes' | 'glossary' | 'progress' | 'chat';
+type TabId = 'game' | 'lines' | 'wall' | 'glossary' | 'progress';
 
 const FEED_MS = 8000;
 const SEEN_FLUSH_MS = 10000;
+const LS_PANEL_W = 'tr.panelW';
+
+// Reading sizes in the side panel one step up (module-level: a stable nested theme).
+const bigTypo = (o: Theme): Theme => ({
+  ...o,
+  typography: {
+    ...o.typography,
+    body2: { ...o.typography.body2, fontSize: '0.95rem' },
+    caption: { ...o.typography.caption, fontSize: '0.8125rem' },
+    subtitle2: { ...o.typography.subtitle2, fontSize: '0.95rem' },
+  },
+});
+
+// Day mode: the whole desk in a light theme (the site header above stays dark). Built fresh from
+// the light defaults: the site's own overrides are tuned for its dark look.
+const dayTheme = (o: Theme): Theme => createTheme({
+  palette: {
+    mode: 'light',
+    primary: { main: o.palette.primary.main },
+    secondary: { main: o.palette.secondary.main },
+    background: { default: '#f4f2ed', paper: '#ffffff' },
+  },
+  typography: { fontFamily: o.typography.fontFamily },
+  shape: o.shape,
+  breakpoints: { values: o.breakpoints.values },
+});
+
+const sameTheme = (o: Theme): Theme => o;
+// The cheat companion's dice colour (cheat_shim.js FAB_BG), so the two buttons read as one set
+const PICK_BG = '#7c1d2b';
+
+// Lab mKbDebug: the numbers behind the sheet's place over the keyboard, for a screenshot from a phone.
+function KbReadout({ area }: { area: { h: number; bottom: number; kb: boolean } }) {
+  const vv = window.visualViewport;
+  return (
+    <Typography variant="caption" data-lab="mKbDebug" sx={{ display: 'block', px: 1.5, color: 'warning.light', fontFamily: 'monospace', fontSize: 11 }}>
+      {`vv ${Math.round(vv?.height ?? 0)}@${Math.round(vv?.offsetTop ?? 0)} x${(vv?.scale ?? 1).toFixed(2)} · win ${window.innerHeight} · scr ${window.screen.height}`}
+      {` · safe ${safeAreaBottom()} · up ${area.bottom} · ${area.kb ? 'KB' : 'no kb'}${document.fullscreenElement ? ' · FS' : ''} · y ${Math.round(window.scrollY)}`}
+    </Typography>
+  );
+}
 
 function headerBottom(): number {
   const el = document.querySelector('header.MuiAppBar-root') as HTMLElement | null;
@@ -58,6 +120,9 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const { signedIn } = useContext(AuthContext);
+  const lab = useLab();
+  const deskPath = useContext(DeskPathContext);
+  const labSignIn = useContext(DeskSignInContext);
 
   const [st, setSt] = useState<ProjectState | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -76,9 +141,28 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const [mode, setMode] = useState<ViewMode>('dst');
   const [picking, setPicking] = useState(false);
   const [help, setHelp] = useState(false);
+  const [tourRun, setTourRun] = useState(0); // Help → Show the tour again
+  const [menu, setMenu] = useState(false); // phone: the ⋯ sheet with what the phone header can't hold
+  const [immersive, setImmersive] = useState(false); // phone: the game alone on the screen
   const [toastMsg, setToastMsg] = useState<{ msg: string; sev: 'success' | 'error' | 'info' } | null>(null);
   const [seenVersion, setSeenVersion] = useState(0);
   const [top, setTop] = useState(56);
+  const [vw, setVw] = useState(() => window.innerWidth);
+  const [panelW, setPanelW] = useState<number>(() => { try { return Number(localStorage.getItem(LS_PANEL_W)) || 0; } catch { return 0; } });
+  const [dragging, setDragging] = useState(false);
+  const listOrder = useRef<string[]>([]);
+  const [present, setPresent] = useState<Set<string> | null>(null);
+  const [view, setView] = useState<string[]>([]);
+  const [expand, setExpand] = useState(false);
+  const [engine, setEngine] = useState('');
+  // Follow: the toggle lives in the header; positions go straight to the list (no state per frame)
+  const [follow, setFollow] = useState(() => { try { return localStorage.getItem('tr.follow') === '1'; } catch { return false; } });
+  const gameTargets = useRef<Record<string, string[]>>({});
+  const [targetsVer, setTargetsVer] = useState(0);
+  const posSubs = useRef(new Set<(h: number, t: (string | number)[]) => void>());
+  const [found, setFound] = useState<{ u?: string; card: string[]; n: number } | null>(null);
+  const [dayOn, setDayOn] = useState(() => { try { return localStorage.getItem('tr.day') === '1'; } catch { return false; } });
+  const [inlineReq, setInlineReq] = useState<{ u: string; n: number } | null>(null);
 
   // Rotating a tablet across the breakpoint: wide has no Game tab, phones have no side panel.
   useEffect(() => {
@@ -92,7 +176,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const refreshTimer = useRef<number | undefined>(undefined);
 
   useLayoutEffect(() => {
-    const upd = () => setTop(headerBottom());
+    const upd = () => { setTop(headerBottom()); setVw(window.innerWidth); };
     upd();
     window.addEventListener('resize', upd);
     return () => window.removeEventListener('resize', upd);
@@ -206,9 +290,135 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     return () => { window.clearInterval(iv); document.removeEventListener('visibilitychange', onHide); flushSeen(); };
   }, [flushSeen]);
 
-  const units = useMemo(() => source?.units ?? [], [source]);
+  // P toggles picking, Esc leaves it (only while the focus is in the desk, not the game).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('input,textarea,select,[contenteditable="true"],[role="textbox"]')) return;
+      if (e.key === 'Escape') setPicking(false);
+      else if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey) setPicking((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Drag the divider; the width is remembered, double click returns to auto.
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const move = (e: MouseEvent) => setPanelW(Math.round(Math.min(window.innerWidth * 0.7, Math.max(360, window.innerWidth - e.clientX))));
+    const up = () => setDragging(false);
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+  }, [dragging]);
+  useEffect(() => {
+    if (dragging) return;
+    try { if (panelW) localStorage.setItem(LS_PANEL_W, String(panelW)); else localStorage.removeItem(LS_PANEL_W); } catch { /* storage off */ }
+  }, [dragging, panelW]);
+
+  // The phone layout (static keeps scrolling its pages).
+  const mShell = !wide && !!st && st.project.kind !== 'static';
+  // Full screen on a phone: the game alone on the whole screen – the Fullscreen API where there is one
+  // (not on an iPhone), the site and desk chrome hidden either way. The picker and the line sheet stay.
+  const immersed = mShell && immersive;
+  // Chrome on Android shrinks a fullscreen page by more than the keyboard: a black strip under the
+  // sheet, outside the page, where nothing can be drawn. So fullscreen is left while a line is open and
+  // taken back when the sheet closes; the immersive layout stays all along.
+  const paused = useRef(false);
+  useEffect(() => {
+    if (!immersed) return;
+    if (sheet && document.fullscreenElement) { paused.current = true; document.exitFullscreen().catch(() => {}); }
+    else if (!sheet && paused.current) {
+      paused.current = false;
+      // the closing tap still counts; the back gesture is no tap: refused – the immersive layout goes too,
+      // so the corner button reads "enter" again and one tap brings fullscreen back
+      document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => setImmersive(false));
+    }
+  }, [sheet, immersed]);
+  useEffect(() => {
+    if (!immersed) return undefined;
+    // the system back gesture / Esc leaves fullscreen: leave the immersive layout with it
+    const onChange = () => { if (!document.fullscreenElement && !paused.current) setImmersive(false); };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    };
+  }, [immersed]);
+  const enterFull = () => {
+    setImmersive(true);
+    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+  };
+  const exitFull = () => {
+    setImmersive(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  };
+  // Phones: lines open in the sheet from the list too; the sheet keeps to the part of the screen the
+  // keyboard leaves (viewport.ts)
+  const phoneSheet = !wide;
+  const area = useVisibleArea(phoneSheet && !!sheet);
+  // iPhone pans the page up for the keyboard even with scrolling off, and may leave it there
+  useEffect(() => { if (!area.kb && bleed && window.scrollY) window.scrollTo(0, 0); }, [area.kb]); // eslint-disable-line react-hooks/exhaustive-deps
+  // System Back closes the sheet / the ⋯ menu / the rules instead of leaving the desk with the typed
+  // edit (the chat drawer's ladder: a manual close leaves its history entry, the next layer reuses it)
+  const layer = mShell && (!!sheet || menu || help);
+  useEffect(() => {
+    if (!layer) return undefined;
+    if (!window.history.state?.trLayer) window.history.pushState({ ...window.history.state, trLayer: true }, '');
+    const onPop = () => { setSheet(null); setMenu(false); setHelp(false); };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [layer]);
+  // The desk is a fixed layer under the site header, the page itself never scrolls.
+  const bleed = (wide || mShell) && !!st && st.project.kind !== 'static';
+  useEffect(() => {
+    if (!bleed) return undefined;
+    const h = document.documentElement;
+    const prev = h.style.overflow;
+    h.style.overflow = 'hidden';
+    window.scrollTo(0, 0);
+    return () => { h.style.overflow = prev; };
+  }, [bleed]);
+
+
+  // Once the game has walked its texts, the lines follow that order
+  const [walk, setWalk] = useState<Map<string, number> | null>(null);
+  const onOrder = useCallback((keys: string[]) => setWalk(keys.length ? new Map(keys.map((k, i) => [k, i])) : null), []);
+  const units = useMemo(() => {
+    const us = source?.units ?? [];
+    return walk ? inGameOrder(us, walk) : us;
+  }, [source, walk]);
   const unitById = useMemo(() => new Map(units.map((u) => [u.u, u])), [units]);
   const k2u = useMemo(() => keyToUnit(units), [units]);
+
+  // What is in the game now / on screen: shim keys → lines.
+  const onPresent = useCallback((keys: string[]) => {
+    const s2 = new Set<string>();
+    for (const k of keys) { const u = k2u.get(k); if (u) s2.add(u); }
+    setPresent(s2);
+  }, [k2u]);
+  // A shared text (one line for many places) sits in the list where it first occurs: only the place
+  // that IS the line's own key (u = its first key) stands for it on screen.
+  const onView = useCallback((keys: string[]) => {
+    const out: string[] = [];
+    for (const k of keys) if (k2u.get(k) === k && !out.includes(k)) out.push(k);
+    setView(out);
+  }, [k2u]);
+  const onTargets = useCallback((m: Record<string, string[]>) => { gameTargets.current = m; setTargetsVer((v) => v + 1); }, []);
+  const onPos = useCallback((h: number, tt: (string | number)[]) => { posSubs.current.forEach((fn) => fn(h, tt)); }, []);
+  const onGamePos = useCallback((fn: (h: number, tt: (string | number)[]) => void) => {
+    posSubs.current.add(fn);
+    return () => { posSubs.current.delete(fn); };
+  }, []);
+  useEffect(() => { if (!follow) setView([]); }, [follow]);
+  const toggleFollow = () => setFollow((v) => { try { localStorage.setItem('tr.follow', v ? '0' : '1'); } catch { /* storage off */ } return !v; });
+  const onExpanded = useCallback((on: boolean, rows: number, cards: number) => {
+    if (!on) return;
+    const what = [
+      rows ? t(rows === 1 ? '1 hidden row' : `${rows} hidden rows`, `숨은 행 ${rows}개`) : '',
+      cards ? t(cards === 1 ? '1 hidden card' : `${cards} hidden cards`, `숨은 카드 ${cards}개`) : '',
+    ].filter(Boolean).join(t(' and ', ', '));
+    setToastMsg({ msg: what ? t(`Showing the whole game: ${what} opened.`, `게임 전체 보기: ${what}를 열었어요.`) : t('Showing the whole game.', '게임 전체 보기.'), sev: 'info' });
+  }, [t]);
 
   const markSeen = useCallback((us: string[]) => {
     let n = 0;
@@ -223,21 +433,6 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   }, [units, markSeen]);
 
   // ---- selection ----
-  const openUnit = useCallback((u: string | null) => {
-    setUnit(u);
-    if (u && tab === 'game') setTab('lines');
-  }, [tab]);
-  const onPick = useCallback((keys: string[], _text: string, img: string) => {
-    const u = keys.map((k) => k2u.get(k)).find(Boolean);
-    if (u) {
-      setLastPick({ u, img });
-      if (wide) setUnit(u); else setSheet(u);
-    } else setToastMsg({ msg: t('No translatable text there – try clicking right on the words.', '번역할 글자를 찾지 못했어요. 글자 위를 정확히 클릭해 보세요.'), sev: 'info' });
-  }, [k2u, wide, t]);
-  const pickPara = useCallback((key: string) => {
-    if (unitById.has(key)) { if (wide) setUnit(key); else setSheet(key); }
-  }, [unitById, wide]);
-
   const showInGame = useCallback((u: string) => {
     const un = unitById.get(u);
     if (!un) return;
@@ -251,6 +446,51 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     }
   }, [unitById, st, wide]);
 
+  const pointAt = useCallback((u: string) => {
+    if (!wide) return;
+    if (present && !present.has(u)) {
+      setToastMsg({ msg: t('This line is not on the game page now (hidden row or behind a choice).', '이 줄은 지금 게임 페이지에 없어요 (숨은 행이거나 선택지 뒤).'), sev: 'info' });
+      tourSignal('whole');
+    } else showInGame(u);
+  }, [wide, showInGame, present, t]);
+  const openUnit = useCallback((u: string | null, from?: 'list') => {
+    if (u && phoneSheet) { setSheet(u); return; } // on a phone every line opens in the sheet
+    setUnit(u);
+    if (u && tab === 'game') setTab('lines');
+    if (u && from === 'list') pointAt(u);
+  }, [tab, pointAt, phoneSheet]);
+  // A pick unfolds its line right in the list (wide) or opens it in the sheet (phones).
+  const onPick = useCallback((keys: string[], _text: string, img: string) => {
+    const u = keys.map((k) => k2u.get(k)).find(Boolean);
+    if (u) {
+      setLastPick({ u, img });
+      if (img) tourSignal('picture');
+      if (wide) { setUnit(null); setTab('lines'); setInlineReq((r) => ({ u, n: (r?.n ?? 0) + 1 })); }
+      else setSheet(u);
+      setPicking(false); // picked: back to playing
+    } else setToastMsg({ msg: mShell ? t('No translatable text there – tap right on the words.', '번역할 글자를 찾지 못했어요. 글자 위를 정확히 탭해 보세요.') : t('No translatable text there – try clicking right on the words.', '번역할 글자를 찾지 못했어요. 글자 위를 정확히 클릭해 보세요.'), sev: 'info' });
+  }, [k2u, wide, t, mShell]);
+  // A click in the game while playing marks its lines in the list (when the list is in view)
+  const gameClicks = useRef(0);
+  const onClicked = useCallback((keys: string[], target: string[]) => {
+    if (!wide || tab !== 'lines' || unit) return;
+    if (++gameClicks.current === 5 && !follow) tourSignal('follow'); // playing with the list open
+    const u = keys.map((k) => k2u.get(k)).find(Boolean);
+    const card = Array.from(new Set(target.map((k) => k2u.get(k)).filter((x): x is string => !!x)));
+    if (u || card.length) setFound((f) => ({ u, card, n: (f?.n ?? 0) + 1 }));
+  }, [wide, tab, unit, k2u, follow]);
+  const onLost = useCallback(() => {
+    setToastMsg({
+      msg: t('This line is not on the game screen right now – it may be on another page or behind a choice.', '이 줄은 지금 게임 화면에 없어요. 다른 페이지나 선택지 뒤에 있을 수 있어요.'), sev: 'info',
+    });
+    tourSignal('whole');
+  }, [t]);
+  // open wishes are pinned on top of Discussion: their tip comes with that tab
+  useEffect(() => { if (tab === 'wall') tourSignal('wishes'); else if (tab === 'glossary' || tab === 'progress') tourSignal(tab); }, [tab]);
+  const pickPara = useCallback((key: string) => {
+    if (unitById.has(key)) { if (wide) setUnit(key); else setSheet(key); }
+  }, [unitById, wide]);
+
   const current = useCallback((u: string) => overrides[u] ?? base[u] ?? '', [overrides, base]);
 
   const desk: Desk | null = useMemo(() => {
@@ -263,6 +503,14 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       current, isEdited: (u) => u in overrides, stat: (u) => st.units[u] ?? {},
       seen: seen.current, glossary: st.glossary,
       openUnit, showInGame, refresh, feedTick,
+      listOrder: () => (listOrder.current.length ? listOrder.current : units.map((x) => x.u)),
+      setListOrder: (us) => { listOrder.current = us; },
+      present,
+      view: follow ? view : [],
+      follow, gameTargets: () => gameTargets.current, targetsVer, onGamePos,
+      found: wide ? found : null,
+      inlineReq: wide ? inlineReq : null,
+      pointAt,
       pickedImage: (u) => (lastPick?.u === u ? lastPick.img : ''),
       imageFixes,
       setImageFix: async (f) => {
@@ -270,11 +518,20 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
         setSt((s) => (s ? { ...s, image_fixes: r.image_fixes } : s));
         refresh();
       },
+      // marked by a trusted member (old marks), or the accepted edit is the original itself (voted)
+      kept: (u) => !!st.keep?.[u] || (u in overrides && overrides[u] === unitById.get(u)?.src),
+      setKeep: async (u, on) => {
+        const r = await trApi.keep(projectKey, u, on);
+        setSt((s) => (s ? { ...s, keep: r.keep } : s));
+        refresh();
+      },
       toast: (msg, sev = 'info') => setToastMsg({ msg, sev }),
+      openSheet: phoneSheet ? (u) => setSheet(u) : undefined,
     };
     // seenVersion: the seen Set mutates in place
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion, lastPick, imageFixes]);
+  }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion, lastPick, imageFixes, present, view,
+    follow, targetsVer, onGamePos, wide, found, inlineReq, pointAt, phoneSheet]);
 
   // The sheet's line panel: "back" closes the sheet, "show in game" closes it and points at the text.
   const sheetDesk: Desk | null = useMemo(() => desk && {
@@ -284,75 +541,143 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   }, [desk, showInGame]);
 
   // ---- render ----
+  // Errors and the loader centred in the screen under the site header, like the catalogue's game loader
   if (err) {
     return (
-      <Box sx={{ p: 2 }}>
-        <Alert severity="error" action={<Button component={RouterLink} to="/translate">{t('Back', '돌아가기')}</Button>}>{err}</Alert>
+      <Box sx={{ position: 'fixed', top: `${top}px`, left: 0, right: 0, bottom: 0, zIndex: 3, display: 'grid', placeItems: 'center', p: 2 }}>
+        <Stack spacing={1.5} alignItems="center" sx={{ maxWidth: 420, textAlign: 'center' }}>
+          <ErrorOutlineIcon color="error" sx={{ fontSize: 40 }} />
+          <Typography>{err}</Typography>
+          <Button variant="outlined" component={RouterLink} to={deskPath} sx={{ textTransform: 'none' }}>{t('All games', '모든 게임')}</Button>
+        </Stack>
       </Box>
     );
   }
-  if (!desk || !st) return <Box sx={{ p: 3 }}><CircularProgress /></Box>;
+  if (!desk || !st) {
+    return <Box sx={{ position: 'fixed', top: `${top}px`, left: 0, right: 0, bottom: 0, zIndex: 3, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>;
+  }
 
   const p = st.project;
   const isStatic = p.kind === 'static';
   const left = deadlineLeft(p.deadline);
+  const late = left === 'time is up';
   const panelH = `calc(100dvh - ${top}px)`;
+  // The side panel: never narrower than 480, grows gently on big screens; dragging overrides
+  const panelWidth = panelW || Math.round(Math.min(620, Math.max(480, vw * 0.26)));
+  const signs = st.progress.signoffs.length;
+  const need = st.progress.need_signoffs;
 
-  const tabs: [TabId, string][] = [
+  const tabs: [TabId, string, number?][] = [
     ...(wide ? [] : [['game', t('Game', '게임')] as [TabId, string]]),
     ['lines', t('Lines', '줄')],
-    ['quick', t('Quick fix', '빠른 수정')],
-    ['wall', t('Wall', '게시판')],
-    ['wishes', t('Wishes', '요청')],
+    ['wall', t('Discussion', '토론'), st.progress.open],
     ['glossary', t('Glossary', '용어집')],
     ['progress', t('Progress', '진행')],
-    ['chat', t('Chat', '채팅')],
   ];
+  const tabLabel = (label: string, n?: number) => (!n ? label : (
+    <Stack direction="row" spacing={0.5} alignItems="center" component="span">
+      <span>{label}</span>
+      <Box component="span" sx={{ px: 0.6, minWidth: 18, borderRadius: 2, bgcolor: 'warning.main', color: 'warning.contrastText', fontSize: 11, lineHeight: '17px', fontWeight: 700 }}>{n}</Box>
+    </Stack>
+  ));
+  // The tabs share the bar evenly (bigger targets); a label never shrinks below its width, so a narrow
+  // panel scrolls the bar instead of clipping
+  const tabSx = { minHeight: 40, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { minHeight: 40, py: 0, px: 1.25, flex: '1 1 0', minWidth: 'max-content', textTransform: 'none', fontSize: 14 } };
 
-  const panel = unit ? <UnitPanel key={unit} u={unit} /> : (
+  const tabPanel = (
     <>
       {tab === 'lines' && <LinesPanel />}
-      {tab === 'quick' && <QuickFixPanel />}
       {tab === 'wall' && <WallPanel />}
-      {tab === 'wishes' && <WallPanel initialFilter="wish" />}
       {tab === 'glossary' && <GlossaryPanel />}
       {tab === 'progress' && <><ProgressPanel />{st.role === 'coordinator' && <CoordinatorBox />}</>}
-      {tab === 'chat' && <ChatTab />}
+    </>
+  );
+  // Wide: the tab stays mounted (and keeps its filter and scroll) under the open line.
+  const panel = wide ? (
+    <Box sx={{ position: 'relative', flex: 1, minHeight: 0 }}>
+      <Box sx={{ position: 'absolute', inset: 0, overflow: 'auto', visibility: unit ? 'hidden' : 'visible' }}>{tabPanel}</Box>
+      {unit && <Box sx={{ position: 'absolute', inset: 0, overflow: 'auto', bgcolor: 'background.default' }}><UnitPanel key={unit} u={unit} /></Box>}
+    </Box>
+  ) : unit ? <UnitPanel key={unit} u={unit} /> : tabPanel;
+
+  const sign = async (on: boolean) => {
+    try {
+      await trApi.signoff(projectKey, on);
+      setToastMsg({ msg: on ? t('Thank you! Signed.', '고마워요! 서명했어요.') : t('Sign-off withdrawn', '서명을 취소했어요'), sev: 'success' });
+      refresh();
+    } catch (e) {
+      setToastMsg({ msg: e instanceof ApiError ? e.message : String(e), sev: 'error' });
+    }
+  };
+
+  const langToggle = !isStatic && (
+    <Tooltip title={t('Language in the game', '게임 속 언어')} placement="bottom-start">
+      <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)} sx={{ '& .MuiToggleButton-root': { textTransform: 'none' } }}>
+        <ToggleButton value="dst" sx={{ py: 0.25 }}>{LANG_LABEL[p.dst_lang] ?? p.dst_lang}</ToggleButton>
+        <ToggleButton value="src" sx={{ py: 0.25 }}>{LANG_LABEL[p.src_lang] ?? p.src_lang}</ToggleButton>
+        <ToggleButton value="both" sx={{ py: 0.25 }}>{t('Both', '둘 다')}</ToggleButton>
+      </ToggleButtonGroup>
+    </Tooltip>
+  );
+  const pickButton = wide && (
+    <Tooltip title={picking
+      ? t('Picking: click any text in the game. Click here or press Esc to stop.', '선택 중: 게임에서 글자를 클릭하세요. 그만하려면 여기를 누르거나 Esc.')
+      : t('Turn on, then click a line in the game – it opens here to fix. Shortcut: P', '켜고 게임에서 문장을 클릭하면 여기서 고칠 수 있어요. 단축키: P')}>
+      <Button
+        size="small" color="warning" variant="outlined" startIcon={<PickIcon />} aria-pressed={picking} data-tour="pick"
+        onClick={() => setPicking((v) => !v)}
+        sx={{
+          textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', py: 0.25, borderWidth: 2, '&:hover': { borderWidth: 2 },
+          ...(picking ? { bgcolor: 'warning.main', color: 'warning.contrastText', '&:hover': { borderWidth: 2, bgcolor: 'warning.dark' } } : {}),
+        }}
+      >
+        {t('Fix a line', '문장 고치기')}
+      </Button>
+    </Tooltip>
+  );
+  const wholeButton = !isStatic && engine && engine !== 'dw5' && (
+    <Tooltip title={expand
+      ? t('Showing rows the game hides until you pick something. Click to play normally again.', '선택 전까지 숨겨진 행을 보여주는 중. 다시 누르면 평소대로.')
+      : t('Open every row the game hides behind requirements, so you can read and fix all of them. Your picks stay.', '조건 때문에 숨겨진 행을 모두 열어 전부 읽고 고칠 수 있어요. 선택은 그대로.')}>
+      <Button size="small" color="info" variant="outlined" startIcon={<UnfoldMoreIcon />} aria-pressed={expand} data-tour="whole" onClick={() => setExpand((v) => !v)}
+        sx={{ textTransform: 'none', whiteSpace: 'nowrap', py: 0.25, ...(expand ? { bgcolor: 'info.main', color: 'info.contrastText', '&:hover': { bgcolor: 'info.dark' } } : {}) }}>
+        {t('Whole game', '게임 전체')}
+      </Button>
+    </Tooltip>
+  );
+  const followButton = !isStatic && engine && (
+    <Tooltip title={follow
+      ? t('The list scrolls along with the game. Click to stop.', '목록이 게임을 따라 스크롤돼요. 그만하려면 클릭.')
+      : t('Scroll the game and the list scrolls along: the lines of what you see stay in view, marked blue.', '게임을 스크롤하면 목록도 따라가요. 보이는 부분의 줄은 파란 표시.')}>
+      <Button size="small" color="info" variant="outlined" startIcon={<MoveDownIcon />} aria-pressed={follow} data-tour="follow" onClick={toggleFollow}
+        sx={{ textTransform: 'none', whiteSpace: 'nowrap', py: 0.25, ...(follow ? { bgcolor: 'info.main', color: 'info.contrastText', '&:hover': { bgcolor: 'info.dark' } } : {}) }}>
+        {t('Follow', '따라가기')}
+      </Button>
+    </Tooltip>
+  );
+  const gameIcons = !isStatic && (
+    <>
+      {wholeButton}
+      {followButton}
+      <Tooltip title={t('Restart the game', '게임 다시 시작')}><IconButton size="small" onClick={() => frame.current?.reload()}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
+      <Tooltip title={t('Original game in a new tab', '원본 게임 새 탭')}><IconButton size="small" component="a" href={p.play_url} target="_blank" rel="noopener"><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>
     </>
   );
 
   const gameToolbar = (
     <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1, py: 0.5, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
-      {!isStatic && (
-        <Tooltip title={t('Language in the game', '게임 속 언어')} placement="bottom-start">
-        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)}>
-          <ToggleButton value="dst" sx={{ py: 0.25 }}>{LANG_LABEL[p.dst_lang] ?? p.dst_lang}</ToggleButton>
-          <ToggleButton value="src" sx={{ py: 0.25 }}>{LANG_LABEL[p.src_lang] ?? p.src_lang}</ToggleButton>
-          <ToggleButton value="both" sx={{ py: 0.25 }}>{t('Both', '둘 다')}</ToggleButton>
-        </ToggleButtonGroup>
-        </Tooltip>
-      )}
-      {wide && <Tooltip title={t('Pick text: click a text in the game to open its line', '텍스트 선택: 게임에서 글자를 클릭하면 그 줄이 열립니다')}>
-        <ToggleButton size="small" value="pick" selected={picking} onChange={() => setPicking((v) => !v)} color="warning" sx={{ py: 0.25 }}>
-          <PickIcon fontSize="small" />&nbsp;{t('Pick text', '텍스트 선택')}
-        </ToggleButton>
-      </Tooltip>}
+      {pickButton}{langToggle}
       {!wide && picking && (
         <Typography variant="caption" color="warning.main" noWrap sx={{ minWidth: 0 }}>
           {t('Tap a line to fix it', '고칠 문장을 탭하세요')}
         </Typography>
       )}
       <Box sx={{ flex: 1 }} />
-      {!isStatic && (
-        <>
-          <Tooltip title={t('Restart the game', '게임 다시 시작')}><IconButton size="small" onClick={() => frame.current?.reload()}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
-          <Tooltip title={t('Original game in a new tab', '원본 게임 새 탭')}><IconButton size="small" component="a" href={p.play_url} target="_blank" rel="noopener"><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>
-        </>
-      )}
+      {gameIcons}
     </Stack>
   );
 
-  const game = isStatic ? (
+  const gameView = isStatic ? (
     <Box sx={{ p: 1 }}>
       <StaticViewer
         bundleKey={p.static_key}
@@ -373,36 +698,275 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       picking={picking}
       onPick={onPick}
       onSeen={onSeenKeys}
+      onLost={onLost}
+      onPresent={onPresent}
+      expand={expand}
+      onExpanded={onExpanded}
+      onEngine={setEngine}
+      follow={follow}
+      onView={onView}
+      onTargets={onTargets}
+      onPos={onPos}
+      onClicked={wide ? onClicked : undefined}
+      onOrder={onOrder}
       images={frameImages}
     />
+  );
+  // While picking, an orange frame sits over the game (clicks go through).
+  const game = wide && !isStatic ? (
+    <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      {gameView}
+      {picking && <Box sx={{ position: 'absolute', inset: 0, border: 3, borderColor: 'warning.main', pointerEvents: 'none', zIndex: 2 }} />}
+    </Box>
+  ) : gameView;
+
+  const signChip = (
+    <Tooltip title={t('Proofreaders who finished the game. Three and no disputes = ready to publish.', '끝까지 플레이한 검수자. 3명 + 논쟁 없음 = 게시 준비 완료.')}>
+      <Chip size="small" variant="outlined" color={signs >= need ? 'success' : 'default'} icon={<SignoffIcon sx={{ fontSize: 16 }} />}
+        label={t(`${signs} of ${need} sign-offs`, `서명 ${signs}/${need}`)} onClick={() => { setUnit(null); setTab('progress'); }} />
+    </Tooltip>
+  );
+  // On laptop widths the title row holds the game controls too, so the right side gets short labels
+  // (full ones in the tooltips) and never wraps onto a second line.
+  const tight = wide && vw < 1800;
+  const deadline = left && (
+    <Tooltip title={late ? t('The week is over, but edits stay open until the coordinator closes the game.', '이번 주는 끝났지만 코디네이터가 닫을 때까지 수정할 수 있어요.') : t('Time left in this week’s round', '이번 주 남은 시간')}>
+      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: late ? 'warning.light' : 'text.secondary' }}>
+        <DeadlineIcon sx={{ fontSize: 16 }} />
+        <Typography variant="caption" noWrap>{late ? (tight ? t('Still open', '수정 가능') : t('Deadline passed · still open', '마감 지남 · 수정 가능')) : t(`${left} left`, `${left} 남음`)}</Typography>
+      </Stack>
+    </Tooltip>
+  );
+  const signButton = st.can_write && (st.my_signed ? (
+    <Tooltip title={t('You signed off. Click to withdraw.', '서명했어요. 클릭하면 취소됩니다.')}>
+      <Button size="small" color="success" variant="outlined" startIcon={<SignoffIcon />} onClick={() => sign(false)} data-tour="signoff" sx={{ textTransform: 'none', py: 0.25, whiteSpace: 'nowrap' }}>
+        {t('Signed off', '서명함')}
+      </Button>
+    </Tooltip>
+  ) : (
+    <Tooltip title={t('Played the game through (as many routes as you could)? Sign off: three sign-offs make the translation ready.', '게임을 끝까지 해 봤나요? 서명 3개면 번역이 완료됩니다.')}>
+      <Button size="small" color="success" variant="contained" startIcon={<SignoffIcon />} onClick={() => sign(true)} data-tour="signoff" sx={{ textTransform: 'none', py: 0.25, whiteSpace: 'nowrap' }}>
+        {t('Finished the game', '게임을 끝냈어요')}
+      </Button>
+    </Tooltip>
+  ));
+  const day = dayOn;
+  const dayButton = (
+    <Tooltip title={day ? t('Night mode: dark interface', '야간 모드: 어두운 화면') : t('Day mode: light interface (also for games with dark text colours)', '주간 모드: 밝은 화면 (글자색이 어두운 게임에도)')}>
+      <IconButton size="small" aria-pressed={day}
+        onClick={() => setDayOn((v) => { try { localStorage.setItem('tr.day', v ? '0' : '1'); } catch { /* storage off */ } return !v; })}>
+        {day ? <DarkModeOutlinedIcon fontSize="small" /> : <LightModeOutlinedIcon fontSize="small" />}
+      </IconButton>
+    </Tooltip>
+  );
+  const helpButton = tight ? (
+    <Tooltip title={t('How it works', '이용 방법')}>
+      <IconButton size="small" onClick={() => setHelp(true)} data-tour="help"><HelpOutlineIcon fontSize="small" /></IconButton>
+    </Tooltip>
+  ) : (
+    <Button size="small" color="inherit" startIcon={<HelpOutlineIcon />} onClick={() => setHelp(true)} data-tour="help" sx={{ textTransform: 'none', py: 0.25, whiteSpace: 'nowrap' }}>
+      {wide ? t('Help', '도움말') : t('How it works', '이용 방법')}
+    </Button>
+  );
+
+  // color: texts without their own colour follow the desk's theme, not the site body (day mode)
+  // immersed: over the site header (AppBar 1100), under the line sheet (Drawer 1200)
+  const rootSx = bleed
+    ? { position: 'fixed', top: immersed ? 0 : `${top}px`, left: 0, right: 0, bottom: 0, zIndex: immersed ? 1150 : 3, bgcolor: 'background.default', color: 'text.primary', display: 'flex', flexDirection: 'column' } as const
+    : { display: 'flex', flexDirection: 'column', color: 'text.primary', minHeight: panelH } as const;
+
+  const sidePanel = (
+    <>
+      <Tabs value={tab} onChange={(_, v) => { setUnit(null); setTab(v); }} variant="scrollable" scrollButtons="auto" sx={tabSx}>
+        {tabs.map(([id, label, n]) => <Tab key={id} value={id} label={tabLabel(label, n)} onClick={() => setUnit(null)} data-tour={`tab-${id}`} />)}
+      </Tabs>
+      {panel}
+    </>
+  );
+
+  const phoneHelp = !wide;
+  // Phones: a picked line opens in a sheet over the game; save or swipe it down and play on.
+  const sheetDrawer = (
+    <Drawer
+      anchor="bottom" open={!!sheet} onClose={() => setSheet(null)}
+      // the panel scrolls its middle itself, so its footer stays right above the keyboard; with the
+      // keyboard up the sheet sits right on it: no home-indicator padding, all the height left
+      PaperProps={{ sx: {
+        bottom: `${area.bottom}px`, maxHeight: `${Math.round(area.kb ? area.h - 8 : area.h * 0.88)}px`,
+        overflow: 'hidden', borderTopLeftRadius: 12, borderTopRightRadius: 12, pb: area.kb ? 0 : 'env(safe-area-inset-bottom)',
+      } }}
+    >
+      <Box sx={{ position: 'sticky', top: 0, zIndex: 1, display: 'flex', justifyContent: 'center', bgcolor: 'background.paper', pt: 0.75 }}>
+        <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'divider' }} />
+      </Box>
+      {lab('mKbDebug') && <KbReadout area={area} />}
+      {sheet && sheetDesk && (
+        <DeskContext.Provider value={sheetDesk}>
+          <UnitPanel key={sheet} u={sheet} compact onDone={() => setSheet(null)} keyboard={area.kb} />
+        </DeskContext.Provider>
+      )}
+    </Drawer>
+  );
+
+  // ---- the phone layout ----
+  // CYOA Engine v5 has a point bar of its own with the companion's dice inside: stand above the bar
+  const lift = engine === 'dw5' ? 62 : 0;
+  const navItems: [TabId, string, SvgIconComponent, number?][] = [
+    ['game', t('Game', '게임'), SportsEsportsOutlinedIcon],
+    ['lines', t('Lines', '줄'), FormatListBulletedIcon],
+    ['wall', t('Discussion', '토론'), ForumOutlinedIcon, st.progress.open],
+    ['glossary', t('Glossary', '용어집'), MenuBookOutlinedIcon],
+    ['progress', t('Progress', '진행'), SignoffIcon],
+  ];
+  const phoneTop = (
+    <Stack direction="row" alignItems="center" spacing={0.5}
+      sx={{ pl: 0.5, pr: 0.25, minHeight: 44, flexShrink: 0, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+      <IconButton size="small" component={RouterLink} to={deskPath} aria-label={t('All games', '모든 게임')}><ArrowBackIcon fontSize="small" /></IconButton>
+      <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1, minWidth: 0 }} noWrap title={p.title}>{p.title}</Typography>
+      <Chip size="small" label={`${LANG_LABEL[p.src_lang] ?? p.src_lang} → ${LANG_LABEL[p.dst_lang] ?? p.dst_lang}`} />
+      {p.status !== 'active' && <Chip size="small" color="warning" label={p.status} />}
+      <IconButton aria-label={t('Menu', '메뉴')} onClick={() => setMenu(true)} data-tour="menu"><MoreVertIcon /></IconButton>
+    </Stack>
+  );
+  const closeMenu = () => setMenu(false);
+  const phoneMenu = (
+    <Drawer anchor="bottom" open={menu} onClose={closeMenu}
+      PaperProps={{ sx: { maxHeight: '85dvh', borderTopLeftRadius: 12, borderTopRightRadius: 12, pb: 'env(safe-area-inset-bottom)' } }}>
+      <Box sx={{ px: 2, pt: 0.75, pb: 2 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1 }}><Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'divider' }} /></Box>
+        <Typography variant="overline" color="text.secondary">{t('Game', '게임')}</Typography>
+        <Stack spacing={1.25} sx={{ mb: 2 }}>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography variant="body2" sx={{ flex: 1 }}>{t('Text in the game', '게임 속 언어')}</Typography>
+            {langToggle}
+          </Stack>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            {wholeButton && <Box onClick={closeMenu}>{wholeButton}</Box>}
+            <Button size="small" color="inherit" startIcon={<RefreshIcon />} onClick={() => { frame.current?.reload(); closeMenu(); }} sx={{ textTransform: 'none' }}>
+              {t('Restart', '다시 시작')}
+            </Button>
+            <Button size="small" color="inherit" startIcon={<OpenInNewIcon />} component="a" href={p.play_url} target="_blank" rel="noopener" sx={{ textTransform: 'none' }}>
+              {t('Original game', '원본 게임')}
+            </Button>
+          </Stack>
+        </Stack>
+        <Typography variant="overline" color="text.secondary">{t('This translation', '이 번역')}</Typography>
+        <Stack spacing={1} alignItems="flex-start" sx={{ mb: 2 }}>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Box onClick={closeMenu}>{signChip}</Box>
+            {deadline}
+          </Stack>
+          {signButton}
+        </Stack>
+        <Typography variant="overline" color="text.secondary">{t('Desk', '데스크')}</Typography>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Button size="small" color="inherit" startIcon={<HelpOutlineIcon />} onClick={() => { setHelp(true); closeMenu(); }} sx={{ textTransform: 'none' }}>
+            {t('How it works', '이용 방법')}
+          </Button>
+          {dayButton}
+          <UiToggle ui={ui} setUi={setUi} />
+        </Stack>
+      </Box>
+    </Drawer>
+  );
+  const phoneBody = (
+    <>
+      <Box sx={{ position: 'relative', flex: 1, minHeight: 0 }}>
+        {/* The game stays mounted while other tabs are open: switching back keeps its state. */}
+        <Box sx={{ position: 'absolute', inset: 0, display: tab === 'game' ? 'flex' : 'none', flexDirection: 'column' }}>
+          {gameView}
+          {picking && (
+            <>
+              <Box sx={{ position: 'absolute', inset: 0, border: 3, borderColor: 'primary.main', pointerEvents: 'none', zIndex: 2 }} />
+              <Box sx={{ position: 'absolute', top: 12, left: 12, right: 12, display: 'flex', justifyContent: 'center', zIndex: 3, pointerEvents: 'none' }}>
+                <Typography component="span" variant="body2"
+                  sx={{ display: 'inline-block', px: 1.5, py: 0.75, borderRadius: 5, fontWeight: 700, bgcolor: 'primary.main', color: '#fff', boxShadow: 3, textAlign: 'center' }}>
+                  {t('Tap the text you want to fix', '고칠 문장을 탭하세요')}
+                </Typography>
+              </Box>
+            </>
+          )}
+          {engine && (
+            // right of the companion's dice (left 14, 40px, radius 8): the translator's tools side by side
+            // (it may cover an engine button there – the cheat menu repeats those); shown once the shim
+            // answered (picking needs it)
+            <ButtonBase onClick={() => setPicking((v) => !v)} data-tour="pick"
+              aria-label={picking ? t('Stop picking', '선택 그만') : t('Fix a line', '문장 고치기')}
+              sx={{
+                position: 'absolute', left: lift ? 14 : 62, bottom: 10 + lift, zIndex: 3, width: 40, height: 40, borderRadius: '8px', color: '#fff',
+                bgcolor: picking ? 'primary.main' : PICK_BG, boxShadow: '0 2px 10px rgba(0,0,0,.5)', '&:active': { transform: 'scale(.94)' },
+              }}>
+              {picking ? <CloseIcon /> : <PickIcon />}
+            </ButtonBase>
+          )}
+          {/* bottom-right like the catalogue's; coloured like the companion's own fullscreen button,
+              neutral while on */}
+          <ButtonBase onClick={immersed ? exitFull : enterFull} data-tour="full"
+            aria-label={immersed ? t('Exit full screen', '전체 화면 끝내기') : t('Full screen', '전체 화면')}
+            sx={{
+              position: 'absolute', right: 14, bottom: 10 + lift, zIndex: 3, width: 40, height: 40, borderRadius: '8px', color: '#fff',
+              bgcolor: immersed ? 'rgba(0,0,0,.55)' : PICK_BG, boxShadow: '0 2px 10px rgba(0,0,0,.5)', '&:active': { transform: 'scale(.94)' },
+            }}>
+            {immersed ? <FullscreenExitIcon /> : <FullscreenIcon />}
+          </ButtonBase>
+        </Box>
+        {tab !== 'game' && <Box sx={{ position: 'absolute', inset: 0, overflow: 'auto' }}>{panel}</Box>}
+      </Box>
+      {!immersed && <BottomNavigation showLabels value={tab}
+        onChange={(_, v: TabId) => { setUnit(null); setPicking(false); setTab(v); }}
+        sx={{
+          flexShrink: 0, height: 'calc(56px + env(safe-area-inset-bottom))', pb: 'env(safe-area-inset-bottom)',
+          borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper',
+          '& .MuiBottomNavigationAction-root': { minWidth: 0, px: 0.25 },
+          '& .MuiBottomNavigationAction-label, & .MuiBottomNavigationAction-label.Mui-selected': { fontSize: 11 },
+        }}>
+        {navItems.map(([id, label, Icon, n]) => (
+          <BottomNavigationAction key={id} value={id} label={label} data-tour={`tab-${id}`}
+            icon={n ? <Badge badgeContent={n} color="warning" max={99}><Icon /></Badge> : <Icon />} />
+        ))}
+      </BottomNavigation>}
+      {sheetDrawer}
+      {phoneMenu}
+    </>
   );
 
   return (
     <DeskContext.Provider value={desk}>
+      <ThemeProvider theme={day ? dayTheme : sameTheme}>
       {/* ICC on wide screens: the desk fits the viewport exactly, so nothing scrolls the page itself
           (focusing the editor used to push the title bar off-screen). Static scrolls the page. */}
-      <Box sx={{ display: 'flex', flexDirection: 'column', ...(wide && !isStatic ? { height: panelH, overflow: 'hidden' } : { minHeight: panelH }) }}>
+      <Box sx={rootSx}>
         {/* ---- top bar ---- */}
+        {mShell ? (immersed ? null : phoneTop) : (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1, py: 0.5, borderBottom: 1, borderColor: 'divider', flexWrap: 'wrap', rowGap: 0.5 }}>
-          <IconButton size="small" component={RouterLink} to="/translate"><ArrowBackIcon fontSize="small" /></IconButton>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>{p.title}</Typography>
+          <IconButton size="small" component={RouterLink} to={deskPath}><ArrowBackIcon fontSize="small" /></IconButton>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, ...(wide ? { maxWidth: '14vw' } : {}) }} noWrap title={p.title}>{p.title}</Typography>
           <Chip size="small" label={`${LANG_LABEL[p.src_lang] ?? p.src_lang} → ${LANG_LABEL[p.dst_lang] ?? p.dst_lang}`} />
           {p.status !== 'active' && <Chip size="small" color="warning" label={p.status} />}
-          <Chip size="small" variant="outlined" icon={<SignoffIcon sx={{ fontSize: 16 }} />} label={`${st.progress.signoffs.length}/${st.progress.need_signoffs}`} onClick={() => { setUnit(null); setTab('progress'); }} />
-          {left && <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: 'text.secondary' }}><DeadlineIcon sx={{ fontSize: 14 }} /><Typography variant="caption">{left}</Typography></Stack>}
-          <Box sx={{ flex: 1 }} />
-          {p.chat && (
-            <Tooltip title={t('Game chat room', '게임 채팅방')}>
-              <IconButton size="small" component={RouterLink} to={`/chat/t/${p.chat}`} target="_blank"><ForumOutlinedIcon fontSize="small" /></IconButton>
-            </Tooltip>
+          {wide && (
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ pl: 1, ml: 0.5, borderLeft: 1, borderColor: 'divider' }}>
+              {pickButton}{langToggle}
+              {gameIcons}
+            </Stack>
           )}
-          <IconButton size="small" onClick={() => setHelp(true)}><HelpOutlineIcon fontSize="small" /></IconButton>
-          <UiToggle ui={ui} setUi={setUi} />
+          <Box sx={{ flex: 1 }} />
+          {signChip}
+          {signButton}
+          {deadline}
+          {helpButton}
+          {dayButton}
+          <UiToggle ui={ui} setUi={setUi} short={tight} />
         </Stack>
+        )}
         {!st.can_write && (
-          <Alert severity="info" sx={{ borderRadius: 0, py: 0 }}>
+          <Alert severity="info" sx={{ borderRadius: 0, py: 0 }}
+            action={st.role === 'guest' ? (
+              <Button size="small" color="inherit" variant="outlined" onClick={() => (labSignIn ? labSignIn() : window.location.assign('/login'))} sx={{ py: 0 }} data-tour="signin">
+                {t('Sign in', '로그인')}
+              </Button>
+            ) : undefined}>
             {st.role === 'guest'
-              ? t('Sign in (top right) to suggest fixes and vote. You can read and play without an account.', '수정 제안과 투표는 로그인 후 가능해요 (오른쪽 위). 읽고 플레이하는 것은 계정 없이도 됩니다.')
+              ? t('You can read and play without an account. Sign in to suggest fixes and vote.', '계정 없이도 읽고 플레이할 수 있어요. 수정 제안과 투표는 로그인 후 가능합니다.')
               : t('This game is closed for changes; you can still read and play.', '이 게임은 수정이 닫혔어요. 읽고 플레이하는 것은 가능합니다.')}
           </Alert>
         )}
@@ -410,21 +974,22 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
         {wide ? (
           <Box sx={{ display: 'flex', alignItems: isStatic ? 'flex-start' : 'stretch', ...(isStatic ? {} : { flex: 1, minHeight: 0 }) }}>
             <Box sx={{ flex: 1, minWidth: 0, ...(isStatic ? {} : { display: 'flex', flexDirection: 'column' }) }}>
-              <Box sx={isStatic ? { position: 'sticky', top, zIndex: 3 } : undefined}>{gameToolbar}</Box>
               {game}
             </Box>
-            <Box sx={{ width: { md: 420, lg: 480 }, flexShrink: 0, borderLeft: 1, borderColor: 'divider', display: 'flex', flexDirection: 'column', ...(isStatic ? { position: 'sticky', top, height: panelH } : {}) }}>
-              <Tabs value={unit ? false : tab} onChange={(_, v) => { setUnit(null); setTab(v); }} variant="scrollable" scrollButtons="auto" sx={{ minHeight: 36, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { minHeight: 36, py: 0, px: 1.25, minWidth: 0 } }}>
-                {tabs.map(([id, label]) => <Tab key={id} value={id} label={label} />)}
-              </Tabs>
-              <Box sx={{ flex: 1, overflow: 'auto' }}>{panel}</Box>
+            <Tooltip title={t('Drag to resize · double-click: auto width', '드래그로 너비 조절 · 더블클릭: 자동')} placement="left">
+              <Box onMouseDown={(e) => { e.preventDefault(); setDragging(true); }} onDoubleClick={() => setPanelW(0)}
+                sx={{ width: 6, flexShrink: 0, cursor: 'col-resize', bgcolor: dragging ? 'warning.main' : 'divider', transition: 'background-color .15s', '&:hover': { bgcolor: 'warning.dark' } }} />
+            </Tooltip>
+            <Box sx={{ width: panelWidth, flexShrink: 0, display: 'flex', flexDirection: 'column', ...(isStatic ? { position: 'sticky', top, height: panelH } : {}) }}>
+              <ThemeProvider theme={bigTypo}>{sidePanel}</ThemeProvider>
             </Box>
+            {dragging && <Box sx={{ position: 'fixed', inset: 0, zIndex: 2000, cursor: 'col-resize' }} />}
           </Box>
-        ) : (
+        ) : mShell ? phoneBody : (
           <>
             <Tabs value={unit && tab !== 'game' ? 'lines' : tab} onChange={(_, v) => { setUnit(null); setTab(v); }} variant="scrollable" scrollButtons="auto"
-              sx={{ minHeight: 36, borderBottom: 1, borderColor: 'divider', position: 'sticky', top, zIndex: 4, bgcolor: 'background.default', '& .MuiTab-root': { minHeight: 36, py: 0, px: 1.25, minWidth: 0 } }}>
-              {tabs.map(([id, label]) => <Tab key={id} value={id} label={label} />)}
+              sx={{ ...tabSx, position: 'sticky', top, zIndex: 4, bgcolor: 'background.default' }}>
+              {tabs.map(([id, label, n]) => <Tab key={id} value={id} label={tabLabel(label, n)} />)}
             </Tabs>
             {/* The game stays mounted while other tabs are open: switching back keeps its state. */}
             <Box sx={{ display: tab === 'game' ? 'flex' : 'none', flexDirection: 'column', ...(isStatic ? {} : { height: `calc(100dvh - ${top + 36}px)` }) }}>
@@ -441,69 +1006,44 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
                 <PickIcon />
               </Fab>
             )}
-            <Drawer
-              anchor="bottom" open={!!sheet} onClose={() => setSheet(null)}
-              PaperProps={{ sx: { maxHeight: '75dvh', borderTopLeftRadius: 12, borderTopRightRadius: 12 } }}
-            >
-              <Box sx={{ position: 'sticky', top: 0, zIndex: 1, display: 'flex', justifyContent: 'center', bgcolor: 'background.paper', pt: 0.75 }}>
-                <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'divider' }} />
-              </Box>
-              {sheet && sheetDesk && (
-                <DeskContext.Provider value={sheetDesk}>
-                  <UnitPanel key={sheet} u={sheet} compact onDone={() => setSheet(null)} />
-                </DeskContext.Provider>
-              )}
-            </Drawer>
+            {sheetDrawer}
           </>
         )}
       </Box>
 
-      <Dialog open={help} onClose={() => setHelp(false)} maxWidth="sm" fullWidth>
-        <DialogContent sx={{ p: 1 }}><HowItWorks /></DialogContent>
+      {/* On a phone the rules take the screen: the dialog margins ate a third of its width */}
+      <Dialog open={help} onClose={() => setHelp(false)} maxWidth="sm" fullWidth fullScreen={phoneHelp}>
+        {phoneHelp && (
+          <Stack direction="row" alignItems="center" sx={{ pl: 2, pr: 0.5, minHeight: 48, borderBottom: 1, borderColor: 'divider' }}>
+            <Typography variant="subtitle1" sx={{ flex: 1, fontWeight: 700 }}>{t('How it works', '이용 방법')}</Typography>
+            <IconButton aria-label={t('Close', '닫기')} onClick={() => setHelp(false)}><CloseIcon /></IconButton>
+          </Stack>
+        )}
+        <DialogContent sx={{ p: phoneHelp ? 0 : 1 }}>
+          <HowItWorks phone={phoneHelp} />
+          {!isStatic && (
+            <Box sx={{ px: 2, pb: 2, pt: 1 }}>
+              <Button size="small" variant="outlined" startIcon={<ReplayIcon />} onClick={() => { setHelp(false); setTourRun((n) => n + 1); }} sx={{ textTransform: 'none' }}>
+                {t('Show the tour again', '투어 다시 보기')}
+              </Button>
+            </Box>
+          )}
+        </DialogContent>
       </Dialog>
+      {!isStatic && (
+        <DeskTour st={st} wide={wide} ready={!!engine} tab={tab} toGame={() => setTab('game')} picking={picking} pick={lastPick}
+          sheet={!!sheet} covered={menu || help} immersed={immersed} hasWhole={!!wholeButton} replay={tourRun}
+          note={(msg) => setToastMsg({ msg, sev: 'info' })} />
+      )}
       <Snackbar
         open={!!toastMsg} autoHideDuration={4000} onClose={() => setToastMsg(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        sx={mShell ? { bottom: 'calc(64px + env(safe-area-inset-bottom))' } : undefined} // above the bottom tabs
       >
         {toastMsg ? <Alert severity={toastMsg.sev} onClose={() => setToastMsg(null)} variant="filled">{toastMsg.msg}</Alert> : undefined}
       </Snackbar>
+      </ThemeProvider>
     </DeskContext.Provider>
-  );
-}
-
-function ChatTab() {
-  const t = useT();
-  const d = useDesk();
-  const p = d.st.project;
-  return (
-    <Box sx={{ p: 1.5 }}>
-      <Typography variant="body2" sx={{ mb: 1.5 }}>
-        {t('Free talk about this game lives in its chat room: questions, style, "how do we translate this joke?". Line-by-line fixes go to Lines and the Wall, so they are not lost in the chat.',
-          '이 게임에 대한 자유로운 대화는 채팅방에서 해요: 질문, 문체, "이 농담은 어떻게 번역하죠?" 같은 것. 줄 단위 수정은 채팅에 묻히지 않도록 "줄"과 "게시판"에 남겨 주세요.')}
-      </Typography>
-      {p.chat ? (
-        <Button variant="contained" startIcon={<ForumOutlinedIcon />} component={RouterLink} to={`/chat/t/${p.chat}`} target="_blank">
-          {t('Open the game chat', '게임 채팅 열기')}
-        </Button>
-      ) : (
-        <Typography variant="body2" color="text.secondary">{t('No chat room for this game yet.', '아직 이 게임의 채팅방이 없어요.')}</Typography>
-      )}
-      {d.role === 'coordinator' && <ChatSlugEditor />}
-    </Box>
-  );
-}
-
-function ChatSlugEditor() {
-  const t = useT();
-  const d = useDesk();
-  const [slug, setSlug] = useState(d.st.project.chat);
-  return (
-    <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-      <TextField size="small" label={t('Chat thread slug (/chat/t/…)', '채팅 스레드 slug (/chat/t/…)')} value={slug} onChange={(e) => setSlug(e.target.value.replace(/^.*\/chat\/t\//, '').trim())} sx={{ flex: 1 }} />
-      <Button size="small" onClick={async () => {
-        try { await trApi.saveProject({ key: d.key, chat: slug }); d.refresh(); d.toast('saved', 'success'); } catch (e) { d.toast(String((e as Error).message), 'error'); }
-      }}>{t('Save', '저장')}</Button>
-    </Stack>
   );
 }
 

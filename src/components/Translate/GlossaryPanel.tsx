@@ -1,9 +1,11 @@
 // Glossary (terms, point names, ICC ids) + find/replace over the whole translation (trusted+).
+// On a phone the kind picker gets its own row, so Original and Translation fit.
 
 import { useContext, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, Divider, FormControlLabel, IconButton, MenuItem, Select, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, Checkbox, Chip, Divider, FormControlLabel, IconButton, MenuItem, Select, Stack, TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
+import type { Theme } from '@mui/material/styles';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { AuthContext } from '../../pocketbase/pocketbase';
@@ -17,6 +19,7 @@ type Draft = Partial<GlossaryEntry>;
 export default function GlossaryPanel() {
   const t = useT();
   const d = useDesk();
+  const stack = useMediaQuery((th: Theme) => th.breakpoints.down('sm'));
   const { user } = useContext(AuthContext);
   const [draft, setDraft] = useState<Draft>({ kind: 'term' });
   const [busy, setBusy] = useState(false);
@@ -91,8 +94,8 @@ export default function GlossaryPanel() {
         <Box sx={{ mt: 1.5, p: 1, border: 1, borderColor: 'divider', borderRadius: 1 }}>
           <Typography variant="subtitle2" sx={{ mb: 1 }}>{draft.id ? t('Edit entry', '항목 수정') : t('Add entry', '항목 추가')}</Typography>
           <Stack spacing={1}>
-            <Stack direction="row" spacing={1}>
-              <Select size="small" value={draft.kind ?? 'term'} onChange={(e) => setDraft({ ...draft, kind: e.target.value as GlossaryEntry['kind'] })} sx={{ minWidth: 110 }}>
+            <Stack direction="row" spacing={1} flexWrap={stack ? 'wrap' : undefined} useFlexGap={stack}>
+              <Select size="small" value={draft.kind ?? 'term'} onChange={(e) => setDraft({ ...draft, kind: e.target.value as GlossaryEntry['kind'] })} sx={{ minWidth: 110, ...(stack ? { flexBasis: '100%' } : {}) }}>
                 <MenuItem value="term">{t('term / name', '용어/이름')}</MenuItem>
                 <MenuItem value="point">{t('point name', '포인트 이름')}</MenuItem>
                 <MenuItem value="id">{t('choice id', '선택지 id')}</MenuItem>
@@ -100,7 +103,7 @@ export default function GlossaryPanel() {
               <TextField size="small" label={t('Original', '원문')} value={draft.src ?? ''} onChange={(e) => setDraft({ ...draft, src: e.target.value })} sx={{ flex: 1 }} />
               <TextField size="small" label={t('Translation', '번역')} value={draft.dst ?? ''} onChange={(e) => setDraft({ ...draft, dst: e.target.value })} sx={{ flex: 1 }} />
             </Stack>
-            <TextField size="small" label={t('Wrong variants in the translation (comma-separated)', '번역에 쓰인 잘못된 표기 (쉼표로 구분)')} value={draft.wrong ?? ''} onChange={(e) => setDraft({ ...draft, wrong: e.target.value })} />
+            <TextField size="small" label={stack ? t('Wrong variants, comma-separated', '잘못된 표기, 쉼표로 구분') : t('Wrong variants in the translation (comma-separated)', '번역에 쓰인 잘못된 표기 (쉼표로 구분)')} value={draft.wrong ?? ''} onChange={(e) => setDraft({ ...draft, wrong: e.target.value })} />
             <TextField size="small" label={t('Note', '메모')} value={draft.note ?? ''} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
             {draft.kind === 'id' && (
               <Typography variant="caption" color="text.secondary">
@@ -109,8 +112,8 @@ export default function GlossaryPanel() {
               </Typography>
             )}
             <Stack direction="row" spacing={1}>
-              <Button variant="contained" size="small" disabled={busy || !draft.src?.trim() || !draft.dst?.trim()} onClick={save}>{t('Save', '저장')}</Button>
-              {draft.id && <Button size="small" onClick={() => setDraft({ kind: 'term' })}>{t('Cancel', '취소')}</Button>}
+              <Button variant="contained" size="small" disabled={busy || !draft.src?.trim() || !draft.dst?.trim()} onClick={save} sx={{ textTransform: 'none' }}>{t('Save', '저장')}</Button>
+              {draft.id && <Button size="small" onClick={() => setDraft({ kind: 'term' })} sx={{ textTransform: 'none' }}>{t('Cancel', '취소')}</Button>}
             </Stack>
           </Stack>
         </Box>

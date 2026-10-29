@@ -2,9 +2,11 @@
 // and the cheat companion (cheat_shim.js, ?__cheat=1; no cheat host here, so it unlocks standalone).
 // The desk sends field texts (key → full text) and toggles; the shim reports readiness, picks and
 // the fields that scrolled into view.
+// Until the translation is in, a cover with one centred loader (as the catalogue's game page); at most
+// 8 s, then a thin bar; a dead shim → a warning strip with Retry.
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Alert, Box, CircularProgress, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, LinearProgress, Stack, Typography } from '@mui/material';
 import type { Unit } from './api';
 import { composeKeys } from './text';
 import { useT } from './i18n';
@@ -25,6 +27,22 @@ interface Props {
   picking: boolean;
   onPick: (keys: string[], text: string, img: string) => void;
   onSeen: (keys: string[]) => void;
+  // highlight found no element for the key (another page / hidden choice): the desk tells the reader
+  onLost?: (key: string) => void;
+  // newer shims only, older ones never send these: what is in the game now, hidden rows, clicks
+  onPresent?: (keys: string[]) => void;
+  expand?: boolean;
+  onExpanded?: (on: boolean, rows: number, cards: number) => void; // cards: ones the author hid, shown now
+  onEngine?: (engine: string) => void;
+  // while the list follows the game, the shim streams card positions ('pos', every scrolled frame) and what is on screen
+  follow?: boolean;
+  onView?: (keys: string[]) => void;
+  onTargets?: (map: Record<string, string[]>) => void;
+  onPos?: (h: number, t: (string | number)[]) => void;
+  // a click while playing: the fields there, best match first, and all fields of that card / row
+  onClicked?: (keys: string[], target: string[]) => void;
+  // every field key in the order the game walks (shows) them
+  onOrder?: (keys: string[]) => void;
   // accepted picture decisions: container → data/https URL, '' = no picture
   images: Record<string, string>;
 }
@@ -44,13 +62,14 @@ function frameSrc(url: string): string {
 }
 
 const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
-  { playUrl, units, current, version, mode, picking, onPick, onSeen, images }, ref,
+  { playUrl, units, current, version, mode, picking, onPick, onSeen, onLost, onPresent, expand, onExpanded, onEngine, follow, onView, onTargets, onPos, onClicked, onOrder, images }, ref,
 ) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState<{ engine: string; missing: number } | null>(null);
   const [nonce, setNonce] = useState(0);
   const [slow, setSlow] = useState(false);
+  const [cover, setCover] = useState(true); // hide the untranslated game while the shim fills it
   const sent = useRef<Record<string, string>>({});
   const sentImages = useRef<Record<string, string>>({});
   const origin = useMemo(() => { try { return new URL(playUrl, window.location.href).origin; } catch { return ''; } }, [playUrl]);
@@ -75,7 +94,9 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
     post({ kind: 'pick', on: picking });
     post({ kind: 'images', map: images });
     sentImages.current = images;
-  }, [keymap, mode, picking, images, post]);
+    if (expand) post({ kind: 'expand', on: true });
+    if (follow) post({ kind: 'follow', on: true });
+  }, [keymap, mode, picking, images, expand, follow, post]);
 
   useEffect(() => {
     if (!ready) return;
@@ -100,6 +121,8 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
 
   useEffect(() => { if (ready) post({ kind: 'mode', mode }); }, [mode, ready, post]);
   useEffect(() => { if (ready) post({ kind: 'pick', on: picking }); }, [picking, ready, post]);
+  useEffect(() => { if (ready && expand !== undefined) post({ kind: 'expand', on: expand }); }, [expand, ready, post]);
+  useEffect(() => { if (ready && follow !== undefined) post({ kind: 'follow', on: follow }); }, [follow, ready, post]);
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -113,13 +136,22 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
         let missing = 0;
         for (const u of units) for (const k of u.keys) if (Array.isArray(k) && !live.has(k[0])) missing++;
         setReady({ engine: d.engine, missing });
+        onEngine?.(String(d.engine || ''));
+        onOrder?.(d.keys || []);
         pushAll();
       } else if (d.kind === 'pick') onPick(d.keys || [], d.text || '', typeof d.img === 'string' ? d.img : '');
       else if (d.kind === 'seen') onSeen(d.keys || []);
+      else if (d.kind === 'lost') onLost?.(String(d.key || ''));
+      else if (d.kind === 'present') onPresent?.(d.keys || []);
+      else if (d.kind === 'view') onView?.(d.keys || []);
+      else if (d.kind === 'expanded') onExpanded?.(!!d.on, Number(d.rows) || 0, Number(d.cards) || 0);
+      else if (d.kind === 'targets') onTargets?.(d.map && typeof d.map === 'object' ? d.map : {});
+      else if (d.kind === 'pos') onPos?.(Number(d.h) || 0, Array.isArray(d.t) ? d.t : []);
+      else if (d.kind === 'clicked') onClicked?.(d.keys || [], d.target || []);
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [origin, units, pushAll, onPick, onSeen, post]);
+  }, [origin, units, pushAll, onPick, onSeen, onLost, onPresent, onView, onExpanded, onEngine, onTargets, onPos, onClicked, onOrder, post]);
 
   // Nudge the shim until it answers (it may have announced before we listened).
   useEffect(() => {
@@ -129,14 +161,20 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
     const to = setTimeout(() => setSlow(true), 25000);
     return () => { clearInterval(iv); clearTimeout(to); };
   }, [ready, nonce, post]);
+  useEffect(() => {
+    setCover(true);
+    const to = setTimeout(() => setCover(false), 8000); // a big game: show it, the bar keeps telling
+    return () => clearTimeout(to);
+  }, [nonce]);
 
+  const reload = useCallback(() => { setReady(null); sent.current = {}; sentImages.current = {}; setNonce((n) => n + 1); }, []);
   useImperativeHandle(ref, () => ({
     highlight: (unit: Unit) => {
       const k = unit.keys[0];
       post({ kind: 'highlight', key: Array.isArray(k) ? k[0] : k });
     },
-    reload: () => { setReady(null); sent.current = {}; sentImages.current = {}; setNonce((n) => n + 1); },
-  }), [post]);
+    reload,
+  }), [post, reload]);
 
   return (
     <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -156,14 +194,20 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
           style={{ border: 0, width: '100%', height: '100%', display: 'block', background: '#111' }}
           allow="autoplay; fullscreen"
         />
-        {!ready && (
-          <Box sx={{ position: 'absolute', top: 8, right: 8, display: 'flex', alignItems: 'center', gap: 1, bgcolor: 'background.paper', px: 1, py: 0.5, borderRadius: 1, opacity: 0.9 }}>
-            <CircularProgress size={14} />
-            <Typography variant="caption">
-              {slow ? t('The game does not answer: translation cannot be shown (not an ICC game?).', '게임이 응답하지 않습니다. 번역을 표시할 수 없습니다 (ICC 게임이 아닌가요?).')
-                : t('Loading translation into the game…', '게임에 번역을 불러오는 중…')}
-            </Typography>
+        {!ready && !slow && cover && (
+          <Box sx={{ position: 'absolute', inset: 0, zIndex: 1, display: 'grid', placeItems: 'center', bgcolor: '#121212' }}>
+            <Stack spacing={1.5} alignItems="center" sx={{ px: 2, textAlign: 'center' }}>
+              <CircularProgress />
+              <Typography variant="body2" color="text.secondary">{t('Loading translation into the game…', '게임에 번역을 불러오는 중…')}</Typography>
+            </Stack>
           </Box>
+        )}
+        {!ready && !slow && !cover && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1, height: 3 }} />}
+        {!ready && slow && (
+          <Alert severity="warning" sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1, borderRadius: 0, py: 0 }}
+            action={<Button color="inherit" size="small" onClick={reload} sx={{ textTransform: 'none' }}>{t('Retry', '다시 시도')}</Button>}>
+            {t('The game does not answer: translation cannot be shown (not an ICC game?).', '게임이 응답하지 않습니다. 번역을 표시할 수 없습니다 (ICC 게임이 아닌가요?).')}
+          </Alert>
         )}
       </Box>
     </Box>

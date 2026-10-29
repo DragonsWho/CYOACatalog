@@ -9,6 +9,7 @@ package main
 // A job whose worker went silent past lease_until is handed out again (attempts < max_attempts).
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -43,9 +44,10 @@ const (
 )
 
 var (
-	workerFileRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
-	workerKindRe = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
-	workerNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
+	workerFileRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+	workerKindRe  = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
+	workerNameRe  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
+	workerAlertRe = regexp.MustCompile(`^[a-z0-9-]{0,40}$`)
 
 	// Called in the done request after the job is marked done; an error flips it to failed.
 	workerDoneHooks = map[string]func(app core.App, job *core.Record) error{}
@@ -54,6 +56,7 @@ var (
 	workerWakeMu  sync.Mutex
 	workerWake    = make(chan struct{})
 	workerSeen    sync.Map // worker name → time.Time of the last call
+	workerAlerts  sync.Map // worker name → its X-Worker-Alert code ("" = fine)
 )
 
 // ---------- files ----------
@@ -210,6 +213,28 @@ func workerJobJSON(r *core.Record, full bool) map[string]any {
 	return out
 }
 
+// workerProblems: what the coordinator should fix at home – a worker's own alert code (claude-login:
+// Claude on that machine is logged out) or "offline" for a worker seen in the last two days but
+// silent for over 10 minutes – only the always-on ones in WORKER_WATCH (default "fold"; the laptop is
+// often off). Only since this server started (the map is in memory).
+func workerProblems() []map[string]string {
+	watch := map[string]bool{}
+	for _, n := range strings.Split(cmp.Or(os.Getenv("WORKER_WATCH"), "fold"), ",") {
+		watch[strings.TrimSpace(n)] = true
+	}
+	out := []map[string]string{}
+	workerSeen.Range(func(k, v any) bool {
+		name, ago := k.(string), time.Since(v.(time.Time))
+		if watch[name] && ago > 10*time.Minute && ago < 48*time.Hour {
+			out = append(out, map[string]string{"worker": name, "alert": "offline"})
+		} else if a, ok := workerAlerts.Load(name); ok && a.(string) != "" && ago <= 10*time.Minute {
+			out = append(out, map[string]string{"worker": name, "alert": a.(string)})
+		}
+		return true
+	})
+	return out
+}
+
 // workersOnline: names seen within workerSeenTTL, for the "is the home server up?" hint.
 func workersOnline() []string {
 	var out []string
@@ -246,6 +271,9 @@ func registerWorkerHub(app *pocketbase.PocketBase) {
 					return trErr(e, http.StatusBadRequest, "X-Worker: 1..40 of A-Z a-z 0-9 _ . -")
 				}
 				workerSeen.Store(name, time.Now())
+				if a := e.Request.Header.Get("X-Worker-Alert"); workerAlertRe.MatchString(a) {
+					workerAlerts.Store(name, a)
+				}
 				return h(e, name)
 			}
 		}

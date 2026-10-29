@@ -1,13 +1,28 @@
 // Dismissible homepage strip for the newest `announcements` record; dismissal stores its id in
 // localStorage until a newer one is posted.
 
-import { useEffect, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Box, IconButton, Typography, Link as MuiLink } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { Link as RouterLink } from 'react-router-dom';
 import { Announcement, announcementsCollectionPublic } from '../../pocketbase/pocketbase';
 
 const DISMISSED_KEY = 'dismissed_announcement_id';
+
+// Bare http(s) URLs in the body become links (same-site ones stay in this tab).
+const URL_RE = /(https?:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?])/g;
+function linkify(text: string): ReactNode[] {
+  return text.split(URL_RE).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const own = /^https?:\/\/(www\.)?cyoa\.cafe(\/|$)/i.test(part);
+    return (
+      <MuiLink key={i} href={part} underline="hover" sx={{ wordBreak: 'break-all' }}
+        {...(own ? {} : { target: '_blank', rel: 'noopener noreferrer nofollow' })}>
+        {part}
+      </MuiLink>
+    );
+  });
+}
 
 // Go inlines the newest announcement into the catalog HTML (main.go buildCatalogScriptTag) so the
 // banner is there on first paint instead of pushing the grid down when a request returns.
@@ -82,7 +97,7 @@ export default function AnnouncementBanner() {
         variant="body2"
         sx={{ mt: 0.5, textAlign: 'center', color: 'text.primary', whiteSpace: 'pre-line' }}
       >
-        {announcement.body ? `${announcement.body}\n` : ''}
+        {announcement.body ? <>{linkify(announcement.body)}{'\n'}</> : ''}
         <MuiLink component={RouterLink} to="/log" underline="hover" sx={{ whiteSpace: 'nowrap' }}>
           See all updates
         </MuiLink>

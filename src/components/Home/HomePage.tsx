@@ -55,6 +55,7 @@ import { inlineRatingTagIds, loadTagDictionary, peekTagDictionary, tagMapOf } fr
 import { SEARCH_HOME_EVENT, requestSearchOpen } from '../../utils/searchTagBus';
 import FeedModeControls from './FeedModeControls';
 import { pickFeedSeed } from '../../prepaint/feedSeed';
+import AnnouncementBanner from '../Announcements/AnnouncementBanner';
 import { readSeed } from './feedParams';
 import type { DirKey, FormatKey, PeriodKey, SeedKey, SortKey } from './feedParams';
 import type { FilterMode } from '../../types';
@@ -891,6 +892,7 @@ export default function HomePage({
 
   return (
     <Container maxWidth={false} disableGutters sx={{ maxWidth: '2200px', mx: 'auto', px: { xs: 1, sm: 2, md: 3 }, pb: 2 }}>
+      <AnnouncementBanner />
       {/* unmountOnExit: on phones the hidden wide panel (3 Autocompletes) was still rendered. */}
       <Collapse in={panelVisible} unmountOnExit>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mb: 1.5, alignItems: { md: 'center' } }}>

@@ -29,6 +29,11 @@ const (
 	// feed reader. ⚠️ Paired with maxSize of the `image` field in the PB schema: here the refusal is
 	// readable, there it's "Failed to save message". Raise both.
 	shoutImageMaxBytes = 8 << 20
+	// Images per message for the site owner (permPerms) — trial before opening it to everyone. The
+	// first image stays in `image` (old tabs, push preview, edit/empty checks read only it), the rest
+	// go to `images` (maxSelect = shoutImagesMax-1, PB/add_shoutbox_message_images.py). Everyone
+	// else: one image, extra parts ignored exactly as before.
+	shoutImagesMax = 10
 	shoutDelPassMinLen = 3
 	shoutDelPassMaxLen = 64
 )
@@ -806,6 +811,12 @@ func shoutApplyV2Fields(app core.App, c *core.RequestEvent, rec *core.Record, in
 	if in.Image != nil {
 		rec.Set("image", in.Image)
 	}
+	if len(in.Images) > 0 {
+		if rec.Collection().Fields.GetByName("images") == nil {
+			return apis.NewBadRequestError("Several images per message need the schema update (images field).", nil)
+		}
+		rec.Set("images", in.Images)
+	}
 	return nil
 }
 
@@ -817,6 +828,8 @@ type shoutPostInput struct {
 	Mask    string
 	DelPass string
 	Image   *filesystem.File
+	// Images 2..N (owner only); empty for everyone else.
+	Images []*filesystem.File
 }
 
 // Two body formats: JSON (v1) and multipart with an image, told apart by Content-Type. Images only
@@ -845,7 +858,12 @@ func shoutReadPostInput(c *core.RequestEvent, isUser bool) (shoutPostInput, erro
 	// Cap the WHOLE body BEFORE parsing: ParseMultipartForm limits only memory and silently spills the
 	// rest to temp files — a sent gigabyte lands on the droplet disk first. MaxBytesReader cuts at the
 	// socket. +1 MB slack for text and multipart overhead.
-	c.Request.Body = http.MaxBytesReader(c.Response, c.Request.Body, shoutImageMaxBytes+(1<<20))
+	multi := isUser && authHasPerm(c.Auth, permPerms)
+	bodyMax := int64(shoutImageMaxBytes + (1 << 20))
+	if multi {
+		bodyMax = int64(shoutImagesMax*shoutImageMaxBytes + (1 << 20))
+	}
+	c.Request.Body = http.MaxBytesReader(c.Response, c.Request.Body, bodyMax)
 	if err := c.Request.ParseMultipartForm(shoutImageMaxBytes + (1 << 20)); err != nil {
 		return in, apis.NewBadRequestError("Invalid form", err)
 	}
@@ -869,20 +887,30 @@ func shoutReadPostInput(c *core.RequestEvent, isUser bool) (shoutPostInput, erro
 	if len(hdrs) == 0 {
 		return in, nil
 	}
-	h := hdrs[0]
-	if h.Size > shoutImageMaxBytes {
-		return in, apis.NewBadRequestError("Image is too big (max 8 MB).", nil)
+	if !multi {
+		hdrs = hdrs[:1]
+	} else if len(hdrs) > shoutImagesMax {
+		return in, apis.NewBadRequestError(fmt.Sprintf("Up to %d images per message.", shoutImagesMax), nil)
 	}
-	// The part's Content-Type is a client hint; PB has the final word (field mimeTypes checked against
-	// real content on save).
-	if !shoutImageMIME[h.Header.Get("Content-Type")] {
-		return in, apis.NewBadRequestError("Only JPEG, PNG, GIF or WebP images.", nil)
+	for i, h := range hdrs {
+		if h.Size > shoutImageMaxBytes {
+			return in, apis.NewBadRequestError("Image is too big (max 8 MB).", nil)
+		}
+		// The part's Content-Type is a client hint; PB has the final word (field mimeTypes checked
+		// against real content on save).
+		if !shoutImageMIME[h.Header.Get("Content-Type")] {
+			return in, apis.NewBadRequestError("Only JPEG, PNG, GIF or WebP images.", nil)
+		}
+		f, err := filesystem.NewFileFromMultipart(h)
+		if err != nil {
+			return in, apis.NewBadRequestError("Can't read the image", err)
+		}
+		if i == 0 {
+			in.Image = f
+		} else {
+			in.Images = append(in.Images, f)
+		}
 	}
-	f, err := filesystem.NewFileFromMultipart(h)
-	if err != nil {
-		return in, apis.NewBadRequestError("Can't read the image", err)
-	}
-	in.Image = f
 	return in, nil
 }
 

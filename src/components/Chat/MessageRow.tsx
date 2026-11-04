@@ -27,7 +27,9 @@ import ReactionBar from '../Emoji/ReactionBar';
 import EmojiPicker from '../Emoji/EmojiPicker';
 import { EMOJI_SIZE, emojiVersion, useEmojiPack } from '../Emoji/registry';
 import AddReactionOutlinedIcon from '@mui/icons-material/AddReactionOutlined';
-import { ShoutMessage, avatarUrlOf, localImageUrl, messageImageSize, messageImageUrl } from '../Shoutbox/shoutboxApi';
+import {
+  ShoutMessage, avatarUrlOf, imageNameSize, localImageUrl, messageImageNames, messageImageSize, messageImageUrl,
+} from '../Shoutbox/shoutboxApi';
 import { useChatPrefs } from './chatPrefs';
 import { useChatNotes } from '../Shoutbox/chatNotes';
 
@@ -333,6 +335,40 @@ const ImgFill = styled('img')(
     borderColor: 'divider',
   }),
 );
+// Multi-image message: a wrap of fixed-height tiles. Width comes from the size in each filename
+// (clamped so a panorama doesn't eat the row), so space is reserved before load — no feed jump.
+const Gallery = styled('div')(
+  css({
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 0.5,
+    mt: 0.5,
+    maxWidth: { xs: 300, sm: 420 },
+  }),
+);
+const GalleryTile = styled('a')(
+  css({
+    display: 'block',
+    flex: '0 0 auto',
+    height: { xs: 96, sm: 120 },
+    maxWidth: '100%',
+    cursor: 'zoom-in',
+    overflow: 'hidden',
+    borderRadius: 2,
+    border: 1,
+    borderColor: 'divider',
+    boxSizing: 'border-box',
+  }),
+);
+const GalleryImg = styled('img')(
+  css({ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }),
+);
+function tileRatio(name: string): number {
+  const sz = imageNameSize(name);
+  if (!sz) return 1;
+  return Math.min(2, Math.max(0.5, sz.w / sz.h));
+}
+
 // Hidden-image placeholder occupies exactly the image's space: revealing must not shift the feed
 // more than normal loading.
 const Veil = styled('button')(
@@ -533,7 +569,8 @@ export type MessageRowProps = {
   // above or below the viewport.
   onImgLoad: (img: HTMLImageElement) => void;
   // Link to the file under the preview stays: middle-click / open in new tab work as before.
-  onOpenImage: (m: ShoutMessage) => void;
+  // `i` = image index within a multi-image message (0 for single).
+  onOpenImage: (m: ShoutMessage, i?: number) => void;
   onReact?: (m: ShoutMessage, emoji: string) => void;
   // In SFW mode adult-topic images are blurred until click.
   blurImages?: boolean;
@@ -607,6 +644,8 @@ function MessageRow({
   const veiled = hideImages && !shown && !local;
 
   const size = messageImageSize(m);
+  const imageNames = messageImageNames(m);
+  const gallery = imageNames.length > 1;
   const imgBox = size
     ? {
         width: `min(${size.w}px, ${Math.round((260 * size.w) / size.h)}px)`,
@@ -768,7 +807,55 @@ function MessageRow({
               {m.edited && <Edited>(edited)</Edited>}
             </Text>
           )}
-          {img && veiled && (
+          {gallery && veiled && (
+            <Box sx={{ mt: 0.5, maxWidth: { xs: 220, sm: 260 }, height: { xs: 96, sm: 120 } }}>
+              <Veil
+                type="button"
+                onClick={() => {
+                  revealed.add(m.id);
+                  setShown(true);
+                }}
+                title="Images are hidden — click to show them"
+              >
+                <ImageOutlinedIcon sx={{ fontSize: 16 }} />
+                Show {imageNames.length} images
+              </Veil>
+            </Box>
+          )}
+          {gallery && !veiled && (
+            <Gallery>
+              {imageNames.map((name, i) => (
+                <GalleryTile
+                  key={name}
+                  href={messageImageUrl(m, undefined, name)}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ aspectRatio: String(tileRatio(name)) }}
+                  onClick={(e) => {
+                    if (blurred) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      revealed.add(m.id);
+                      setShown(true);
+                      return;
+                    }
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onOpenImage(m, i);
+                  }}
+                >
+                  <GalleryImg
+                    src={localImageUrl(m.id, i) || messageImageUrl(m, '0x240', name)}
+                    alt=""
+                    loading="lazy"
+                    title={blurred ? 'NSFW image — click to reveal' : undefined}
+                    style={blurred ? { filter: 'blur(7px)', transform: 'scale(1.02)' } : undefined}
+                  />
+                </GalleryTile>
+              ))}
+            </Gallery>
+          )}
+          {img && !gallery && veiled && (
             // Same frame and size as the image: revealing the placeholder mustn't jump the feed.
             // Old messages without sizes: modest placeholder, same jump as the image itself would
             // cause.
@@ -786,7 +873,7 @@ function MessageRow({
               </Veil>
             </Box>
           )}
-          {img && !veiled && (
+          {img && !gallery && !veiled && (
             <ImgLink
               href={messageImageUrl(m)}
               target="_blank"

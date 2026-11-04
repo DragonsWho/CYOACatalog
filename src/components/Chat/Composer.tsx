@@ -62,7 +62,7 @@ type MessageDraft = {
 
 // Files cannot survive a reload, but they can and should survive moving to the thread list or
 // another room in the same tab.
-const draftImages = new Map<string, File>();
+const draftImages = new Map<string, File[]>();
 
 function loadMessageDraft(key: string): MessageDraft | null {
   try {
@@ -75,8 +75,8 @@ function loadMessageDraft(key: string): MessageDraft | null {
   }
 }
 
-function saveMessageDraft(key: string, text: string, reply: ShoutMessage | null, image: File | null) {
-  if (image) draftImages.set(key, image); else draftImages.delete(key);
+function saveMessageDraft(key: string, text: string, reply: ShoutMessage | null, images: File[]) {
+  if (images.length) draftImages.set(key, images); else draftImages.delete(key);
   try {
     if (!text && !reply) localStorage.removeItem(DRAFT_PREFIX + key);
     else localStorage.setItem(DRAFT_PREFIX + key, JSON.stringify({ text, reply, ts: Date.now() }));
@@ -141,6 +141,14 @@ const CLOSE_BTN_SX = { p: 0.25 } as const;
 const CLOSE_ICON_SX = { fontSize: 15 } as const;
 const STRIP_TEXT_SX = { flex: 1 } as const;
 const THUMB_SX = { width: 36, height: 36, objectFit: 'cover', borderRadius: 1.5 } as const;
+const THUMBS_ROW_SX = { flex: 1, display: 'flex', flexWrap: 'wrap', gap: 0.5 } as const;
+const THUMB_WRAP_SX = { position: 'relative', lineHeight: 0 } as const;
+const THUMB_X_SX = {
+  position: 'absolute', top: -6, right: -6, p: 0.125,
+  bgcolor: 'background.paper', border: 1, borderColor: 'divider',
+  '&:hover': { bgcolor: 'background.paper' },
+} as const;
+const THUMB_X_ICON_SX = { fontSize: 12 } as const;
 const MENTIONS_SX = { mb: 0.5, flexWrap: 'wrap', gap: 0.5 } as const;
 const FIELD_SX = {
   // 16px is not aesthetics but iOS: with a smaller font Safari zooms the page on field focus and
@@ -162,7 +170,7 @@ export type ComposerHandle = {
   insertMention(username: string): void;
   // Attach an image dropped on the feed (the screen catches the drag). Same checks as the file
   // button — they live in one place, not three.
-  attachImage(file: File): void;
+  attachImage(file: File | File[]): void;
 };
 
 export type ComposerProps = {
@@ -181,7 +189,8 @@ export type ComposerProps = {
   onCancelReply: () => void;
   onRestoreReply: (message: ShoutMessage | null) => void;
   onCancelEdit: () => void;
-  onSubmit: (text: string, opts: { image: File | null; anon: boolean }) => Promise<boolean>;
+  // `image` = first attachment (as before), `extraImages` = the rest (only when maxImages > 1).
+  onSubmit: (text: string, opts: { image: File | null; extraImages: File[]; anon: boolean }) => Promise<boolean>;
   onError: (msg: string) => void;
   // Field grew/shrank (focus expansion, reply strip). The feed doesn't know — it just gets shorter,
   // and a bottom-pinned reader loses the last line right when about to reply.
@@ -189,11 +198,15 @@ export type ComposerProps = {
   // Up-arrow edit: which message is "last own" and whether it's editable is known by the feed, so
   // the screen decides.
   onEditLast?: () => void;
+  // Images per message. 1 (default) = the old single-image composer: a new pick replaces the old.
+  // >1 only for the site owner for now (paired with shoutImagesMax on the server).
+  maxImages?: number;
 };
 
 function Composer({
   signedIn, anonKey, privateChannel, draftKey, placeholder, replyTo, editing,
   onCancelReply, onRestoreReply, onCancelEdit, onSubmit, onError, onEditLast, onResize,
+  maxImages = 1,
 }: ComposerProps, ref: React.Ref<ComposerHandle>) {
   // One variable for the limit: counter, input truncation and @name insertion truncation must use
   // the same number.
@@ -210,7 +223,9 @@ function Composer({
   const [anon, setAnon] = useState(() => {
     try { return localStorage.getItem(ANON_KEY) === '1'; } catch { return false; }
   });
-  const [image, setImage] = useState<File | null>(null);
+  const [images, setImages] = useState<File[]>([]);
+  const image = images[0] ?? null;
+  const multi = maxImages > 1;
   const [maskOpen, setMaskOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [mentionQ, setMentionQ] = useState('');
@@ -231,12 +246,12 @@ function Composer({
 
   // Latest committed draft values. Updated in an effect so the cleanup for an old draftKey still
   // sees the old room's reply prop during a room switch.
-  const draftSnapshotRef = useRef<{ text: string; reply: ShoutMessage | null; image: File | null }>({
-    text: '', reply: null, image: null,
+  const draftSnapshotRef = useRef<{ text: string; reply: ShoutMessage | null; images: File[] }>({
+    text: '', reply: null, images: [],
   });
   useEffect(() => {
-    if (!editing) draftSnapshotRef.current = { text, reply: replyTo, image };
-  }, [text, replyTo, image, editing]);
+    if (!editing) draftSnapshotRef.current = { text, reply: replyTo, images };
+  }, [text, replyTo, images, editing]);
 
   // Load only this room's draft. Cleanup is the synchronous final write which also covers an
   // immediate jump to the thread list.
@@ -244,14 +259,14 @@ function Composer({
     const saved = loadMessageDraft(draftKey);
     const restoredText = saved?.text ?? '';
     const restoredReply = saved?.reply ?? null;
-    const restoredImage = draftImages.get(draftKey) ?? null;
-    draftSnapshotRef.current = { text: restoredText, reply: restoredReply, image: restoredImage };
+    const restoredImages = draftImages.get(draftKey) ?? [];
+    draftSnapshotRef.current = { text: restoredText, reply: restoredReply, images: restoredImages };
     setText(restoredText);
-    setImage(restoredImage);
+    setImages(restoredImages);
     onRestoreReply(restoredReply);
     return () => {
       const d = draftSnapshotRef.current;
-      saveMessageDraft(draftKey, d.text, d.reply, d.image);
+      saveMessageDraft(draftKey, d.text, d.reply, d.images);
     };
   }, [draftKey, onRestoreReply]);
 
@@ -261,7 +276,7 @@ function Composer({
     const flush = () => {
       if (document.visibilityState === 'hidden') {
         const d = draftSnapshotRef.current;
-        saveMessageDraft(draftKey, d.text, d.reply, d.image);
+        saveMessageDraft(draftKey, d.text, d.reply, d.images);
       }
     };
     document.addEventListener('visibilitychange', flush);
@@ -376,33 +391,61 @@ function Composer({
     setMentionQ(MENTION_TAIL.exec(next)?.[1] ?? '');
   }, [maxLen]);
 
-  const pickImage = useCallback((f: File | null) => {
-    if (!f) {
-      setImage(null);
-      return;
-    }
-    // Check type here, not just via `accept`: clipboard/drag bring anything (even pdf); otherwise
-    // the refusal comes from the server after losing the typed text.
+  // Type/size check with a readable refusal. Check type here, not just via `accept`:
+  // clipboard/drag bring anything (even pdf); otherwise the refusal comes from the server after
+  // losing the typed text.
+  const validImage = useCallback((f: File): boolean => {
     if (!IMAGE_MIME.includes(f.type)) {
       onError('Only JPEG, PNG, GIF or WebP images.');
-      return;
+      return false;
     }
     if (f.size > IMAGE_MAX_BYTES) {
       onError('Image is over 8 MB. Shrink it or link it instead.');
+      return false;
+    }
+    return true;
+  }, [onError]);
+
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+
+  // Several files at once (multi-select in the picker, a multi-file drop or paste). Single mode:
+  // only the first file, and it replaces the current one (the old behavior).
+  const pickImages = useCallback((files: File[]) => {
+    if (!files.length) return;
+    if (!multi) {
+      if (validImage(files[0])) setImages([files[0]]);
       return;
     }
-    setImage(f);
-  }, [onError]);
+    const valid = files.filter(validImage);
+    const room = Math.max(0, maxImages - imagesRef.current.length);
+    if (valid.length > room) onError(`Up to ${maxImages} images per message.`);
+    const add = valid.slice(0, room);
+    if (add.length) setImages((cur) => [...cur, ...add].slice(0, maxImages));
+  }, [multi, maxImages, validImage, onError]);
+
+  const pickImage = useCallback((f: File | null) => {
+    if (!f) {
+      setImages([]);
+      return;
+    }
+    pickImages([f]);
+  }, [pickImages]);
+
+  const removeImage = useCallback((f: File) => {
+    setImages((cur) => cur.filter((x) => x !== f));
+    if (fileRef.current) fileRef.current.value = '';
+  }, []);
 
   // Clipboard/drop image: same signedIn gate as the file button — the server refuses anon images
   // (shoutReadPostInput); a silently eaten Ctrl+V reads as broken.
-  const takeImage = useCallback((f: File) => {
+  const takeImage = useCallback((f: File | File[]) => {
     if (!signedIn) {
       onError('Images are for logged-in users.');
       return;
     }
-    pickImage(f);
-  }, [signedIn, onError, pickImage]);
+    pickImages(Array.isArray(f) ? f : [f]);
+  }, [signedIn, onError, pickImages]);
 
   // Imperative handle declared AFTER takeImage on purpose: declaration order is execution order;
   // referencing a not-yet-created const crashes on first render.
@@ -423,39 +466,43 @@ function Composer({
     // What exactly was sent. The field isn't locked while sending (seconds on slow networks), so by
     // the response it may hold the next message — clear exactly what was sent, nothing more.
     const sentText = text;
-    const sentImage = image;
+    const sentImages = images;
     setSending(true);
     try {
       // In a private channel the mask is not just hidden but removed: the toggle is chat-wide and
       // would follow into a DM.
-      if (await onSubmit(t, { image: sentImage, anon: anon && !privateChannel })) {
+      if (await onSubmit(t, {
+        image: sentImages[0] ?? null,
+        extraImages: multi ? sentImages.slice(1) : [],
+        anon: anon && !privateChannel,
+      })) {
         // Unconditional setText('') ate the next message typed while the first was in flight.
         if (textRef.current === sentText) {
-          draftSnapshotRef.current = { text: '', reply: null, image: null };
-          saveMessageDraft(draftKey, '', null, null);
+          draftSnapshotRef.current = { text: '', reply: null, images: [] };
+          saveMessageDraft(draftKey, '', null, []);
           setText('');
           setMentionQ('');
         }
-        setImage((cur) => (cur === sentImage ? null : cur));
-        if (fileRef.current && fileRef.current.files?.[0] === sentImage) fileRef.current.value = '';
+        setImages((cur) => (cur === sentImages ? [] : cur));
+        if (fileRef.current) fileRef.current.value = '';
       }
     } finally {
       setSending(false);
     }
-  }, [sending, text, image, anon, privateChannel, editing, onSubmit, draftKey]);
+  }, [sending, text, image, images, multi, anon, privateChannel, editing, onSubmit, draftKey]);
 
   // Preview blob URL lives as long as the file; building it in JSX leaks one per render (a render
   // per keystroke here).
-  const [imageUrl, setImageUrl] = useState('');
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   useEffect(() => {
-    if (!image) {
-      setImageUrl('');
+    if (!images.length) {
+      setImageUrls([]);
       return undefined;
     }
-    const url = URL.createObjectURL(image);
-    setImageUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [image]);
+    const urls = images.map((f) => URL.createObjectURL(f));
+    setImageUrls(urls);
+    return () => urls.forEach((u) => URL.revokeObjectURL(u));
+  }, [images]);
 
   // Expansion, reply/edit strips, textarea growth all change field height and the feed shrinks by
   // the same amount. A ResizeObserver beats enumerating causes (six already).
@@ -509,9 +556,30 @@ function Composer({
         </Stack>
       )}
 
-      {image && (
+      {image && multi && images.length > 1 && (
         <Stack direction="row" alignItems="center" spacing={1} sx={STRIP_SX}>
-          <Box component="img" src={imageUrl} alt="" sx={THUMB_SX} />
+          <Box sx={THUMBS_ROW_SX}>
+            {images.map((f, i) => (
+              <Box key={i} sx={THUMB_WRAP_SX}>
+                <Box component="img" src={imageUrls[i]} alt="" sx={THUMB_SX} title={f.name} />
+                <IconButton size="small" sx={THUMB_X_SX} onClick={() => removeImage(f)} aria-label="Remove image">
+                  <CloseIcon sx={THUMB_X_ICON_SX} />
+                </IconButton>
+              </Box>
+            ))}
+          </Box>
+          <Typography variant="caption" color="text.secondary" noWrap>
+            {images.length}/{maxImages}
+          </Typography>
+          <IconButton size="small" sx={CLOSE_BTN_SX} onClick={() => pickImage(null)} aria-label="Remove all images">
+            <CloseIcon sx={CLOSE_ICON_SX} />
+          </IconButton>
+        </Stack>
+      )}
+
+      {image && !(multi && images.length > 1) && (
+        <Stack direction="row" alignItems="center" spacing={1} sx={STRIP_SX}>
+          <Box component="img" src={imageUrls[0]} alt="" sx={THUMB_SX} />
           <Typography variant="caption" color="text.secondary" noWrap sx={STRIP_TEXT_SX}>
             {image.name}
           </Typography>
@@ -570,7 +638,7 @@ function Composer({
           </Tooltip>
         )}
         {signedIn && (
-          <Tooltip title="Image up to 2 MB">
+          <Tooltip title={multi ? `Images up to 8 MB, up to ${maxImages}` : 'Image up to 2 MB'}>
             <IconButton
               size="small"
               onClick={() => fileRef.current?.click()}
@@ -659,12 +727,13 @@ function Composer({
           // native.
           onPaste={(e) => {
             const items = Array.from(e.clipboardData?.items ?? []);
-            const it = items.find((x) => x.kind === 'file' && x.type.startsWith('image/'));
-            if (!it) return;
-            const f = it.getAsFile();
-            if (!f) return;
+            const imgs = items.filter((x) => x.kind === 'file' && x.type.startsWith('image/'));
+            if (!imgs.length) return;
+            const files = (multi ? imgs : imgs.slice(0, 1))
+              .map((x) => x.getAsFile()).filter((f): f is File => Boolean(f));
+            if (!files.length) return;
             e.preventDefault();
-            takeImage(f);
+            takeImage(files);
           }}
           slotProps={FIELD_SLOTS}
           sx={FIELD_SX}
@@ -708,7 +777,17 @@ function Composer({
         type="file"
         accept="image/jpeg,image/png,image/gif,image/webp"
         hidden
-        onChange={(e) => pickImage(e.target.files?.[0] ?? null)}
+        multiple={multi}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (multi) {
+            pickImages(files);
+            // Reset so picking the same file again (after removing it) still fires onChange.
+            e.target.value = '';
+          } else {
+            pickImage(files[0] ?? null);
+          }
+        }}
       />
 
       {/*

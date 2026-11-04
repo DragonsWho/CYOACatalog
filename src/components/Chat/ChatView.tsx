@@ -490,10 +490,10 @@ export default function ChatView({
   const chatNotes = useChatNotes();
   const admins = useChatAdmins();
 
-  const [zoomed, setZoomed] = useState<ShoutMessage | null>(null);
+  const [zoomed, setZoomed] = useState<{ m: ShoutMessage; i: number } | null>(null);
   // Stable reference: handlers go into memo rows; a new function each render re-renders the whole
-  // feed (see MessageRow.tsx header).
-  const openImage = useCallback((m: ShoutMessage) => setZoomed(m), []);
+  // feed (see MessageRow.tsx header). `i` = which image of a multi-image message.
+  const openImage = useCallback((m: ShoutMessage, i = 0) => setZoomed({ m, i }), []);
   const closeImage = useCallback(() => setZoomed(null), []);
 
   // Side panels PUSH the chat aside rather than cover it (the conversation stays visible while
@@ -1706,7 +1706,7 @@ export default function ChatView({
 
   const submitMessage = useCallback(async (
     t: string,
-    opts: { image: File | null; anon: boolean },
+    opts: { image: File | null; extraImages: File[]; anon: boolean },
   ): Promise<boolean> => {
     setError('');
     // Edit uses its own handler: creates nothing, no mention notifications; image untouched, so
@@ -1735,6 +1735,7 @@ export default function ChatView({
         anon: signedIn ? opts.anon : undefined,
         delPass,
         image: opts.image,
+        extraImages: opts.extraImages,
       });
       // Bind the password to the id the handler returned. It used to wait for realtime and pick "my
       // last by anon_key" — many people share an IP, and realtime could arrive before the password
@@ -2610,8 +2611,9 @@ export default function ChatView({
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    const f = e.dataTransfer?.files?.[0];
-    if (f) composerRef.current?.attachImage(f);
+    // All dropped files: the composer keeps only the first unless multi-image is on.
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length) composerRef.current?.attachImage(files);
   }, []);
 
   // Hide DMs with blocked people (server closed them both ways). The server doesn't hide them: the
@@ -3354,6 +3356,8 @@ export default function ChatView({
         onEditLast={editLast}
         onError={setError}
         onResize={onComposerResize}
+        // Several images per message: site owner only for now (server: shoutImagesMax).
+        maxImages={signedIn && hasModPerm('perms') ? 10 : 1}
       />
       )}
 
@@ -3652,7 +3656,7 @@ export default function ChatView({
         onUnblock={(id) => { void toggleBlock(id); }}
       />
 
-      <ImageLightbox m={zoomed} onClose={closeImage} />
+      <ImageLightbox m={zoomed?.m ?? null} index={zoomed?.i ?? 0} onClose={closeImage} />
 
       <Dialog
         open={Boolean(nsfwGateRoom)}

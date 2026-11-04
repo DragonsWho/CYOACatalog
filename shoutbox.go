@@ -1133,7 +1133,7 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 			if err != nil {
 				return err
 			}
-			msgBefore := modSnapshot(rec, "user", "author_ref", "nickname", "channel", "message", "image", "pinned", "created")
+			msgBefore := modSnapshot(rec, "user", "author_ref", "nickname", "channel", "message", "image", "images", "pinned", "created")
 			if err := app.Delete(rec); err != nil {
 				return c.InternalServerError("Failed to delete message", err)
 			}

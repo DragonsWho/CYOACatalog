@@ -6,21 +6,53 @@ import { useEffect, useState } from 'react';
 import { Box, Dialog, IconButton } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { ShoutMessage, localImageUrl, messageImageUrl } from '../Shoutbox/shoutboxApi';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import { ShoutMessage, localImageUrl, messageImageNames, messageImageUrl } from '../Shoutbox/shoutboxApi';
 
 type Props = {
   m: ShoutMessage | null;
+  // Starting image of a multi-image message; arrows / ←→ flip through the rest.
+  index?: number;
   onClose: () => void;
 };
 
-export default function ImageLightbox({ m, onClose }: Props) {
+const NAV_SX = {
+  position: 'absolute', top: '50%', transform: 'translateY(-50%)',
+  color: 'common.white', bgcolor: 'rgba(0,0,0,0.4)',
+  '&:hover': { bgcolor: 'rgba(0,0,0,0.6)' },
+} as const;
+
+export default function ImageLightbox({ m, index = 0, onClose }: Props) {
+  const names = m ? messageImageNames(m) : [];
+  const count = names.length;
+  const [i, setI] = useState(index);
+  useEffect(() => setI(index), [m?.id, index]);
+  const cur = count ? Math.min(Math.max(i, 0), count - 1) : 0;
+
   // The full image is much heavier; the thumbnail is already cached — show it stretched, full image
   // fades in over it.
   const [ready, setReady] = useState(false);
-  useEffect(() => setReady(false), [m?.id]);
+  useEffect(() => setReady(false), [m?.id, cur]);
 
-  const full = (m && (localImageUrl(m.id) || messageImageUrl(m))) || undefined;
-  const thumb = (m && messageImageUrl(m, '360x0')) || undefined;
+  useEffect(() => {
+    if (!m || count < 2) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') setI((v) => (v - 1 + count) % count);
+      if (e.key === 'ArrowRight') setI((v) => (v + 1) % count);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [m, count]);
+
+  // Gallery tiles use the 0x240 thumb, the single image 360x0 — reuse whichever is cached.
+  const name = names[cur];
+  const full = (m && (localImageUrl(m.id, cur) || messageImageUrl(m, undefined, name))) || undefined;
+  const thumb = (m && messageImageUrl(m, count > 1 ? '0x240' : '360x0', name)) || undefined;
+  const flip = (d: number) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setI((v) => (v + d + count) % count);
+  };
 
   return (
     <Dialog
@@ -54,6 +86,8 @@ export default function ImageLightbox({ m, onClose }: Props) {
         )}
         <Box
           component="img"
+          // Remount per image: a late onLoad of the previous one must not unveil the next.
+          key={full}
           src={full}
           alt=""
           onLoad={() => setReady(true)}
@@ -76,6 +110,24 @@ export default function ImageLightbox({ m, onClose }: Props) {
       >
         <CloseIcon />
       </IconButton>
+      {count > 1 && (
+        <>
+          <IconButton onClick={flip(-1)} aria-label="Previous image" sx={{ ...NAV_SX, left: 8 }}>
+            <ChevronLeftIcon />
+          </IconButton>
+          <IconButton onClick={flip(1)} aria-label="Next image" sx={{ ...NAV_SX, right: 8 }}>
+            <ChevronRightIcon />
+          </IconButton>
+          <Box sx={{
+            position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)',
+            color: 'common.white', bgcolor: 'rgba(0,0,0,0.4)', borderRadius: 2, px: 1, py: 0.25,
+            fontSize: 13,
+          }}
+          >
+            {cur + 1} / {count}
+          </Box>
+        </>
+      )}
       {full && (
         <IconButton
           component="a"

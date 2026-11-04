@@ -51,6 +51,9 @@ export type ShoutMessage = {
   edited?: boolean;
   // v2 image filename (empty = plain text message).
   image?: string;
+  // Images 2..N of a multi-image message (owner-only for now, shoutImagesMax in shoutbox_v2.go).
+  // Missing on old records and before the schema field exists.
+  images?: string[];
   // Reactions: emoji name → ids of reactors. Stored in the record, not a separate collection: count
   // and "mine" are needed per feed message, and a collection would mean dozens of requests per
   // load. Updates also arrive via the same realtime subscription as text edits.
@@ -62,7 +65,7 @@ export type MentionUser = { id: string; name: string; username: string; avatar: 
 
 const COL = 'shoutbox_messages';
 const FIELDS =
-  'id,text,user,anon_key,anon_mask,kind,event,reply,created,channel,pinned,edited,image,reactions,' +
+  'id,text,user,anon_key,anon_mask,kind,event,reply,created,channel,pinned,edited,image,images,reactions,' +
   'expand.user.id,expand.user.name,expand.user.username,expand.user.avatar,expand.user.isModerator';
 
 export const SHOUT_PAGE = 50;
@@ -259,6 +262,8 @@ export type ShoutPostOptions = {
   delPass?: string;
   // Image, ≤8 MB, logged-in only.
   image?: File | null;
+  // Images after the first (owner-only; the server ignores them for everyone else).
+  extraImages?: File[];
 };
 
 // The room list changes monthly but is requested on every chat open, and the header stays empty
@@ -419,11 +424,24 @@ export function messageImageSize(m: ShoutMessage): { w: number; h: number } | un
   return imageNameSize(m.image);
 }
 
+// All image filenames of a message in order: `image` first, then `images`.
+export function messageImageNames(m: ShoutMessage): string[] {
+  const out: string[] = [];
+  if (m.image) out.push(m.image);
+  if (Array.isArray(m.images)) for (const n of m.images) if (n) out.push(n);
+  return out;
+}
+
 // Own just-sent image is already in tab memory: waiting for it to come back through R2 and
 // Cloudflare (plus PocketBase generating a thumbnail on first request) is a second of empty space.
 // Keep the last few; blob URLs must be revoked manually or memory grows per sent image.
 const localImages = new Map<string, string>();
-const LOCAL_IMAGES_MAX = 8;
+const LOCAL_IMAGES_MAX = 24;
+
+// Key for image #i of a message: index 0 keeps the bare id (single-image callers use it).
+function localKey(id: string, i = 0): string {
+  return i ? `${id}:${i}` : id;
+}
 
 function rememberLocalImage(id: string, file: File): void {
   if (!id) return;
@@ -436,15 +454,15 @@ function rememberLocalImage(id: string, file: File): void {
   }
 }
 
-export function localImageUrl(id: string): string | undefined {
-  return localImages.get(id);
+export function localImageUrl(id: string, i = 0): string | undefined {
+  return localImages.get(localKey(id, i));
 }
 
 // Send v2: multipart with an image, plain JSON without. Returns the created message id to bind the
 // guest delete password immediately. Empty string = the server dropped the send as a duplicate
 // (double Enter): no record, nothing to bind.
 export async function postMessageV2(text: string, opts: ShoutPostOptions = {}): Promise<string> {
-  const { replyTo, channel, anon, delPass, image } = opts;
+  const { replyTo, channel, anon, delPass, image, extraImages } = opts;
   const mask = anonMask();
   let res: { id?: string; duplicate?: boolean };
 
@@ -467,9 +485,11 @@ export async function postMessageV2(text: string, opts: ShoutPostOptions = {}): 
     if (anon) fd.append('anon', '1');
     if (mask) fd.append('mask', mask);
     if (delPass) fd.append('del_pass', delPass);
-    fd.append('image', await nameWithSize(image));
+    const all = [image, ...(extraImages ?? [])];
+    // Same field name repeated: the server takes parts in order (first → `image`, rest → `images`).
+    for (const f of all) fd.append('image', await nameWithSize(f));
     res = await pb.send('/api/custom/shoutbox', { method: 'POST', body: fd });
-    if (res?.id) rememberLocalImage(res.id, image);
+    if (res?.id) all.forEach((f, i) => rememberLocalImage(localKey(res.id!, i), f));
   }
   return res?.id ?? '';
 }
@@ -506,11 +526,13 @@ export async function fetchWho(): Promise<{ online: number; who: ShoutWho[] } & 
 }
 
 // Message image URL: thumb '360x0' for the feed, none for full view.
-export function messageImageUrl(m: ShoutMessage, thumb?: string): string | undefined {
-  if (!m.image) return undefined;
+// `name` picks another image of the message (from messageImageNames).
+export function messageImageUrl(m: ShoutMessage, thumb?: string, name?: string): string | undefined {
+  const file = name || m.image;
+  if (!file) return undefined;
   return pb.files.getURL(
     { id: m.id, collectionName: COL } as never,
-    m.image,
+    file,
     thumb ? { thumb } : {},
   );
 }

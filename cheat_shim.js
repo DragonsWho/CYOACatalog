@@ -72,7 +72,198 @@
     }
     return null;
   }
-  function ready() { return isAppShape(getApp()); }
+  function ready() { return isAppShape(getApp()) || !!dwGame(); }
+
+  // "CYOA Engine v5" (DW's own engine, not ICC-shaped): global `window.game` = CYOAEngine instance,
+  // data in game.data.sections[].cards[], selection in game.state.selectedCards (Set). Saver + point
+  // cheats (card/row cheats need the ICC store). Code = the engine's own base64 save line; importBuild() takes it.
+  var dwMode = false;
+  function dwGame() {
+    var g = window.game;
+    return g && g.state && g.state.selectedCards instanceof Set && g.data && Array.isArray(g.data.sections) &&
+      typeof g.serializeState === 'function' && typeof g.importBuild === 'function' ? g : null;
+  }
+  function dwSerializeBuild() {
+    var g = dwGame(), choices = [], rowNames = [];
+    g.data.sections.forEach(function (s) {
+      var picked = (s.cards || []).filter(function (c) {
+        return c.type !== 'comment' && !c.dontExport && g.state.selectedCards.has(c.id);
+      });
+      if (!picked.length) return;
+      var r = rowNames.length;
+      rowNames.push(stripHtml(s.title || s.id).slice(0, BUILD_ROW_NAME_MAX));
+      picked.forEach(function (c) {
+        var o = { id: c.id, title: stripHtml(c.title || c.id), r: r };
+        var n = c.stackable && typeof g.getCardCount === 'function' ? g.getCardCount(c.id) : 0;
+        if (n > 1) o.n = n;
+        choices.push(o);
+      });
+    });
+    var points = [];
+    Object.keys(g.data.pointSystems || {}).forEach(function (k) {
+      if (!dwOrigVisible(k, g.data.pointSystems[k])) return;
+      points.push({ name: typeof g.statLabel === 'function' ? stripHtml(g.statLabel(k)) : k, value: g.state.points[k] });
+    });
+    var code = '';
+    try {
+      var json = JSON.stringify(g.serializeState());
+      code = typeof g.constructor.toBase64 === 'function' ? g.constructor.toBase64(json)
+        : btoa(unescape(encodeURIComponent(json)));
+    } catch (e) { }
+    return { count: choices.length, code: code,
+      summary: { count: choices.length, points: points, rows: rowNames, choices: choices } };
+  }
+  function dwApplyBuild(code) {
+    var g = dwGame();
+    var ok = false;
+    try { ok = !!(g && g.importBuild(String(code || ''))); } catch (e) { }
+    if (ok) statsMark('loaded');
+    toast(ok ? 'Build loaded.' : 'Could not load this build.');
+  }
+  function renderDwSaverInto(container) {
+    var box = el('div', 'locked');
+    box.appendChild(el('div', 'lockmsg',
+      'Save your current choices as a build: post it in the comments to share it, or keep it private, visible only to you.'));
+    var b = dwSerializeBuild();
+    box.appendChild(el('div', 'lockmeta', b.count
+      ? (b.count + ' card' + (b.count === 1 ? '' : 's') + ' selected.')
+      : 'No cards selected yet — pick your choices in the game first.'));
+    var pr = el('div', 'presets');
+    if (gateUnlocked === true) {
+      pr.appendChild(mkBtn('Update my build', 'p', function () { postBuild(false); }));
+      pr.appendChild(mkBtn('Post as new build', '', function () { postBuild(true, true); }));
+      pr.appendChild(mkBtn('Save new private build', '', function () { postBuild(true, false); }));
+    } else {
+      pr.appendChild(mkBtn('Post to comments', 'p', function () { postBuild(false, true); }));
+      pr.appendChild(mkBtn('Keep private', '', function () { postBuild(false, false); }));
+    }
+    box.appendChild(pr);
+    container.appendChild(box);
+  }
+  // Cheats. Pools (pointSystems) are live balances in state.points: write and commit; the engine's
+  // autosave keeps them. Derived stats are recomputed from cards on every toggle, so an edit is an
+  // offset re-applied after recomputeDerivedStats (session only). Hidden = not on the author's bar
+  // (visible:false, or hidden by a plugin's CSS like Soul Fighter's Fall).
+  var dwOrig = null;            // key → original config.visible
+  var dwHidden = null;          // key → hidden on the author's bar (measured before any reveal)
+  var dwDelta = {};             // cheat change per pool, undone by Reset cheats
+  var dwOffset = {};            // added to derived stats after every recompute
+  var dwShowHidden = false;
+  function dwOrigVisible(k, cfg) { return dwOrig && k in dwOrig ? dwOrig[k] : !!cfg.visible; }
+  function dwStats() {
+    var g = dwGame(), out = [];
+    Object.keys(g.data.pointSystems || {}).forEach(function (k) {
+      out.push({ key: k, kind: 'pool', cfg: g.data.pointSystems[k], value: g.state.points[k] });
+    });
+    Object.keys(g.data.derivedStats || {}).forEach(function (k) {
+      out.push({ key: k, kind: 'derived', cfg: g.data.derivedStats[k], value: g.state.derived[k] || 0 });
+    });
+    return out;
+  }
+  function dwStatName(st) { return stripHtml(st.cfg.fullName || st.cfg.name || st.key); }
+  function dwMeasureHidden() {
+    if (dwHidden) return dwHidden;
+    var hidden = {};
+    dwStats().forEach(function (st) {
+      var item = document.querySelector('#points-container .point-item[data-point-key="' + st.key + '"]');
+      hidden[st.key] = !item || getComputedStyle(item).display === 'none';
+    });
+    return (dwHidden = hidden);
+  }
+  function dwHook(g) {
+    dwOrig = {};
+    dwStats().forEach(function (st) { dwOrig[st.key] = st.kind === 'pool' ? !!st.cfg.visible : st.cfg.visible !== false; });
+    var recompute = g.recomputeDerivedStats.bind(g);
+    g.recomputeDerivedStats = function () {
+      recompute();
+      Object.keys(dwOffset).forEach(function (k) { if (k in g.state.derived) g.state.derived[k] += dwOffset[k]; });
+    };
+    // Reset / loaded build bring their own points: our deltas no longer describe them.
+    if (typeof g.on === 'function') {
+      g.on('reset', function () { dwDelta = {}; if (panelOpen) renderPanel(); });
+      g.on('stateRestored', function () { dwDelta = {}; if (panelOpen) renderPanel(); });
+    }
+  }
+  function dwSetStat(st, v) {
+    var g = dwGame();
+    if (!isFinite(v)) return;
+    statsMark('cheated');
+    if (st.kind === 'pool') {
+      dwDelta[st.key] = (dwDelta[st.key] || 0) + (v - (g.state.points[st.key] || 0));
+      g.state.points[st.key] = v;
+    } else {
+      var base = (g.state.derived[st.key] || 0) - (dwOffset[st.key] || 0);
+      dwOffset[st.key] = v - base;
+    }
+    g.commit();
+  }
+  function dwResetCheats() {
+    var g = dwGame();
+    Object.keys(dwDelta).forEach(function (k) { g.state.points[k] = (g.state.points[k] || 0) - dwDelta[k]; });
+    dwDelta = {}; dwOffset = {};
+    if (dwShowHidden) dwRevealHidden(false);
+    g.commit();
+  }
+  function dwRevealHidden(on) {
+    var g = dwGame(), hidden = dwMeasureHidden();
+    dwShowHidden = on;
+    if (on) statsMark('cheated');
+    var css = '';
+    if (on) {
+      var shown = document.querySelector('#points-container .point-item');
+      var disp = shown && getComputedStyle(shown).display !== 'none' ? getComputedStyle(shown).display : 'flex';
+      Object.keys(hidden).forEach(function (k) {
+        if (hidden[k]) css += '#points-container .point-item[data-point-key="' + k + '"]{display:' + disp + '!important}';
+      });
+    }
+    var s = document.getElementById('cyoa-dw-reveal');
+    if (!s) { s = document.createElement('style'); s.id = 'cyoa-dw-reveal'; (document.head || document.documentElement).appendChild(s); }
+    s.textContent = css;
+    // Not rendered at all (visible:false) → flip the flag and let the engine redraw its bar.
+    dwStats().forEach(function (st) {
+      if (on && !dwOrig[st.key]) st.cfg.visible = true;
+      else if (!on) st.cfg.visible = st.kind === 'pool' ? dwOrig[st.key] : (dwOrig[st.key] ? st.cfg.visible : false);
+    });
+    try { if (typeof g.renderPointBar === 'function') g.renderPointBar(); g.updatePointBarValues(); } catch (e) { }
+  }
+  function renderDwCheatsInto(container) {
+    var hidden = dwMeasureHidden();
+    container.appendChild(el('div', 'sec', 'Points'));
+    dwStats().forEach(function (st) {
+      var row = el('div', 'prow');
+      row.appendChild(el('span', 'pname', dwStatName(st) + (hidden[st.key] ? ' (hidden)' : '')));
+      var vals = el('div', 'pvals');
+      var step = st.kind === 'pool' ? 10 : 1;
+      var minus = el('button', 'btn icon', '−');
+      var num = el('input', 'num wide'); num.type = 'number'; num.value = st.value;
+      var plus = el('button', 'btn icon', '+');
+      var set = function (v) { dwSetStat(st, v); num.value = st.kind === 'pool' ? dwGame().state.points[st.key] : dwGame().state.derived[st.key]; };
+      minus.addEventListener('click', function () { set((parseFloat(num.value) || 0) - step); });
+      plus.addEventListener('click', function () { set((parseFloat(num.value) || 0) + step); });
+      num.addEventListener('change', function () { set(parseFloat(num.value)); });
+      vals.appendChild(minus); vals.appendChild(num); vals.appendChild(plus);
+      row.appendChild(vals);
+      container.appendChild(row);
+    });
+    if (dwStats().some(function (st) { return st.kind === 'derived'; })) {
+      container.appendChild(el('div', 'hint',
+        'Some stats are counted from your cards: a change is kept on top of that count until you reload the game.'));
+    }
+    var pr = el('div', 'presets');
+    if (Object.keys(hidden).some(function (k) { return hidden[k]; })) {
+      pr.appendChild(mkBtn(dwShowHidden ? 'Hide hidden points' : 'Show hidden points in bar', '', function () {
+        dwRevealHidden(!dwShowHidden); renderPanel();
+      }));
+    }
+    pr.appendChild(mkBtn('Reset cheats', 'p', function () { dwResetCheats(); renderPanel(); }));
+    container.appendChild(pr);
+
+    container.appendChild(el('div', 'sec', 'Build'));
+    var bp = el('div', 'presets');
+    bp.appendChild(mkBtn('Update my build', '', function () { postBuild(false); }));
+    bp.appendChild(mkBtn('Post as new build', '', function () { postBuild(true, true); }));
+    container.appendChild(bp);
+  }
 
   function engineKind() {
     var idx = STORE_ACCESSORS.indexOf(storeAccessor);
@@ -1148,7 +1339,7 @@
   // a second. isPublic true → also posted in the thread; false → private (still unlocks cheats);
   // undefined → keep previous visibility.
   function postBuild(forceNew, isPublic) {
-    var b = serializeBuild();
+    var b = dwMode ? dwSerializeBuild() : serializeBuild();
     if (!b.count) { toast('Select at least one card first.'); return; }
     var msg = { kind: 'postBuild', build: { code: b.code, summary: b.summary }, newBuild: !!forceNew };
     if (isPublic !== undefined) msg.isPublic = !!isPublic;
@@ -1264,23 +1455,63 @@
     if (panelOpen) renderPanel();
     toast('Build loaded (best-effort).');
   }
-  // Hand the whole string to classic's own importer (root App `newActivated` + loadActivated()):
-  // restores rolled randoms, which clicking can't (clicking re-rolls). Used only when tokens need
-  // it; plain selections use the click path (failures visible per card).
-  function classicImporterVm() {
+  // Classic loads go through the engine's own importer (`newActivated` + import method): it writes
+  // the store, so it reaches cards the click path can't — rows gated behind section toggles aren't
+  // mounted (build loaded with sections closed kept only the open section) — and replays rolled
+  // randoms (clicking re-rolls). Newer bundles: loadActivated() on the viewer. Older ones:
+  // cleanActivated() on the Activated dialog, mounted only while open.
+  function classicImporter() {
     var found = null;
     classicEachVm(function (vm) {
-      if (!found && vm && typeof vm.loadActivated === 'function' && 'newActivated' in vm) found = vm;
+      if (found || !vm || !('newActivated' in vm)) return;
+      var m = (vm.$options && vm.$options.methods) || {};
+      if (typeof m.loadActivated === 'function') found = { vm: vm, run: 'loadActivated' };
+      else if (typeof m.cleanActivated === 'function' && String(m.cleanActivated).indexOf('newActivated') !== -1) {
+        found = { vm: vm, run: 'cleanActivated' };
+      }
     });
     return found;
   }
-  function loadViaClassicImporter(norm) {
-    var vm = classicImporterVm(); if (!vm) return false;
+  // Mounts the Activated dialog for one tick when no importer is mounted; cb(importer|null).
+  function withClassicImporter(cb) {
+    var imp = classicImporter();
+    if (imp) { cb(imp); return; }
+    var host = null;
+    classicEachVm(function (vm) {
+      if (!host && vm && 'currentComponent' in vm && vm.$options.components &&
+          vm.$options.components.appActivatedViewer) host = vm;
+    });
+    if (!host) { cb(null); return; }
+    var prev = host.currentComponent;
+    host.currentComponent = 'appActivatedViewer';
+    host.$nextTick(function () {
+      try { cb(classicImporter()); } finally { host.currentComponent = prev; }
+    });
+  }
+  // Importers that don't parse a suffix would drop the whole card — keep the click path then.
+  function classicImporterCovers(imp, norm) {
+    var m = imp.vm.$options.methods;
+    var src = (typeof m.activateObjectI === 'function' ? String(m.activateObjectI) : '') + String(m[imp.run]);
+    return ['/WORD#', '/IMG#', '/RND#'].every(function (k) {
+      return norm.indexOf(k) === -1 || src.indexOf(k) !== -1;
+    });
+  }
+  function loadViaClassicImporter(imp, norm) {
     try {
-      vm.newActivated = norm;
-      vm.loadActivated();
+      imp.vm.newActivated = norm;
+      imp.vm[imp.run]();
     } catch (e) { return false; }
     return true;
+  }
+  function loadClassic(norm) {
+    withClassicImporter(function (imp) {
+      if (imp && classicImporterCovers(imp, norm) && loadViaClassicImporter(imp, norm)) {
+        if (panelOpen) renderPanel();
+        toast('Build loaded.');
+        return;
+      }
+      loadByClick(parseBuildCode(norm));
+    });
   }
 
   // Peel in the engine's order (image, word, roll data): payloads are free text and may contain a
@@ -1305,18 +1536,14 @@
     });
     return want;
   }
-  function codeHasRolls(norm) { return norm.indexOf('/RND#') >= 0 || norm.indexOf('/RS#') >= 0; }
   function applyBuild(code) {
+    if (dwMode) { dwApplyBuild(code); return; }
     // Stored strings may use ", "; native import splits on bare comma.
     var norm = String(code || '').replace(/\s*,\s*/g, ',').replace(/^,+|,+$/g, '').trim();
     if (!norm) { toast('This build has no cards to load.'); return; }
     // Only ICC+2 ships the mdc Build Form; elsewhere that path spins for seconds then fails.
     if (engineKind() === 'iccplus2' && loadViaBuildForm(norm)) return;
-    if (engineKind() === 'classic' && codeHasRolls(norm) && loadViaClassicImporter(norm)) {
-      if (panelOpen) renderPanel();
-      toast('Build loaded.');
-      return;
-    }
+    if (engineKind() === 'classic') { loadClassic(norm); return; }
     loadByClick(parseBuildCode(norm));
   }
   function onHostMessage(e) {
@@ -1406,6 +1633,8 @@
     'background:' + FAB_BG + ';color:#fff;border:none;cursor:pointer;',
     'box-shadow:0 2px 10px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:0}',
     '.fab:active{transform:scale(.94)}',
+    '.wrap.dw .fab{bottom:calc(env(safe-area-inset-bottom,0px) + var(--dwlift,0px) + 10px)}',
+    '.wrap.dw.inbar .fab{display:none}',
     '.fab svg{width:34px;height:34px;display:block}',
     '.panel{position:fixed;left:0;right:0;bottom:0;max-height:72vh;overflow:auto;',
     'background:#151515;color:#dcdcdc;border-top:1px solid #2b2b2b;border-radius:14px 14px 0 0;',
@@ -1430,6 +1659,7 @@
     'input.pedit:focus{outline:none;border-color:#fc3447}',
     'input.num{width:52px;background:#0b0b0b;border:1px solid #2b2b2b;color:#fff;border-radius:8px;',
     'padding:7px 4px;font-size:14px;text-align:center}',
+    'input.num.wide{width:76px}',
     'input.num:focus{outline:none;border-color:#fc3447}',
     'input.color{width:40px;height:32px;padding:2px;background:#0b0b0b;border:1px solid #2b2b2b;',
     'border-radius:8px;cursor:pointer}',
@@ -1520,6 +1750,8 @@
     'transform:translateY(calc(100% + 128px))}',
     '.panel.open{transform:translateY(0)}',
     '.wrap.hasbar .panel{bottom:calc(env(safe-area-inset-bottom,0px) + 92px);padding-bottom:14px}',
+    '.wrap.dw .panel{bottom:calc(env(safe-area-inset-bottom,0px) + var(--dwlift,0px) + 60px)}',
+    '.wrap.dw.inbar .panel{bottom:calc(env(safe-area-inset-bottom,0px) + var(--dwlift,0px) + 10px)}',
     '}'
   ].join('');
 
@@ -2179,6 +2411,7 @@
   }
 
   function updateFab() {
+    dwPaintBarBtn();
     if (!fab) return;
     fab.innerHTML = mode === 'cheat' ? dieSvg(FAB_BG) : BUILD_SVG;
     fab.title = mode === 'cheat' ? 'Cheats' : 'Save your build';
@@ -2193,7 +2426,7 @@
     panel.innerHTML = '';
     var hd = el('div', 'hd');
     hd.appendChild(el('h3', null, mode === 'cheat' ? 'Cheats' : 'Your build'));
-    if (mode === 'cheat' && gateUnlocked === true) {
+    if (mode === 'cheat' && gateUnlocked === true && !dwMode) {
       hd.appendChild(el('span', 'hdhint', cardBtnMode
         ? 'Tap the die button on a card for its own settings & requirements.'
         : 'Long-press a card for its own settings & requirements.'));
@@ -2201,9 +2434,10 @@
     var x = el('button', 'x', '✕'); x.addEventListener('click', closePanel); hd.appendChild(x);
     panel.appendChild(hd);
 
-    if (mode !== 'cheat') { renderSaverInto(panel); return; }
+    if (mode !== 'cheat') { dwMode ? renderDwSaverInto(panel) : renderSaverInto(panel); return; }
 
     if (gateUnlocked !== true) { renderLockedInto(panel); return; }
+    if (dwMode) { renderDwCheatsInto(panel); return; }
 
     var seg = el('div', 'seg');
     var tp = el('button', activeTab === 'points' ? 'active' : null, 'Points');
@@ -2230,7 +2464,7 @@
     box.appendChild(el('div', 'lockmsg',
       'Play it straight first: make your choices, then save your build to unlock the cheat tools for this game. ' +
       'Post it in the comments to share it — or keep it private, visible only to you.'));
-    var b = serializeBuild();
+    var b = dwMode ? dwSerializeBuild() : serializeBuild();
     box.appendChild(el('div', 'lockmeta', b.count
       ? (b.count + ' card' + (b.count === 1 ? '' : 's') + ' selected — ready to save.')
       : 'No cards selected yet — pick your choices in the game first.'));
@@ -2748,9 +2982,198 @@
     window.addEventListener('resize', function () { closeCardMenu(); });
   }
 
+  // Play stats, anonymous (no user, no IP): engaged time, time per section, card clicks and the
+  // build the session ends with. One record per page load, upserted by a random sid with CUMULATIVE
+  // totals, so a lost or repeated flush never double-counts. Posted to the host's
+  // /api/custom/play-stats (play_stats.go) as a text/plain beacon: no CORS preflight. Needs a
+  // trusted host (cyoa.cafe page or lab); standalone loads send nothing. Keyed server-side by the
+  // hosted URL; the card id rides along when the host knows it. Cheat mode = cheated (lab sessions
+  // included), so the honest report filters them. Engine adapters: dw only so far.
+  var STATS_IDLE_MS = 60000, STATS_FLUSH_MS = 30000, STATS_MIN_ACTIVE = 10, STATS_MAX_KEYS = 3000;
+  var STATS_TITLE_MAX = 80;
+  var stats = null;
+  function statsTitle(t) { return stripHtml(t || '').slice(0, STATS_TITLE_MAX); }
+  function dwStatsAdapter() {
+    var g = dwGame();
+    var byId = {};
+    g.data.sections.forEach(function (s) { byId[s.id] = s; });
+    return {
+      engine: 'dw5',
+      sectionEls: function () { return document.querySelectorAll('section[data-section-id]'); },
+      sectionKey: function (e) {
+        var id = e.getAttribute('data-section-id');
+        return [id, statsTitle((byId[id] || {}).title || id), g.data.sections.indexOf(byId[id])];
+      },
+      // Player clicks only: the engine's card handler goes through toggleCard; forced picks, imports
+      // and resets don't.
+      hookClicks: function (cb) {
+        var toggle = g.toggleCard;
+        g.toggleCard = function (id) {
+          var before = g.state.selectedCards.has(id);
+          var r = toggle.apply(g, arguments);
+          var c = g.getCardById(id);
+          cb(id, statsTitle(c && (c.title || c.id)), before, g.state.selectedCards.has(id));
+          return r;
+        };
+        // A locked card never reaches toggleCard: count the attempt from the DOM.
+        document.addEventListener('click', function (e) {
+          var w = e.target && e.target.closest && e.target.closest('.card-wrapper[data-card-id]');
+          if (!w || !w.classList.contains('locked')) return;
+          var id = w.getAttribute('data-card-id'), c = g.getCardById(id), on = g.state.selectedCards.has(id);
+          cb(id, statsTitle(c && (c.title || c.id)), on, on);
+        }, true);
+      },
+      build: function () {
+        var b = g.serializeState();
+        b.derived = Object.assign({}, g.state.derived);
+        // Forced/granted picks are never clicked: without this the report knows them only by id.
+        b.titles = {};
+        (b.cards || []).forEach(function (id) { var c = g.getCardById(id); b.titles[id] = statsTitle(c && (c.title || id)); });
+        // Real names, not the player-facing '???' a plugin may show for a hidden stat.
+        b.labels = {};
+        dwStats().forEach(function (st) { b.labels[st.key] = dwStatName(st); });
+        return b;
+      }
+    };
+  }
+  function statsSid() {
+    var a = new Uint8Array(12);
+    crypto.getRandomValues(a);
+    return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+  function statsStart(ad) {
+    if (stats || !ad || !window.crypto || !crypto.getRandomValues) return;
+    stats = { ad: ad, sid: statsSid(), active: 0, sections: {}, cards: {}, keys: 0,
+      cheated: false, loaded: false, lastInput: Date.now(), dirty: false };
+    var bump = function () { stats.lastInput = Date.now(); };
+    ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(function (t) {
+      document.addEventListener(t, bump, { capture: true, passive: true });
+    });
+    ad.hookClicks(function (id, title, before, after) {
+      var c = stats.cards[id];
+      if (!c) {
+        if (stats.keys >= STATS_MAX_KEYS) return;
+        c = stats.cards[id] = { t: title, on: 0, off: 0, x: 0 }; stats.keys++;
+      }
+      // x = refused (locked, too expensive, forced): the click changed nothing.
+      if (before === after) c.x++; else if (after) c.on++; else c.off++;
+      stats.dirty = true;
+    });
+    setInterval(statsTick, 1000);
+    setInterval(statsFlush, STATS_FLUSH_MS);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') statsFlush(); });
+    window.addEventListener('pagehide', statsFlush);
+  }
+  // A second counts only while the tab is visible and the player touched it within the last minute.
+  function statsTick() {
+    if (document.visibilityState !== 'visible' || Date.now() - stats.lastInput > STATS_IDLE_MS) return;
+    stats.active++;
+    stats.dirty = true;
+    // The section crossing the reading line (40% down the viewport) is the one being read.
+    var y = window.innerHeight * 0.4, els = stats.ad.sectionEls();
+    for (var i = 0; i < els.length; i++) {
+      var r = els[i].getBoundingClientRect();
+      if (r.height && r.top <= y && r.bottom > y) {
+        var k = stats.ad.sectionKey(els[i]), s = stats.sections[k[0]];
+        if (!s) {
+          if (stats.keys >= STATS_MAX_KEYS) return;
+          // i = position in the game, so the report lists sections in reading order.
+          s = stats.sections[k[0]] = { t: k[1], s: 0, i: k[2] }; stats.keys++;
+        }
+        s.s++;
+        return;
+      }
+    }
+  }
+  function statsMark(flag) { if (stats && !stats[flag]) { stats[flag] = true; stats.dirty = true; } }
+  function statsFlush() {
+    if (!stats || !stats.dirty || !hostOrigin || stats.active < STATS_MIN_ACTIVE) return;
+    if (mode === 'cheat') stats.cheated = true;
+    var build = null;
+    try { build = stats.ad.build(); } catch (e) { }
+    if (build) build.loaded = stats.loaded;
+    var body = JSON.stringify({ v: 1, sid: stats.sid, url: location.origin + location.pathname,
+      game: currentGameId || '', engine: stats.ad.engine,
+      active: stats.active, sections: stats.sections, cards: stats.cards, build: build || {},
+      cheated: stats.cheated });
+    var url = hostOrigin + '/api/custom/play-stats';
+    var ok = false;
+    try { ok = navigator.sendBeacon(url, new Blob([body], { type: 'text/plain' })); } catch (e) { }
+    if (!ok) {
+      try { fetch(url, { method: 'POST', body: body, mode: 'no-cors', keepalive: true, credentials: 'omit' }); } catch (e) { }
+    }
+    stats.dirty = false;
+  }
+
+  // Our button joins the engine's own bar as one more `.bar-button` after hers, so it wears the
+  // game's button style; the floating FAB stays only when the bar is missing. Light DOM on purpose
+  // (shadow styles would not reach it). Die faces are painted in the background behind the button.
+  var dwBarBtn = null;
+  function dwFaceColor(e) {
+    for (; e; e = e.parentElement) {
+      var c = getComputedStyle(e).backgroundColor;
+      if (c && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c)) return c;
+    }
+    return '#fff';
+  }
+  function dwPaintBarBtn() {
+    if (!dwBarBtn) return;
+    dwBarBtn.innerHTML = mode === 'cheat' ? dieSvg(dwFaceColor(dwBarBtn)) : BUILD_SVG;
+    if (dwBarBtn.firstChild) dwBarBtn.firstChild.setAttribute('class', 'icon');
+    dwBarBtn.title = mode === 'cheat' ? 'Cheats' : 'Save your build';
+  }
+  function dwAttachBarBtn() {
+    if (dwBarBtn && dwBarBtn.isConnected) return;
+    var bar = document.getElementById('point-bar');
+    if (!bar) return;
+    if (!dwBarBtn) {
+      dwBarBtn = document.createElement('button');
+      dwBarBtn.type = 'button';
+      dwBarBtn.className = 'bar-button';
+      dwBarBtn.setAttribute('data-cyoa-cafe', 'build');
+      dwBarBtn.addEventListener('click', function () { panelOpen ? closePanel() : openPanel(); });
+    }
+    var own = bar.querySelectorAll(':scope > .bar-button:not([data-cyoa-cafe])');
+    if (own.length) own[own.length - 1].after(dwBarBtn); else bar.prepend(dwBarBtn);
+    dwPaintBarBtn();
+    root.querySelector('.wrap').classList.add('inbar');
+  }
+
+  // No ICC store: FAB + saver/points-cheat sheet + host bridge (no point bar, card menus, gestures).
+  function initDw() {
+    dwMode = true;
+    dwHook(dwGame());
+    statsStart(dwStatsAdapter());
+    build();
+    var wrap = root.querySelector('.wrap');
+    wrap.classList.add('dw');
+    // The engine's fixed bottom bar keeps its Menu (save/load) button in our corner → sit above it.
+    var lift = function () {
+      var b = document.getElementById('point-bar'), h = 0;
+      if (b) {
+        var r = b.getBoundingClientRect();
+        if (r.height && r.bottom >= window.innerHeight - 4) h = Math.round(r.height);
+      }
+      wrap.style.setProperty('--dwlift', h + 'px');
+    };
+    lift();
+    window.addEventListener('resize', lift);
+    setTimeout(lift, 1500);
+    dwAttachBarBtn();
+    // Re-attach if the game rebuilds its bar.
+    setInterval(dwAttachBarBtn, 1000);
+    window.addEventListener('message', onHostMessage);
+    announceReady();
+    if (mode === 'cheat') {
+      standaloneTimer = setTimeout(function () {
+        if (!hostPresent && gateUnlocked === null) { gateUnlocked = true; onGateResolved(); }
+      }, 1500);
+    }
+  }
+
   var tries = 0;
   var iv = setInterval(function () {
-    if (ready()) { clearInterval(iv); init(); }
+    if (ready()) { clearInterval(iv); isAppShape(getApp()) ? init() : initDw(); }
     else if (++tries > 400) clearInterval(iv);
   }, 500);
 })();

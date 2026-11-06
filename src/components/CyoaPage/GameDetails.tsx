@@ -1,8 +1,9 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useContext, lazy, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useContext, useCallback, lazy, Suspense } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { flushSync } from 'react-dom';
 import { requestSearchAuthor } from '../../utils/searchTagBus';
 
-import { Container, Typography, Box, CircularProgress, Grid2, Paper, Snackbar } from '@mui/material';
+import { Container, Typography, Box, ButtonBase, CircularProgress, Grid2, Paper, Snackbar } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import TagDisplay from './TagDisplay';
 import { webpAspect } from '../../utils/webpSize';
@@ -29,6 +30,21 @@ import { LOAD_BUILD_EVENT } from '../../utils/cheat';
 import DOMPurify from 'dompurify';
 import CyoaCompanionDrawer from './CyoaCompanionDrawer';
 import LazyMount from '../LazyMount';
+import { jumpTo } from './GameJumpButtons';
+import { setNbPrefs, useNbPrefs } from '../Notebook/v2/prefs';
+import { NB_ALL, NbFlag, NbLabContext } from '../Notebook/v2/lab/flags';
+import { useNbRoom, useNbWide } from '../Notebook/v2/room';
+import type { GameView } from '../Notebook/v2/NotebookV2';
+import { useBeta } from '../../utils/beta';
+import { useGameLab, useInGameLab } from '../GameLab/flags';
+import { useLabBundle } from '../GameLab/useLabBundle';
+import { useOwnZoom } from '../Notebook/v2/lab/ownZoom';
+import { useEdgeArc } from '../GameLab/edgeArc';
+import { alog, useArcLog } from '../GameLab/arcLog';
+import { LangSuggest, ReadStrip } from '../GameLab/ReadPanel';
+import { usePageDims } from '../../utils/pageDims';
+const GameNotebook = lazy(() => import('../Notebook/v2/GameNotebook'));
+const NO_FLAGS: ReadonlySet<NbFlag> = new Set();
 
 // Below the fold / owner-and-moderator only: separate chunks, fetched when needed.
 const Comments = lazy(() => import('./Comments/Comments'));
@@ -96,6 +112,37 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   // Build string awaiting hand-off to the shim (from a build card "Load"); cleared once pushed.
   const [pendingLoadCode, setPendingLoadCode] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  // "Go to the comments" in the icon row: mount the thread now and jump to it at once – a long static game would
+  // otherwise load page after page all the way down. The notebook's "hidden" pref brings its own way back here.
+  const commentsRef = useRef<HTMLDivElement>(null);
+  const [commentsNow, setCommentsNow] = useState(false);
+  // …and the game's pages that have not loaded yet wait (their placeholders keep the thread in place) until the
+  // reader comes back to the game
+  const [holdPages, setHoldPages] = useState(false);
+  const nbPrefs = useNbPrefs();
+  const jumpTopRef = useRef(0);
+  const toComments = () => {
+    // the hold must be in place BEFORE the jump: else the game's "load more" observer sees its sentinel fly past and
+    // adds a batch of placeholders above the thread in the same frame. The thread's box is a screen tall meanwhile –
+    // not mounted yet, the page would end right under it and the jump could not bring it to the top.
+    flushSync(() => { setCommentsNow(true); setHoldPages(true); });
+    jumpTo(commentsRef.current);
+    jumpTopRef.current = commentsRef.current?.getBoundingClientRect().top ?? 0;
+  };
+  // released when the reader heads back up to the game: the thread went down 40% of a screen from where the jump
+  // left it (jumpTo holds it there meanwhile). An observer on the game's box fired at once – its first report came
+  // from before the jump.
+  useEffect(() => {
+    if (!holdPages) return;
+    const onScroll = () => {
+      const el = commentsRef.current;
+      if (el && el.getBoundingClientRect().top - jumpTopRef.current > window.innerHeight * 0.4) setHoldPages(false);
+    };
+    // capture: the page may scroll in its own stage (lab ownZoom) – element scrolls don't bubble
+    document.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
+  }, [holdPages]);
+  useEffect(() => { setHoldPages(false); }, [id]);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const theme = useTheme();
@@ -225,6 +272,115 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
     };
   }, [game, activeVariant]);
 
+  // The beta (utils/beta, testers): a static game gets the new notebook instead of the old CYOA Calc – the lab page
+  // with every variant on – plus pages at their exact size (sizes known up front) and the chapter bar.
+  // the game lab (/game-lab/<id>, dev only) runs this page with the beta on and the static viewer v2 bundle
+  const inLab = useInGameLab();
+  const gl = useGameLab();
+  const beta = useBeta() || inLab;
+  const pagesGame = contentGame ?? game;
+  const reading = useLabBundle(inLab && pagesGame?.img_or_link === 'img' ? pagesGame : null);
+  const nbOn = beta && pagesGame?.img_or_link === 'img' && (pagesGame.cyoa_pages?.length ?? 0) > 0;
+  const nbFlags = nbOn ? NB_ALL : NO_FLAGS;
+  const nbWide = useNbWide(NB_ALL);
+  const nbRoom = useNbRoom(NB_ALL, nbWide);
+  const [nbView, setNbView] = useState<GameView>('fit');
+  const pagesBase = pagesGame ? `/api/files/${pagesGame.collectionId || 'games'}/${pagesGame.id}` : '';
+  const pageDims0 = usePageDims(nbOn ? pagesGame?.cyoa_pages : undefined, (f) => `${pagesBase}/${f}`, pagesGame?.cyoa_pages_meta, nbOn);
+  const pageDims = reading.dims ?? pageDims0; // the bundle knows every page's size up front
+  const exactPages = nbOn && !!pageDims && pageDims.length === (pagesGame?.cyoa_pages?.length ?? 0);
+  const dimsPending = nbOn && pageDims === undefined;
+  // game lab ownZoom (phone): the whole page lives in a full-screen scroller and the game zooms itself – the page
+  // never zooms, so the notebook's bar stays glued to the screen; double tap 2.5× / back (as /notebook-lab2)
+  const ownOn = inLab && gl('ownZoom') && nbOn && !nbWide;
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const stageCb = useCallback((el: HTMLDivElement | null) => { stageRef.current = el; setStageEl(el); }, []);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef(1);
+  const [ownZoomV, setOwnZoomV] = useState(1);
+  const [headH, setHeadH] = useState(56);
+  useLayoutEffect(() => {
+    const h = document.querySelector('header')?.getBoundingClientRect().bottom;
+    if (h && h > 0) setHeadH(Math.round(h));
+  }, [ownOn]);
+  // the canvas's width at zoom 1; measured only while the column is not widened (edgeSticky makes the canvas's parent
+  // as wide as the zoomed canvas)
+  const baseRef = useRef(0);
+  const ownBase = useCallback(() => {
+    const box = stageRef.current?.querySelector<HTMLElement>('[data-own-center]');
+    if (!box?.hasAttribute('data-wide') || !baseRef.current) baseRef.current = canvasRef.current?.parentElement?.clientWidth ?? window.innerWidth;
+    return baseRef.current;
+  }, []);
+  // zoomCenter: the zoomed canvas grows both ways from the column's centre and the rest of the page (head, description,
+  // comments) stands in the middle of the same width – set straight on the DOM, the zoom's scroll maths runs right after
+  const zoomCenter = ownOn && gl('zoomCenter');
+  // edgeSticky: zoomed in, the column is as wide as the zoomed game and everything but the game (head, description,
+  // comments, the reading strip) is sticky on both sides at its zoom-1 width: wherever the view pans, it stays on screen
+  // as at zoom 1 – drawn by the compositor with the scroll, nothing to correct afterwards (edgeArc moved the column by
+  // the vertical scroll only, so a diagonal fling's sideways momentum threw it off – arcLog, author's phone 06.11)
+  const edgeSticky = ownOn && gl('edgeSticky');
+  const ownLayout = useCallback((z: number) => {
+    const cv = canvasRef.current;
+    const box = stageRef.current?.querySelector<HTMLElement>('[data-own-center]');
+    if (!cv || !box) return;
+    if (edgeSticky) {
+      const wide = z > 1.001;
+      const base = ownBase();
+      const pad = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+      box.style.marginLeft = '';
+      cv.style.marginLeft = '';
+      box.style.maxWidth = wide ? 'none' : '';
+      box.style.width = wide ? `${Math.round(base * z + 2 * pad)}px` : '';
+      box.style.setProperty('--gl-col', `${base}px`);
+      box.style.setProperty('--gl-pad', `${pad}px`);
+      box.toggleAttribute('data-wide', wide);
+      return;
+    }
+    box.removeAttribute('data-wide');
+    box.style.width = '';
+    box.style.maxWidth = '';
+    const extra = zoomCenter && z > 1 ? Math.round((ownBase() * (z - 1)) / 2) : 0;
+    box.style.marginLeft = extra ? `${extra}px` : '';
+    cv.style.marginLeft = extra ? `${-extra}px` : '';
+  }, [zoomCenter, edgeSticky, ownBase]);
+  const { fit: ownFit } = useOwnZoom(ownOn && !!stageEl, stageRef, canvasRef, ownBase, zoomRef, setOwnZoomV, ownLayout);
+  // edgeArc: zoomed in, the content column slides to the screen's middle along with the scroll away from the game
+  // (a scroll-driven animation – the compositor's frame rate); see GameLab/edgeArc
+  const edgeArc = ownOn && gl('edgeArc') && !edgeSticky;
+  useEdgeArc(edgeArc, stageEl, canvasRef, zoomRef, headH, ownZoomV);
+  const arcLog = ownOn && gl('arcLog'); // flight recorder for phone sessions (GameLab/arcLog)
+  useArcLog(arcLog, stageEl, zoomRef);
+  // edgeSnap: zoomed in and scrolled past the game's pages (to the head or the comments) – glide sideways to that content
+  const edgeSnap = ownOn && gl('edgeSnap') && !edgeArc;
+  useEffect(() => {
+    const st = stageEl;
+    if (!edgeSnap || !st) return undefined;
+    let t = 0;
+    const check = () => {
+      const cv = canvasRef.current;
+      const box = st.querySelector<HTMLElement>('[data-own-center]');
+      if (!cv || !box || zoomRef.current <= 1.05) return;
+      const sr = st.getBoundingClientRect();
+      const cr = cv.getBoundingClientRect();
+      if (cr.bottom > sr.top + headH && cr.top < sr.bottom - 96) return; // a page still shows
+      // the content column's middle to the screen's middle (its own width is about the screen's)
+      const br = box.getBoundingClientRect();
+      const target = Math.max(0, Math.round(st.scrollLeft + br.left - sr.left + (br.width - st.clientWidth) / 2));
+      if (Math.abs(target - st.scrollLeft) > 4) st.scrollTo({ left: target, behavior: 'smooth' });
+    };
+    const onScroll = () => { window.clearTimeout(t); t = window.setTimeout(check, 160); };
+    st.addEventListener('scroll', onScroll, { passive: true });
+    return () => { st.removeEventListener('scroll', onScroll); window.clearTimeout(t); };
+  }, [edgeSnap, stageEl, headH]);
+  useEffect(() => { if (!ownOn) { zoomRef.current = 1; setOwnZoomV(1); } }, [ownOn]);
+  const similarRef = useRef<HTMLDivElement>(null);
+  const similarEl = useCallback(() => similarRef.current, []);
+  const commentsEl = useCallback(() => commentsRef.current, []);
+  const toCommentsRef = useRef<() => void>(() => {});
+  toCommentsRef.current = toComments;
+  const onNbComments = useCallback(() => toCommentsRef.current(), []);
+
   // Pill click: store as a GLOBAL preference + reflect in URL (shareable).
   const handleSelectLang = (lang: string) => {
     setPrefLang(lang);
@@ -311,7 +467,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         // Canonical redirect: legacy ids and retired slugs → /game/<slug>, preserving query
         // (?lang=…) and hash. Client-side replace; the guard above prevents refetching.
         const canonicalKey = gameCanonicalKey(gameData);
-        if (id !== canonicalKey) {
+        if (id !== canonicalKey && !inLab) { // the game lab stays on /game-lab/<id>
           skipRefetchKeyRef.current = canonicalKey;
           navigate(`/game/${canonicalKey}${window.location.search}${window.location.hash}`, {
             replace: true,
@@ -456,7 +612,19 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   if (!game) return <Typography align="center" sx={{ mt: 4 }}>Game not found or failed to load.</Typography>;
 
   return (
-    <Container maxWidth="lg" disableGutters sx={{ px: { xs: 1, sm: 2 } }}> 
+    <NbLabContext.Provider value={nbFlags}>
+    {/* beta: the notebook's PC window docked along an edge takes a column of the screen, its bar the bottom */}
+    <Box ref={stageCb} data-lab={ownOn ? 'ownZoom' : undefined} data-hscroll={ownOn && ownZoomV > 1 ? '' : undefined} sx={ownOn ? {
+      position: 'fixed', inset: 0, zIndex: 1, overflow: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-x pan-y',
+      pt: `${headH}px`, pb: '96px', bgcolor: theme.palette.background.default, WebkitTapHighlightColor: 'transparent',
+    } : nbOn ? { [nbRoom.colRight ? 'pr' : 'pl']: `${nbRoom.colW}px`, pb: typeof nbRoom.padBottom === 'number' ? `${nbRoom.padBottom}px` : nbRoom.padBottom } : undefined}>
+    <Container data-own-center={ownOn ? '' : undefined} maxWidth="lg" disableGutters sx={{
+      px: { xs: 1, sm: 2 },
+      // edgeSticky (zoomed): all but the game stays on screen sideways, at the zoom-1 column width
+      '&[data-wide] > :not([data-game-box]), &[data-wide] [data-game-box] > :not(:last-child)': {
+        position: 'sticky', left: 'var(--gl-pad)', right: 'var(--gl-pad)', width: 'var(--gl-col)', maxWidth: 'var(--gl-col)', boxSizing: 'border-box',
+      },
+    }}> 
       <Paper
         elevation={3}
         sx={{
@@ -617,6 +785,10 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
               onReuploadGame={
                 isModerator && game.iframe_url ? () => setReuploadOpen(true) : undefined
               }
+              commentsCount={game.comments_count}
+              onJumpComments={toComments}
+              calcHidden={nbPrefs.off}
+              onShowCalc={() => setNbPrefs({ off: false })}
             />
           </Grid2>
         </Grid2>
@@ -642,13 +814,25 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         </Box>
       </Paper>
 
-      <Box sx={{ mb: 3, mt: 3 }}>
+      <Box data-game-box="" sx={{ mb: 3, mt: 3 }}>
+        {inLab && <LangSuggest r={reading} />}
+        {inLab && gl('panelTop') && <ReadStrip r={reading} chatLock={gl('chatLock')} />}
         <GameContent
           game={contentGame ?? game}
+          holdPages={holdPages}
           cheatsActive={cheatsOn}
           onCheatReady={handleCheatReady}
           loadCode={pendingLoadCode}
           onLoadSent={() => setPendingLoadCode(null)}
+          dims={nbOn ? pageDims ?? null : null}
+          dimsPending={dimsPending}
+          view={nbOn && nbWide ? nbView : undefined}
+          onView={setNbView}
+          viewButtons={!nbOn}
+          bleedInset={nbOn ? nbRoom.colW : 0}
+          bundle={reading.view}
+          ownZoom={ownOn}
+          canvasRef={canvasRef}
         />
       </Box>
 
@@ -657,20 +841,24 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         the next one. Also the only links from the card to the catalog — see SimilarGamesStrip.
       */}
       {/* Mounted at once: its skeleton reserves the exact height; it fetches only when near. */}
+      <Box ref={similarRef}>
       <Suspense fallback={null}>
         <SimilarGamesStrip game={game} filterMode={filterMode} />
       </Suspense>
+      </Box>
 
       {/* Straight away when the link targets a comment or summons a moderator (?call=mod). */}
       {/* 800px ahead: Comments (height unknown until loaded) mount while the footer below is still
           off-screen, so its move isn't a visible layout shift. */}
-      <LazyMount margin="800px" eager={/^#comment-/.test(window.location.hash) || searchParams.get('call') === 'mod'}>
+      <Box ref={commentsRef} id="comments" sx={{ scrollMarginTop: '64px', minHeight: holdPages ? '100vh' : undefined }}>
+      <LazyMount margin="800px" eager={commentsNow || /^#comment/.test(window.location.hash) || searchParams.get('call') === 'mod'}>
         <Suspense fallback={null}>
           <Box>
             <Comments game={game} />
           </Box>
         </Suspense>
       </LazyMount>
+      </Box>
 
       {/*
         Game breakdown for readers and search engines at the very bottom, collapsed (why here, not
@@ -678,7 +866,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
       */}
       <GameAbout gameId={game.id} />
       
-      {game && game.img_or_link === 'img' && (
+      {game && game.img_or_link === 'img' && !nbOn && (
         <CyoaCompanionDrawer gameId={game.id} />
       )}
 
@@ -722,7 +910,28 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       />
     </Container>
-
-    
+    </Box>
+      {/* outside the own-zoom stage: its fixed layers must not share the stage's stacking context */}
+      {nbOn && pagesGame && (
+        <Suspense fallback={null}>
+          <GameNotebook game={game} pagesGame={pagesGame} wide={nbWide} exact={exactPages} view={nbView} onView={setNbView}
+            onComments={onNbComments} commentsEl={commentsEl} similarEl={similarEl} barRight={nbRoom.colRight ? nbRoom.colW : 0}
+            manifest={gl('ocrSugg') ? reading.manifest : null} scroller={ownOn ? stageEl : null} />
+        </Suspense>
+      )}
+      {ownOn && ownZoomV > 1 && (
+        <ButtonBase data-lab="ownZoom" onClick={ownFit} sx={{
+          position: 'fixed', top: headH + 8, right: 8, zIndex: 2, height: 30, px: 1.25, borderRadius: 99, fontSize: 13, fontWeight: 700,
+          bgcolor: 'rgba(14,14,14,.85)', color: '#dcdcdc', border: '1px solid rgba(255,255,255,.16)',
+        }}>{ownZoomV.toFixed(1)}× · fit</ButtonBase>
+      )}
+      {arcLog && (
+        <ButtonBase data-lab="arcLog" onClick={() => { alog('mark'); navigator.vibrate?.(30); }} sx={{
+          // top centre: the lab panel sits top-left on a phone, the zoom button top-right
+          position: 'fixed', top: headH + 8, left: '50%', transform: 'translateX(-50%)', zIndex: 1300, height: 30, px: 1.25, borderRadius: 99, fontSize: 13, fontWeight: 700,
+          bgcolor: 'rgba(160,20,20,.85)', color: '#fff', border: '1px solid rgba(255,255,255,.2)',
+        }}>● mark</ButtonBase>
+      )}
+    </NbLabContext.Provider>
   );
 }

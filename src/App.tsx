@@ -10,6 +10,7 @@ import Footer from './components/Footer/Footer';
 import OverloadNotice from './components/OverloadNotice';
 import SearchPage from './components/Search/SearchPage';
 import AppErrorBoundary from './components/AppErrorBoundary';
+import './utils/beta'; // ?beta=1 / ?beta=0 on any page (testers)
 import PrepaintFallback from './components/PrepaintFallback';
 
 const GameDetails = lazy(() => import('./components/CyoaPage/GameDetails'));
@@ -18,6 +19,7 @@ const PipelineReviewPanel = lazy(() => import('./components/ModeratorPanel/Pipel
 const CommentsModerationPanel = lazy(() => import('./components/ModeratorPanel/CommentsModerationPanel'));
 const PublicationQueuePanel = lazy(() => import('./components/ModeratorPanel/PublicationQueuePanel'));
 const ViewStatsPanel = lazy(() => import('./components/ModeratorPanel/ViewStatsPanel'));
+const PlayStatsPanel = lazy(() => import('./components/ModeratorPanel/PlayStatsPanel'));
 const ModRequestsPanel = lazy(() => import('./components/Moderation/ModRequestsPanel'));
 const SemanticSearchPage = lazy(() => import('./components/Search/SemanticSearchPage'));
 const PrivacyPolicy = lazy(() => import('./components/Header/Legal/PrivacyPolicy'));
@@ -52,6 +54,11 @@ const ModToolsPage = lazy(() => import('./components/ModTools/ModToolsPage'));
 const TranslateHub = lazy(() => import('./components/Translate/TranslateHub'));
 const TranslateDesk = lazy(() => import('./components/Translate/TranslateDesk'));
 const CoordinatorPage = lazy(() => import('./components/Translate/CoordinatorPage'));
+const SuggestionsPage = lazy(() => import('./components/Translate/SuggestionsPage'));
+const TrModeratorPage = lazy(() => import('./components/Translate/ModeratorPage'));
+const StaticLab5 = lazy(() => import('./components/StaticLab5/StaticLab5'));
+const StaticLab6 = lazy(() => import('./components/StaticLab6/StaticLab6'));
+const NotebookLab = lazy(() => import('./components/Notebook/NotebookLab'));
 
 import {
   AuthContext,
@@ -621,9 +628,16 @@ export default function App() {
                 <Route path="/static-lab3/:key" element={<StaticLab3 />} />
                 <Route path="/static-lab4" element={<StaticLab4 />} />
                 <Route path="/static-lab4/:key" element={<StaticLab4 />} />
+                {/* Codex alternatives: lab5 = standalone sample workspace, lab6 = workspace over lab4 bundles. */}
+                <Route path="/static-lab5" element={<StaticLab5 />} />
+                <Route path="/static-lab6" element={<StaticLab6 />} />
+                <Route path="/static-lab6/:key" element={<StaticLab6 />} />
+                <Route path="/notebook-lab" element={<NotebookLab />} />
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
                 <Route path="/translate" element={<TranslateHub />} />
                 <Route path="/translate/coord" element={<CoordinatorPage />} />
+                <Route path="/translate/all" element={<SuggestionsPage />} />
+                <Route path="/translate/mod" element={<TrModeratorPage />} />
                 <Route path="/translate/:key" element={<TranslateDesk />} />
                 <Route path="/chat-lab" element={<Navigate to="/chat" replace />} />
                 <Route path="/chat-swipe-lab" element={<Navigate to="/chat" replace />} />
@@ -713,6 +727,14 @@ export default function App() {
                   element={
                     <ModeratorRoute perm="stats">
                       <ViewStatsPanel />
+                    </ModeratorRoute>
+                  }
+                />
+                <Route
+                  path="/moderator/play-stats"
+                  element={
+                    <ModeratorRoute perm="play_stats">
+                      <PlayStatsPanel />
                     </ModeratorRoute>
                   }
                 />

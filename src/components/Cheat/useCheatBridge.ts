@@ -47,6 +47,8 @@ interface CheatBridgeOptions {
   // Current view state pushed to the shim on every change so its buttons match — from inside the
   // iframe neither immersive mode nor iOS-fallback fullscreen is observable.
   viewState?: { immersive: boolean; fullscreen: boolean };
+  // Moderator test lab: cheats open without a saved build (the game may have no card to save to).
+  unlockCheats?: boolean;
 }
 
 function iframeOrigin(src: string): string {
@@ -76,7 +78,7 @@ export function useCheatBridge(
 ): void {
   const {
     src, gameId: knownGameId, enabled = true, mode, onReady, loadCode, onLoadSent,
-    onFullscreenRequest, onExpandRequest, onBarTakeover, viewState,
+    onFullscreenRequest, onExpandRequest, onBarTakeover, viewState, unlockCheats,
   } = opts;
   const gameIdRef = useRef<string | null>(null);
   const resolvedRef = useRef(false);
@@ -215,7 +217,7 @@ export function useCheatBridge(
         await waitResolved();
         const gid = gameIdRef.current;
         const uid = pb.authStore.model?.id;
-        const unlocked = gid && uid ? await hasAnyBuild(gid, uid) : false;
+        const unlocked = unlockCheats || (gid && uid ? await hasAnyBuild(gid, uid) : false);
         send({ kind: 'gate', gameId: gid, unlocked });
         shimReadyRef.current = true;
         sendMode();
@@ -282,7 +284,7 @@ export function useCheatBridge(
       sendModeRef.current = null;
       sendViewStateRef.current = null;
     };
-  }, [src, iframeRef, enabled]);
+  }, [src, iframeRef, enabled, unlockCheats]);
 
   useEffect(() => {
     if (mode) sendModeRef.current?.();

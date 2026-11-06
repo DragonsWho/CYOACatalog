@@ -1580,7 +1580,13 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 					filePath = parts[1]
 				}
 				if filePath == "" && !strings.Contains(potentialGameSlug, ".") && !strings.HasSuffix(e.Request.URL.Path, "/") {
-					return e.Redirect(http.StatusMovedPermanently, "/"+potentialGameSlug+"/")
+					// Keep the query: ?__save=1 / ?__cheat=1 must survive the slash redirect or the shim
+					// is never injected (a pasted URL without the trailing slash lost cheats).
+					target := "/" + potentialGameSlug + "/"
+					if q := e.Request.URL.RawQuery; q != "" {
+						target += "?" + q
+					}
+					return e.Redirect(http.StatusMovedPermanently, target)
 				}
 				if filePath == "" {
 					filePath = "index.html"
@@ -2341,6 +2347,9 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			}
 			hs, _ := ensureHostingSlug(app, user)
 			target := fmt.Sprintf("https://%s.%s/%s/%s", hs, baseDomain, slug, filePath)
+			if q := e.Request.URL.RawQuery; q != "" {
+				target += "?" + q
+			}
 			// Edge-cached like the SPA shell (CF rule R6 respects origin TTLs).
 			e.Response.Header().Set("Cache-Control", "public, max-age=3600")
 			return e.Redirect(http.StatusMovedPermanently, target)

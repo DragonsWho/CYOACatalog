@@ -11,6 +11,7 @@
 import { ListResult } from 'pocketbase';
 import { Comment, commentsCollection, pb, User, authedFetch } from '../../../pocketbase/pocketbase';
 import { BUILD_MARKER } from './buildComment';
+import { POST_FENCE } from '../../Notebook/v2/postFence';
 import { analytics } from '../../../utils/analytics';
 
 export type CommentNodeData = Comment & { replies: CommentNodeData[] };
@@ -19,10 +20,12 @@ export type SortMode = 'new' | 'old' | 'top';
 // server-side ROOT condition — honest pagination per tab.
 export type ThreadFilter = 'all' | 'comments' | 'builds';
 
+// Notebook builds (```cyoa-notebook, Notebook/v2/share.ts) count as builds too; the cheat gate still looks only at
+// BUILD_MARKER (engine builds).
 const FILTER_EXPR: Record<ThreadFilter, string> = {
   all: '',
-  comments: ` && content !~ "${BUILD_MARKER}"`,
-  builds: ` && content ~ "${BUILD_MARKER}"`,
+  comments: ` && content !~ "${BUILD_MARKER}" && content !~ "${POST_FENCE}"`,
+  builds: ` && (content ~ "${BUILD_MARKER}" || content ~ "${POST_FENCE}")`,
 };
 
 // Field whitelist: keeps the `likes`/`children` arrays (potentially huge) and unused author fields

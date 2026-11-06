@@ -2076,6 +2076,9 @@ func main() {
 	registerChatEmoji(app)
 
 	registerBuildImages(app)
+	registerPlayStats(app)
+	// Notebook builds in the account (notebook.go); answers 503 until the `notebooks` collection exists.
+	registerNotebook(app)
 
 	// Register before other moderator handlers — they call hasPerm().
 	registerModPerms(app)

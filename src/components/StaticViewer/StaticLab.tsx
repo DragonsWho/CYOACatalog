@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom';
+import LabNav from './LabNav';
 import { Box, Container, Divider, Link, Stack, Typography } from '@mui/material';
 import { Game, pb } from '../../pocketbase/pocketbase';
 import Comments from '../CyoaPage/Comments/Comments';
@@ -37,6 +38,7 @@ export default function StaticLab() {
 
   return (
     <Container maxWidth="lg" sx={{ py: 2 }}>
+      <LabNav current={1} bundleKey={key} />
       <Typography variant="h5" sx={{ mb: 0.5 }}>{manifest?.title ?? 'Static viewer lab'}</Typography>
       <Stack direction="row" spacing={2} sx={{ mb: 2, flexWrap: 'wrap' }}>
         {LAB_BUNDLES.map((b) => (

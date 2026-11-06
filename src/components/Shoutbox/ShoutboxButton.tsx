@@ -30,7 +30,8 @@ const CHAT_ROUTE = '/chat';
 
 // Same prefix as the game route in App.tsx (`/game/:id`), for the "games_off" swipe mode (conflicts
 // with game input: swipe CYOAs, CyoaCompanionDrawer).
-const GAME_ROUTE_PREFIX = '/game/';
+// the game page, and its dev lab copy (/game-lab/<id>)
+const GAME_ROUTE = /^\/game(-lab)?\//;
 
 // Double click on the icon = full-page chat. Standard system threshold; the first click already
 // opened quick chat, so single clicks have no delay.
@@ -184,7 +185,7 @@ export default function ShoutboxButton({ iconFontSize, padding, rating }: Shoutb
       if (!s || openRef.current) return;
       if (window.location.pathname.startsWith(CHAT_ROUTE)) return;
       // "games_off": gesture live everywhere except game pages (conflicts with game input).
-      if (swipeOpenMode === 'games_off' && window.location.pathname.startsWith(GAME_ROUTE_PREFIX)) return;
+      if (swipeOpenMode === 'games_off' && GAME_ROUTE.test(window.location.pathname)) return;
       const t = e.changedTouches[0];
       const dx = s.x - t.clientX;
       const dy = Math.abs(s.y - t.clientY);

@@ -113,8 +113,13 @@ export default function CyoaCompanionDrawer({ gameId }: CyoaCompanionDrawerProps
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = setTimeout(() => {
       try {
+        // Keep fields other trackers store in the same key (static viewer's `log`): rewriting only
+        // {counters, notes} silently dropped the run journal.
+        const key = `cyoa_save_${gameId}`;
+        let prev: Record<string, unknown> = {};
+        try { const p = JSON.parse(localStorage.getItem(key) || '{}'); if (p && typeof p === 'object' && !Array.isArray(p)) prev = p; } catch { /* corrupt → overwrite */ }
         const stateToSave: GameState = { counters, notes };
-        localStorage.setItem(`cyoa_save_${gameId}`, JSON.stringify(stateToSave));
+        localStorage.setItem(key, JSON.stringify({ ...prev, ...stateToSave }));
         setHasError(false);
       } catch (e) {
         console.error(e);

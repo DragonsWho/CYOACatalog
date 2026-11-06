@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
+import type { MutableRefObject } from 'react';
 import type { UIEvent } from 'react';
 import { Box, Button, CircularProgress, ButtonGroup, Tooltip } from '@mui/material';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
@@ -13,6 +14,13 @@ import { useVisualViewportScale } from '../../utils/useVisualViewportScale';
 import { withSaveFlag, isHostedGameUrl } from '../../utils/cheat';
 import { useCheatBridge } from '../Cheat/useCheatBridge';
 import { useGamePlaytime } from '../../utils/useGamePlaytime';
+import type { Dims } from '../../utils/pageDims';
+import StaticPage, { ViewMode as SvMode } from '../StaticViewer/StaticPage';
+import type { BundlePage } from '../StaticViewer/bundle';
+import type { BundleView } from '../GameLab/useLabBundle';
+
+const noop = () => {};
+const noPatch = () => undefined;
 
 interface FullscreenDocument extends Document {
   fullscreenElement: Element | null;
@@ -51,6 +59,11 @@ const INITIAL_BATCH = 4;
 const LOAD_STEP = 6;
 const AUTO_CAP = 28;  // 4 → 10 → 16 → 22 → 28 automatically, then button only
 const RESERVE_VH = 90;  // placeholder height for an unloaded page (CYOA pages are tall)
+// exactPages (beta): with every page's size known up front (utils/pageDims) all pages stand at their real size from
+// the first frame and none of the batches above is needed. A page gets its picture once it has stayed within
+// NEAR_SCREENS of the screen for DWELL ms – a fling or a drag of the chapter bar past twenty pages loads none of them.
+const NEAR_SCREENS = 1.5;
+const DWELL = 220;
 
 // Viewport width without the vertical scrollbar (--scrollbar-width set from JS, see effect below) —
 // for breaking the canvas out of the page Containers to full width.
@@ -68,14 +81,39 @@ interface GameContentProps {
   // it to the shim so the parent can clear it.
   loadCode?: string | null;
   onLoadSent?: () => void;
+  // The reader jumped past the game to the comments: no new pages, and pages not loaded yet don't start (their
+  // placeholders keep the thread where it is). Released when the game comes back into view.
+  holdPages?: boolean;
+  // beta: every page's size (utils/pageDims – cyoa_pages_meta or the files' first bytes): all pages at their exact
+  // size from the first frame, pictures only near the screen
+  dims?: Dims[] | null;
+  dimsPending?: boolean; // the sizes are on their way: only the first page meanwhile (no batch to throw away)
+  // the view mode from outside (the notebook's head on PC); viewButtons false = the page's own group stays away
+  view?: 'fit' | 'wide' | 'orig';
+  onView?: (v: 'fit' | 'wide' | 'orig') => void;
+  viewButtons?: boolean;
+  // the notebook's window docked along a screen edge: "full width" leaves its column out
+  bleedInset?: number;
+  // game lab: the pages come from the static viewer v2 bundle (cut copies, text layer, translation overlay)
+  bundle?: BundleView | null;
+  // own zoom (phone, notebook lab ownZoom): the pages column is the zoomed canvas – pages fill it, nothing clips it
+  ownZoom?: boolean;
+  canvasRef?: MutableRefObject<HTMLDivElement | null>;
 }
 
-export default function GameContent({ game, cheatsActive = false, onCheatReady, loadCode, onLoadSent }: GameContentProps): JSX.Element {
+const VIEW_OF = { fit: 'fit-container', wide: 'fit-screen', orig: 'original-size' } as const;
+const VIEW_BACK = { 'fit-container': 'fit', 'fit-screen': 'wide', 'original-size': 'orig' } as const;
+
+export default function GameContent({
+  game, cheatsActive = false, onCheatReady, loadCode, onLoadSent, holdPages = false, dims = null, dimsPending = false, view, onView, viewButtons = true, bleedInset = 0, bundle = null, ownZoom = false, canvasRef,
+}: GameContentProps): JSX.Element {
   const [imageErrors, setImageErrors] = useState<Record<number, boolean>>({});
   // Which pages actually loaded. Until then reserve RESERVE_VH (see above: prevents the
   // IntersectionObserver cascade).
   const [loadedPages, setLoadedPages] = useState<Record<number, boolean>>({});
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_BATCH);
+  const holdRef = useRef(holdPages);
+  holdRef.current = holdPages;
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const [isIframeLoading, setIsIframeLoading] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -83,7 +121,8 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
   // corner from outside the frame and would eat the clicks — stand down while it's up.
   const [customBarActive, setCustomBarActive] = useState<boolean>(false);
   const [isImmersiveMode, setIsImmersiveMode] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<ImageViewMode>(ImageViewMode.FIT_CONTAINER);
+  const [ownViewMode, setViewMode] = useState<ImageViewMode>(ImageViewMode.FIT_CONTAINER);
+  const viewMode = view ? (VIEW_OF[view] as ImageViewMode) : ownViewMode;
 
   // Hide floating mode buttons while pinch-zooming (fixed elements balloon/shift over content).
   const vvScale = useVisualViewportScale();
@@ -95,30 +134,123 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
   // In "1:1" and "fit screen width" the canvas takes the whole viewport: break out of page
   // Containers. Default mode untouched.
   const isFullBleed = isImageGame && viewMode !== ImageViewMode.FIT_CONTAINER;
+  const bleedWidth = bleedInset ? `calc(${FULL_BLEED_WIDTH} - ${bleedInset}px)` : FULL_BLEED_WIDTH;
+
+  // exact sizes: then which pages may have their pictures (near the screen long enough)
+  const exact = isImageGame && !!dims && dims.length === (game.cyoa_pages?.length ?? 0);
+  const [near, setNear] = useState<Set<number>>(() => new Set([0]));
+  const pagesBoxRef = useRef<HTMLDivElement | null>(null);
+  const [colW, setColW] = useState(0);
+  useEffect(() => {
+    const el = pagesBoxRef.current;
+    if (!exact || !el) return undefined;
+    const f = () => setColW(el.clientWidth);
+    f();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(f) : null;
+    ro?.observe(el);
+    const timers = new Map<number, number>();
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        const i = Number((en.target as HTMLElement).dataset.page);
+        if (en.isIntersecting) {
+          if (!timers.has(i)) timers.set(i, window.setTimeout(() => { timers.delete(i); setNear((s) => (s.has(i) ? s : new Set(s).add(i))); }, DWELL));
+        } else {
+          const t = timers.get(i);
+          if (t != null) { window.clearTimeout(t); timers.delete(i); }
+        }
+      }
+    }, { rootMargin: `${Math.round(window.innerHeight * NEAR_SCREENS)}px 0px` });
+    el.querySelectorAll<HTMLElement>(':scope > [data-page]').forEach((x) => io.observe(x));
+    return () => { ro?.disconnect(); io.disconnect(); timers.forEach((t) => window.clearTimeout(t)); };
+  }, [exact, game.id, game.cyoa_pages?.length, viewMode]);
+  // the height a page stands at while the browser skips it (content-visibility) – its real one, from the sizes
+  // own zoom: the pages fill the canvas whatever its width (like "fit screen", without breaking out of the column)
+  const fill = viewMode === ImageViewMode.FIT_SCREEN || ownZoom;
+  const shownH = (d: Dims): number => {
+    if (viewMode === ImageViewMode.ORIGINAL_SIZE) return d[1];
+    const w = fill ? colW : Math.min(d[0], colW);
+    return w ? Math.round((w * d[1]) / d[0]) : 0;
+  };
+  const holderSx = (d: Dims) => (viewMode === ImageViewMode.ORIGINAL_SIZE
+    ? { width: d[0], height: d[1], flex: '0 0 auto', bgcolor: 'rgba(255,255,255,0.025)' }
+    : { width: fill ? '100%' : `min(100%, ${d[0]}px)`, aspectRatio: `${d[0]} / ${d[1]}`, bgcolor: 'rgba(255,255,255,0.025)' });
+
+  // bundle pages: without the text layer (and no translation on) the page gets no text file → no SVG text at all
+  const bPages = useMemo<BundlePage[] | null>(() => {
+    if (!bundle) return null;
+    const keepText = bundle.text || !!bundle.lang;
+    return bundle.manifest.pages.map((p) => (keepText ? p : { ...p, text: undefined }));
+  }, [bundle]);
+  const svMode: SvMode = viewMode === ImageViewMode.ORIGINAL_SIZE ? 'orig' : fill ? 'wide' : 'fit';
 
   // ORIGINAL_SIZE: each page is its own horizontal scroller (otherwise content-visibility: auto
   // clips the canvas at box edges, see below). Static CYOA pages are nearly always equal width, so
   // scroll position is shared: scroll right on one, the rest follow.
   const hScrollRef = useRef<number>(0);
   const pageScrollersRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  // Pages we moved ourselves: their scroll event comes back and is not the player's.
+  const ownScrollRef = useRef<WeakSet<HTMLDivElement>>(new WeakSet());
+  const armedScrollersRef = useRef<WeakSet<HTMLDivElement>>(new WeakSet());
+  // A page gets wide (scrollable) when its image's size arrives — long before onLoad on a big image.
+  const imgSizeObserverRef = useRef<ResizeObserver | null>(null);
+  useEffect(() => () => imgSizeObserverRef.current?.disconnect(), []);
+
+  // Still a 1:1 page (the listeners below outlive the mode).
+  const isPageScroller = (node: HTMLDivElement): boolean => pageScrollersRef.current.get(Number(node.dataset.page)) === node;
+
+  // Put a page at the shared position (a narrower page stops at its own end).
+  const putScroll = (node: HTMLDivElement): void => {
+    const prev = node.scrollLeft;
+    node.scrollLeft = hScrollRef.current;
+    if (node.scrollLeft !== prev) ownScrollRef.current.add(node);
+  };
 
   const registerPageScroller = (index: number, node: HTMLDivElement | null): void => {
     if (node) {
       pageScrollersRef.current.set(index, node);
-      node.scrollLeft = hScrollRef.current;
+      putScroll(node);
+      if (!armedScrollersRef.current.has(node)) {
+        armedScrollersRef.current.add(node);
+        // Off screen a page's contents are skipped (content-visibility: auto, below): nothing to
+        // scroll, the position can't stick. Put it back once the browser lays the page out again —
+        // a frame later: on the way back Chrome first restores the offset the page had (its scroll
+        // event is not the player's either).
+        node.addEventListener('contentvisibilityautostatechange', (e) => {
+          if ((e as Event & { skipped?: boolean }).skipped) return;
+          ownScrollRef.current.add(node);
+          requestAnimationFrame(() => {
+            ownScrollRef.current.delete(node);
+            if (isPageScroller(node)) putScroll(node);
+          });
+        });
+        const img = node.querySelector('img');
+        if (img && typeof ResizeObserver !== 'undefined') {
+          imgSizeObserverRef.current ??= new ResizeObserver((entries) => entries.forEach((en) => {
+            const box = (en.target as HTMLElement).parentElement as HTMLDivElement | null;
+            if (box && isPageScroller(box)) putScroll(box);
+          }));
+          imgSizeObserverRef.current.observe(img);
+        }
+      }
     } else {
       pageScrollersRef.current.delete(index);
     }
   };
 
   const syncPageScroll = (source: HTMLDivElement): void => {
+    // Only the player's own scroll moves the rest. Not our writes coming back, and not the browser
+    // clamping a page that can't scroll (contents skipped off screen, image not loaded yet) to 0 —
+    // that used to pull every page back to the left edge.
+    if (ownScrollRef.current.has(source)) {
+      ownScrollRef.current.delete(source);
+      return;
+    }
+    if (source.scrollWidth <= source.clientWidth) return;
     const left = source.scrollLeft;
-    // We move the others ourselves — their scroll events come back with the already-written value
-    // and are cut here (otherwise a loop).
     if (left === hScrollRef.current) return;
     hScrollRef.current = left;
     pageScrollersRef.current.forEach((node) => {
-      if (node !== source && node.scrollLeft !== left) node.scrollLeft = left;
+      if (node !== source) putScroll(node);
     });
   };
 
@@ -219,6 +351,7 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
     setVisibleCount(INITIAL_BATCH);
     setImageErrors({});
     setLoadedPages({});
+    setNear(new Set([0]));
     hScrollRef.current = 0;
   }, [game.id]);
 
@@ -227,6 +360,7 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
   useEffect(() => {
     const total = game.cyoa_pages?.length ?? 0;
     if (game.img_or_link !== 'img') return;
+    if (holdPages || exact || dimsPending) return;
     if (visibleCount >= total) return;
     if (visibleCount >= AUTO_CAP) return;
 
@@ -235,7 +369,8 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
 
     const observer = new IntersectionObserver(
       entries => {
-        if (entries[0]?.isIntersecting) {
+        // a callback queued before the hold came in (the jump flew past the sentinel) must not add pages
+        if (entries[0]?.isIntersecting && !holdRef.current) {
           setVisibleCount(c => Math.min(c + LOAD_STEP, AUTO_CAP, total));
         }
       },
@@ -243,7 +378,7 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [visibleCount, game.cyoa_pages, game.img_or_link]);
+  }, [visibleCount, game.cyoa_pages, game.img_or_link, holdPages, exact, dimsPending]);
 
   const resetIframeStyles = (): void => {
     const iframeContainer = iframeContainerRef.current;
@@ -570,9 +705,9 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
   };
 
   const changeViewMode = (mode: ImageViewMode): void => {
-    setViewMode((prev) =>
-      mode === prev && mode !== ImageViewMode.FIT_CONTAINER ? ImageViewMode.FIT_CONTAINER : mode
-    );
+    const next = mode === viewMode && mode !== ImageViewMode.FIT_CONTAINER ? ImageViewMode.FIT_CONTAINER : mode;
+    if (view && onView) onView(VIEW_BACK[next]);
+    else setViewMode(next);
   };
 
   const handleIframeError = (): void => {
@@ -588,12 +723,12 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
         width: '100%',
         height: isImmersiveMode ? '100dvh' : 'auto',
         // FIT_CONTAINER lives inside the page column; other modes break out of the centering
-        // containers to full viewport width (isFullBleed).
-        overflow: 'hidden',
+        // containers to full viewport width (isFullBleed). Own zoom: the stage scrolls sideways over the canvas.
+        overflow: ownZoom ? 'visible' : 'hidden',
         ...(isFullBleed && {
-          width: FULL_BLEED_WIDTH,
+          width: bleedWidth,
           maxWidth: 'none',
-          marginLeft: `calc(50% - ${FULL_BLEED_WIDTH} / 2)`,
+          marginLeft: `calc(50% - ${bleedWidth} / 2)`,
         }),
         ...(isImmersiveMode && {
           position: 'fixed',
@@ -612,17 +747,22 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
     >
       {game.img_or_link === 'img' && (game.cyoa_pages?.length ?? 0) > 0 ? (
         <Box
+          ref={(el: HTMLDivElement | null) => { pagesBoxRef.current = el; if (canvasRef) canvasRef.current = el; }}
+          data-game-pages=""
           sx={{
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             gap: '1rem',
-            transition: 'all 0.3s ease',
+            // own zoom sets the width itself and scrolls to the new width at once – an animated width would still be old
+            transition: ownZoom ? 'none' : 'all 0.3s ease',
             width: '100%',
             position: 'relative',
           }}
         >
-          {game.cyoa_pages.slice(0, visibleCount).map((pageName, index) => {
+          {(exact ? game.cyoa_pages : game.cyoa_pages.slice(0, dimsPending ? 1 : visibleCount)).map((pageName, index) => {
+            const d = exact ? dims![index] : null;
+            const pic = !imageErrors[index] && !(holdPages && !loadedPages[index]) && (!d || near.has(index) || !!loadedPages[index]);
             const previewName = game.cyoa_pages_preview?.[index];
             const previewUrl = previewName
               ? `/api/files/${collectionId}/${game.id}/${previewName}`
@@ -631,6 +771,7 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
             return (
               <Box
                 key={index}
+                data-page={index}
                 ref={
                   viewMode === ImageViewMode.ORIGINAL_SIZE
                     ? (node: HTMLDivElement | null) => registerPageScroller(index, node)
@@ -651,15 +792,16 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
                   // content-visibility frees RAM: offscreen canvases aren't rendered/decoded; giant
                   // pages don't accumulate.
                   contentVisibility: 'auto',
-                  containIntrinsicSize: 'auto 1200px',
+                  // exact: skipped off screen, a page stands at its real size, not a guess
+                  containIntrinsicSize: d && shownH(d) ? `1px ${shownH(d)}px` : 'auto 1200px',
                   // Height reserve until loaded (see RESERVE_VH); removed on onLoad so the box
-                  // takes the real height.
-                  ...(!loadedPages[index] && { minHeight: `${RESERVE_VH}vh` }),
+                  // takes the real height. Exact sizes need none.
+                  ...(!d && !loadedPages[index] && { minHeight: `${RESERVE_VH}vh` }),
                   // Cheap blurred preview as background ONLY while the full image loads; removed on
                   // onLoad, else for images narrower than the column the stretched cover preview
                   // sticks out at the sides ("duplicated/stretched"). Narrow images should just sit
                   // centered on dark #121212.
-                  ...(previewUrl && !loadedPages[index] && {
+                  ...(!d && previewUrl && !loadedPages[index] && {
                     backgroundImage: `url("${previewUrl}")`,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
@@ -686,9 +828,23 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
                   }),
                 }}
               >
-                {!imageErrors[index] && (
+                {bPages && bundle ? (
+                  <StaticPage
+                    bundleKey={bundle.manifest.key} page={bPages[index]} idx={index} mode={svMode}
+                    sizes={svMode === 'orig' ? `${bPages[index].w}px` : svMode === 'wide' ? '100vw' : `min(100vw, ${bPages[index].w}px)`}
+                    lang={bundle.lang} trFile={bundle.lang ? bundle.manifest.langs[bundle.lang]?.files[index] ?? null : null}
+                    patchFor={noPatch} patchVersion={0} peek={bundle.peek} editing={false}
+                    selectedPara={null} onSelectPara={noop} onDraft={noop}
+                    notes={[]} notesVisible={false} activeNote={null} onNoteClick={noop} drawingNote={false} onNoteRect={noop} highlight={null}
+                  />
+                ) : <>
+                {d && !pic && !imageErrors[index] && <Box aria-hidden sx={holderSx(d)} />}
+                {pic && (
                   <img
                     src={fullUrl}
+                    // exact: the box keeps the page's size while the picture comes; the page's preview shows meanwhile
+                    width={d?.[0]}
+                    height={d?.[1]}
                     // First page is priority: loaded ALONE eager + fetchPriority=high so it arrives
                     // first without sharing bandwidth. The rest native lazy, over a cheap blurred
                     // preview (cyoa_pages_preview).
@@ -697,20 +853,23 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
                     decoding="async"
                     alt={`Game content ${index + 1}`}
                     className={
-                      viewMode === ImageViewMode.FIT_SCREEN
+                      fill
                         ? 'full-width-image'
                         : viewMode === ImageViewMode.ORIGINAL_SIZE
                         ? 'original-size-image'
                         : 'normal-image'
                     }
-                    style={{ transition: 'all 0.3s ease' }}
+                    style={{
+                      transition: 'all 0.3s ease',
+                      ...(d && previewUrl && !loadedPages[index] && { backgroundImage: `url("${previewUrl}")`, backgroundSize: '100% 100%' }),
+                    }}
                     onLoad={() => {
                       setLoadedPages(prev => (prev[index] ? prev : { ...prev, [index]: true }));
                       // Before load there's nothing to scroll (zero content width) and the
                       // registerPageScroller position would reset; re-apply the shared position
                       // once laid out.
                       const scroller = pageScrollersRef.current.get(index);
-                      if (scroller) scroller.scrollLeft = hScrollRef.current;
+                      if (scroller) putScroll(scroller);
                     }}
                     onError={() => {
                       // Error also "resolves": remove the reserve so an empty box doesn't hold a
@@ -720,11 +879,12 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
                     }}
                   />
                 )}
+                </>}
               </Box>
             );
           })}
 
-          {visibleCount < game.cyoa_pages.length && (
+          {!exact && !dimsPending && visibleCount < game.cyoa_pages.length && (
             <Box
               ref={loadMoreRef}
               sx={{
@@ -758,7 +918,7 @@ export default function GameContent({ game, cheatsActive = false, onCheatReady, 
               bottom: 'calc(20px + env(safe-area-inset-bottom))',
               right: '20px',
               zIndex: 1000,
-              display: isZoomed ? 'none' : 'flex',
+              display: isZoomed || !viewButtons ? 'none' : 'flex',
               flexDirection: 'column',
               gap: '10px',
             }}

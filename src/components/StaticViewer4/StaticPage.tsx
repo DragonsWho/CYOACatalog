@@ -15,7 +15,7 @@ import { useLazyTile, useNear } from '../StaticViewer/useLazyTile';
 import type { PageNote } from '../StaticViewer/notes';
 import type { PageHighlight, ViewMode } from '../StaticViewer/StaticPage';
 import { Box4, choose, Cost, costsIn } from './picks';
-import { LayoutOverlay, LayoutTool } from './LayoutEditor';
+import { LayoutOverlay, LayoutTool, OverlayProps } from './LayoutEditor';
 import type { PxBox } from './layoutPixels';
 import type { PickEntry } from './tracker';
 
@@ -119,6 +119,7 @@ interface Props {
   // shared card layout of this page (null = the bundle's auto cards) and the layout editor
   layoutBoxes: PxBox[] | null;
   layout: LayoutCtl | null;
+  layoutRenderer?: React.ComponentType<OverlayProps>;
 }
 
 export interface LayoutCtl {
@@ -219,6 +220,7 @@ function StaticPage(props: Props) {
     selectedPara, onSelectPara, onDraft, notes, notesVisible, activeNote, onNoteClick, drawingNote,
     onNoteRect, highlight, pageRef, hd, picks, picking, onPickToggle, adjusting, onAdjustBox, layoutBoxes, layout,
   } = props;
+  const LayoutRenderer = props.layoutRenderer ?? LayoutOverlay;
   const boxRef = useRef<HTMLDivElement>(null);
   const near = useNear(boxRef);
   const [text, setText] = useState<PageText | null>(null);
@@ -532,7 +534,7 @@ function StaticPage(props: Props) {
       )}
 
       {layout && near && (
-        <LayoutOverlay
+        <LayoutRenderer
           idx={idx} w={page.w} h={page.h} boxes={(boxes ?? []) as PxBox[]} pageEl={boxRef.current}
           sel={layout.sel && layout.sel.page === idx ? layout.sel.i : null} tool={layout.tool}
           onTap={layout.onTap} onDraw={layout.onDraw} onGrab={layout.onGrab} onMove={layout.onMove}

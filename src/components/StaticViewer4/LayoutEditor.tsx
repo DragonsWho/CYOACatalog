@@ -32,7 +32,7 @@ function boxAt(boxes: PxBox[], x: number, y: number): number {
   return best;
 }
 
-interface OverlayProps {
+export interface OverlayProps {
   idx: number;
   w: number;
   h: number;

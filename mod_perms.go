@@ -40,6 +40,7 @@ const (
 	permStats        = "stats"
 	permPerms        = "perms"
 	permModUpload    = "mod_upload"
+	permPlayStats    = "play_stats"
 )
 
 type modCapability struct {
@@ -62,6 +63,7 @@ var modCapabilities = []modCapability{
 	{permStats, "View stats", "First-party per-game view counters"},
 	{permPerms, "Moderator access", "Hand out the permissions on this page"},
 	{permModUpload, "Mod uploads", "Helper app: download games, create reserved author accounts, upload to hosting, submit new cards to the publication queue"},
+	{permPlayStats, "Play stats", "Anonymous per-session play stats of hosted games and the test lab with cheats"},
 }
 
 var modPermApp core.App

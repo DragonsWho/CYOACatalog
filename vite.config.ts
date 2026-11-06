@@ -48,6 +48,27 @@ function prepaint(): Plugin {
 // The entry stylesheet (~10 KB, ~3 KB gzip: Tailwind preflight + global rules) inlined as <style>:
 // a <link rel=stylesheet> is render-blocking — the pre-paint waited a full round trip for it
 // (Lighthouse "Render-blocking requests"). The .css file stays in dist; nothing links it.
+// Dev only: the game lab's flight recorder (src/components/GameLab/arcLog.ts) posts JSON lines here; they are
+// appended to $GL_LOG (default: <tmp>/gl-arc.jsonl) for reading back after a session on a phone.
+function glLog(): Plugin {
+  return {
+    name: 'gl-log',
+    apply: 'serve',
+    async configureServer(server) {
+      const fs = await import('node:fs');
+      const os = await import('node:os');
+      const path = await import('node:path');
+      const file = process.env.GL_LOG || path.join(os.tmpdir(), 'gl-arc.jsonl');
+      server.middlewares.use('/__gl-log', (req, res) => {
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+        let body = '';
+        req.on('data', (c) => { body += c; if (body.length > 2e6) req.destroy(); });
+        req.on('end', () => { fs.appendFile(file, body, () => {}); res.statusCode = 204; res.end(); });
+      });
+    },
+  };
+}
+
 function inlineEntryCss(): Plugin {
   return {
     name: 'inline-entry-css',
@@ -74,7 +95,7 @@ export default defineConfig({
     // (e.g. @mui/icons-material/X) re-optimizes deps and the in-flight chunk fails with 504.
     entries: ["index.html", "src/**/*.tsx"],
   },
-  plugins: [react(), prepaint(), inlineEntryCss()],
+  plugins: [react(), prepaint(), inlineEntryCss(), glLog()],
   define: {
     'global': 'window', 
   },
@@ -108,6 +129,9 @@ server: {
         target: 'http://127.0.0.1:8100',
         changeOrigin: true,
       },
+      // ./lab (STATIC_BUNDLE_DIR set): viewer v2 bundles from the local folder via the local Go – the game lab reads
+      // prod game records and local bundles on one origin. Plain `make dev` keeps them on prod.
+      ...(process.env.STATIC_BUNDLE_DIR ? { '/api/static': { target: 'http://127.0.0.1:8090', changeOrigin: true } } : {}),
       // ⚠️ Everything else under /api goes to PRODUCTION: `make dev` reads and writes the live site.
       '/api': {
         target: 'https://cyoa.cafe',

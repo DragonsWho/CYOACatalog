@@ -39,6 +39,7 @@ interface FullscreenElement extends HTMLElement {
 interface Props {
   src: string;
   title?: string;
+  unlockCheats?: boolean;
 }
 
 // Only real iPhones/iPods get the CSS-overlay-only path. iPad (as "iPad" or, in desktop mode, as a
@@ -89,7 +90,7 @@ async function exitNativeFs(): Promise<void> {
   if (d.msExitFullscreen) return d.msExitFullscreen();
 }
 
-export default function GameIframeStage({ src, title = 'Interactive CYOA' }: Props): JSX.Element {
+export default function GameIframeStage({ src, title = 'Interactive CYOA', unlockCheats = false }: Props): JSX.Element {
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [isImmersive, setIsImmersive] = useState(false);
@@ -108,7 +109,7 @@ export default function GameIframeStage({ src, title = 'Interactive CYOA' }: Pro
   // Parent side of the cheat gate: answers the shim's "am I unlocked?" and posts builds (see
   // useCheatBridge). No gameId here — resolved from the loaded URL. Harmless for the generic stage:
   // reacts only to the shim's own postMessages.
-  useCheatBridge(iframeRef, { src });
+  useCheatBridge(iframeRef, { src, unlockCheats });
 
   // Safety net: if a mobile webview never fires `load` on a cross-origin iframe, the Fullscreen
   // button would stay hidden forever. Reveal after a grace period; reset on src change.

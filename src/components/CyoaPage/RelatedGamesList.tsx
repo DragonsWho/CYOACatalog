@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Typography, Link } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { GameRelationship, Game, gameCanonicalKey } from '../../pocketbase/pocketbase';
+import { relationshipPageLabels } from './relationshipLabels';
 
 interface RelatedGamesListProps {
   relationships: GameRelationship[];
@@ -18,36 +19,17 @@ const getRelativeRelationship = (relationship: GameRelationship, currentGameId: 
     target_language?: string;
 } | null => {
     let relatedGame: Game | undefined = undefined;
-    let relativeTypeLabel: string = relationship.relationship_type;
+    let relativeTypeLabel: string;
     let displayDescription: string | undefined = undefined;
 
     if (relationship.source_game === currentGameId && relationship.expand?.target_game?.id) {
         relatedGame = relationship.expand.target_game;
         displayDescription = relationship.description_source;
-        switch (relationship.relationship_type) {
-            case 'Translation': relativeTypeLabel = 'Translation'; break;
-            case 'Expansion': relativeTypeLabel = 'Expansion'; break;
-            case 'Sequel': relativeTypeLabel = 'Sequel'; break;
-            case 'Interactive Port': relativeTypeLabel = 'Interactive Port'; break;
-            case 'Static Port': relativeTypeLabel = 'Static Port'; break;
-            case 'DLC': relativeTypeLabel = 'DLC'; break;
-            case 'Inspired By': relativeTypeLabel = 'Inspired Game'; break;
-            case 'Version': relativeTypeLabel = 'Updated Version'; break;
-            default: relativeTypeLabel = relationship.relationship_type;
-        }
+        relativeTypeLabel = relationshipPageLabels(relationship.relationship_type).onSourcePage;
     } else if (relationship.target_game === currentGameId && relationship.expand?.source_game?.id) {
         relatedGame = relationship.expand.source_game;
         displayDescription = relationship.description_target;
-        switch (relationship.relationship_type) {
-            case 'Translation': case 'Interactive Port': case 'Static Port':
-                relativeTypeLabel = 'Original Version'; break;
-            case 'Sequel': relativeTypeLabel = 'Prequel'; break;
-            case 'Expansion': case 'DLC':
-                relativeTypeLabel = 'Base Game'; break;
-            case 'Inspired By': relativeTypeLabel = 'Inspiration'; break;
-            case 'Version': relativeTypeLabel = 'Previous Version'; break;
-            default: relativeTypeLabel = `Source (${relationship.relationship_type})`;
-        }
+        relativeTypeLabel = relationshipPageLabels(relationship.relationship_type).onTargetPage;
     } else { return null; }
 
     if (!relatedGame) { return null; }

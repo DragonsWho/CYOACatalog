@@ -293,7 +293,7 @@ function CommentNode({
                 [comment deleted]
               </Typography>
             ) : (
-              <CommentBody content={node.content} loadable mine={isOwner} />
+              <CommentBody content={node.content} loadable mine={isOwner} author={author?.username} />
             )}
           </Box>
 

@@ -1,3 +1,4 @@
+import type { PagesMeta } from '../utils/pageDims';
 import PocketBase, { RecordService, BaseAuthStore } from 'pocketbase';
 import { createContext } from 'react';
 
@@ -235,6 +236,8 @@ export type Game = RecordModel & {
   description: string;
   image: string;
   cyoa_pages_preview: string[];
+  // page sizes (file name → [w, h]) and recognised chapters, filled by Harvester tools/pages_meta (utils/pageDims)
+  cyoa_pages_meta?: PagesMeta | null;
   tags: string[];
   aliases?: string;  // alt titles, newline-separated (see utils/aliases)
   img_or_link: 'img' | 'link';
@@ -366,6 +369,10 @@ export const GAME_DETAIL_FIELDS = [
   'aliases',
   'img_or_link', 'iframe_url', 'cyoa_pages', 'cyoa_pages_preview',
   'language', 'upvotes_count',
+  // comments_count: the icon row's "Go to the comments (N)" (CyoaPage/GameJumpButtons). One int.
+  'comments_count',
+  // cyoa_pages_meta: page sizes for exact-size pages and the chapter bar (beta); absent until the field exists.
+  'cyoa_pages_meta',
   // Card management (owner/mod): owner, self-delete window (created), bump cooldown, edit-form
   // prefill. All light scalars.
   'uploader', 'created', 'bumped_at', 'original_link', 'release_date',

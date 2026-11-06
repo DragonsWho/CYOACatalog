@@ -21,7 +21,8 @@ export type ModPermKey =
   | 'roulette'
   | 'stats'
   | 'perms'
-  | 'mod_upload';
+  | 'mod_upload'
+  | 'play_stats';
 
 export interface ModCapability {
   key: ModPermKey;

@@ -105,6 +105,8 @@ update-oauth:
 	go mod tidy
 	@echo "=> Done. Fork updated; run 'make build' or 'make dev'."
 
+# Pages keep the old index.html at the edge until purged: every route of src/App.tsx (labs aside)
+# belongs in one of the two lists below.
 .PHONY: cf-purge
 cf-purge:
 	@curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/$(CLOUDFLARE_ZONE_ID)/purge_cache" \
@@ -115,7 +117,7 @@ cf-purge:
 	@curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/$(CLOUDFLARE_ZONE_ID)/purge_cache" \
 		-H "Authorization: Bearer $(CLOUDFLARE_API_TOKEN)" \
 		-H "Content-Type: application/json" \
-		--data '{"prefixes":["cyoa.cafe/assets/","cyoa.cafe/chat","cyoa.cafe/feed-lab3","cyoa.cafe/api/pipeline/","www.cyoa.cafe/api/pipeline/","cyoa.cafe/game/","cyoa.cafe/search","cyoa.cafe/hosting","cyoa.cafe/create","cyoa.cafe/recovery","cyoa.cafe/verification","cyoa.cafe/privacy-policy","cyoa.cafe/terms-of-service","cyoa.cafe/moderator","cyoa.cafe/vector-search"]}'
+		--data '{"prefixes":["cyoa.cafe/assets/","cyoa.cafe/chat","cyoa.cafe/feed-lab3","cyoa.cafe/api/pipeline/","www.cyoa.cafe/api/pipeline/","cyoa.cafe/game/","cyoa.cafe/search","cyoa.cafe/hosting","cyoa.cafe/create","cyoa.cafe/recovery","cyoa.cafe/verification","cyoa.cafe/privacy-policy","cyoa.cafe/terms-of-service","cyoa.cafe/moderator","cyoa.cafe/vector-search","cyoa.cafe/translate","cyoa.cafe/add-next","cyoa.cafe/roulette","cyoa.cafe/log","cyoa.cafe/confirm-email"]}'
 
 .PHONY: open-incognito
 open-incognito:

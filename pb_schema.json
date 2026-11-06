@@ -3548,6 +3548,17 @@
         "required": false,
         "system": false,
         "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json3458814037",
+        "maxSize": 262144,
+        "name": "cyoa_pages_meta",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
       }
     ],
     "id": "5kxdvx071c10s2t",
@@ -4657,6 +4668,110 @@
     "type": "base",
     "updateRule": null,
     "viewRule": "@request.auth.isModerator = true"
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation2375276105",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "user",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text590033292",
+        "max": 15,
+        "min": 15,
+        "name": "game",
+        "pattern": "^[a-z0-9]{15}$",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json2918445923",
+        "maxSize": 2097152,
+        "name": "data",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number165162695",
+        "max": null,
+        "min": 0,
+        "name": "rev",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_3547311433",
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_notebooks_user_game` ON `notebooks` (`user`, `game`)"
+    ],
+    "listRule": null,
+    "name": "notebooks",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
   },
   {
     "createRule": null,
@@ -6049,6 +6164,30 @@
         "required": false,
         "system": false,
         "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "file3760176746",
+        "maxSelect": 9,
+        "maxSize": 8388608,
+        "mimeTypes": [
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp"
+        ],
+        "name": "images",
+        "presentable": false,
+        "protected": false,
+        "required": false,
+        "system": false,
+        "thumbs": [
+          "180x0",
+          "360x0",
+          "0x240"
+        ],
+        "type": "file"
       }
     ],
     "id": "pbc_3665312138",

@@ -53,6 +53,26 @@ export function useLayout(bundleKey: string, layoutFile: string | null | undefin
   const timers = useRef<Record<number, number>>({});
   const inflight = useRef<Record<number, boolean>>({});
   const dirty = useRef<Set<number>>(new Set());
+  const previousLogin = useRef(loggedIn);
+
+  // Signing in from the workshop must upgrade device drafts to shared editing.
+  useEffect(() => {
+    if (previousLogin.current !== loggedIn) {
+      const drafts = readLocal(bundleKey);
+      if (modeRef.current === 'local') Object.assign(drafts, overRef.current);
+      else {
+        const pending = new Set([...Object.keys(timers.current), ...Object.keys(inflight.current).filter((p) => inflight.current[Number(p)]), ...Array.from(dirty.current, String)]);
+        for (const p of pending) drafts[Number(p)] = overRef.current[Number(p)] ?? null;
+      }
+      writeLocal(bundleKey, drafts);
+      for (const timer of Object.values(timers.current)) window.clearTimeout(timer);
+      timers.current = {};
+      setMode(null);
+      setSave('idle');
+      setMeta(null);
+    }
+    previousLogin.current = loggedIn;
+  }, [loggedIn, bundleKey]);
 
   useEffect(() => {
     if (!layoutFile) { setBaked({}); return undefined; }

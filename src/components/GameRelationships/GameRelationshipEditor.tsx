@@ -2,10 +2,14 @@
 // now shared with the "Edit game" dialog. Only the game list source differs: the panel passes
 // allGames (it loads the whole catalog anyway); the dialog passes nothing and we search PB as the
 // user types — loading the whole catalog for one dialog is not OK.
+//
+// DB convention: source_game = the original, target_game = the work derived from it (translation,
+// port, sequel, newer version…). Moderators never see source/target or arrows: every option is a
+// full sentence with the real titles, plus a preview of how each page will list the link.
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-    Box, Typography, Autocomplete, TextField, Select, MenuItem, Button,
+    Box, Typography, Autocomplete, TextField, Select, MenuItem, Button, ListSubheader,
     IconButton, List, ListItem, ListItemText, CircularProgress, SelectChangeEvent,
     Link, Tooltip
 } from '@mui/material';
@@ -15,59 +19,65 @@ import {
     Game, GameRelationship, gameRelationshipsCollection, gameCanonicalKey,
     gamesCollection, pb
 } from '../../pocketbase/pocketbase';
+import { relationshipPageLabels } from '../CyoaPage/relationshipLabels';
+
+type RelType = GameRelationship['relationship_type'];
+
+// Read as "<derived> <phrase> <original>".
+const DERIVED_PHRASE: Record<RelType, string> = {
+    'Translation': 'is a translation of',
+    'Interactive Port': 'is an interactive version (port) of',
+    'Static Port': 'is a static image version (port) of',
+    'Version': 'is a newer version of',
+    'Sequel': 'is a sequel to',
+    'Expansion': 'is an expansion / DLC for',
+    'DLC': 'is a DLC for',
+    'Inspired By': 'was inspired by',
+};
+
+const TYPE_GROUPS: { dbType: RelType; title: string; key: string }[] = [
+    { dbType: 'Translation', title: 'Translation', key: 't' },
+    { dbType: 'Interactive Port', title: 'Interactive port (static → interactive)', key: 'ip' },
+    { dbType: 'Static Port', title: 'Static port (interactive → static images)', key: 'sp' },
+    { dbType: 'Version', title: 'Newer / older version', key: 'v' },
+    { dbType: 'Sequel', title: 'Sequel / prequel', key: 's' },
+    { dbType: 'Expansion', title: 'Expansion / DLC', key: 'e' },
+    { dbType: 'Inspired By', title: 'Inspired by', key: 'i' },
+];
 
 interface RelationshipOption {
     value: string;
-    label: string;
-    dbType: GameRelationship['relationship_type'];
-    swapSourceTarget: boolean;
+    dbType: RelType;
+    // true: the other game is the original (source), this game is the derived one (target).
+    thisIsDerived: boolean;
 }
 
-const RELATIONSHIP_OPTIONS: RelationshipOption[] = [
-    { value: 't_t_o', label: 'Translation (this -> other)', dbType: 'Translation', swapSourceTarget: false },
-    { value: 't_o_t', label: 'Translation (other -> this)', dbType: 'Translation', swapSourceTarget: true },
-    { value: 'e_t_o', label: 'Expansion/DLC (this -> other)', dbType: 'Expansion', swapSourceTarget: false },
-    { value: 'e_o_t', label: 'Expansion/DLC (other -> this)', dbType: 'Expansion', swapSourceTarget: true },
-    { value: 's_t_o', label: 'Sequel (this -> other)', dbType: 'Sequel', swapSourceTarget: false },
-    { value: 's_o_t', label: 'Sequel (other -> this)', dbType: 'Sequel', swapSourceTarget: true },
-    { value: 'ip_t_o', label: 'Interactive Port (this -> other)', dbType: 'Interactive Port', swapSourceTarget: false },
-    { value: 'ip_o_t', label: 'Interactive Port (other -> this)', dbType: 'Interactive Port', swapSourceTarget: true },
-    { value: 'sp_t_o', label: 'Static Port (this -> other)', dbType: 'Static Port', swapSourceTarget: false },
-    { value: 'sp_o_t', label: 'Static Port (other -> this)', dbType: 'Static Port', swapSourceTarget: true },
-    { value: 'i_t_o', label: 'Inspired By (this -> other)', dbType: 'Inspired By', swapSourceTarget: false },
-    { value: 'i_o_t', label: 'Inspired By (other -> this)', dbType: 'Inspired By', swapSourceTarget: true },
-    { value: 'v_t_o', label: 'Updated Version (this is older -> other is newer)', dbType: 'Version', swapSourceTarget: false },
-    { value: 'v_o_t', label: 'Updated Version (other is older -> this is newer)', dbType: 'Version', swapSourceTarget: true },
-];
+const RELATIONSHIP_OPTIONS: RelationshipOption[] = TYPE_GROUPS.flatMap(({ dbType, key }) => [
+    { value: `${key}_this_derived`, dbType, thisIsDerived: true },
+    { value: `${key}_other_derived`, dbType, thisIsDerived: false },
+]);
 
+const GameName: React.FC<{ title?: string; which: 'this' | 'other' }> = ({ title, which }) => (
+    <Box component="span">
+        <Box component="span" sx={{
+            fontSize: '0.65rem', fontWeight: 700, letterSpacing: 0.5, px: 0.5, mr: 0.5, borderRadius: 0.5,
+            verticalAlign: 'middle',
+            bgcolor: which === 'this' ? 'rgba(144,202,249,0.2)' : 'rgba(255,183,77,0.2)',
+            color: which === 'this' ? '#90caf9' : '#ffb74d',
+        }}>
+            {which === 'this' ? 'THIS' : 'OTHER'}
+        </Box>
+        <strong>{title || (which === 'this' ? 'this game' : 'the other game')}</strong>
+    </Box>
+);
 
-const formatRelationshipForModerator = (rel: GameRelationship, currentGameId: string): React.ReactNode => {
-    const otherGame = rel.source_game === currentGameId ? rel.expand?.target_game : rel.expand?.source_game;
-    const otherGameTitle = otherGame?.title || 'Unknown Game';
-    let baseText = '';
-    let langInfo = '';
+const RelationSentence: React.FC<{ dbType: RelType; derived: React.ReactNode; original: React.ReactNode }> = ({ dbType, derived, original }) => (
+    <Box component="span" sx={{ whiteSpace: 'normal', lineHeight: 1.7 }}>
+        {derived} {DERIVED_PHRASE[dbType] ?? `(${dbType}) of`} {original}
+    </Box>
+);
 
-    if (rel.source_game === currentGameId) {
-        baseText = `relates (${rel.relationship_type}) to "${otherGameTitle}"`;
-        if (rel.relationship_type === 'Translation' && rel.target_language) langInfo = `(${rel.source_language || '?'} -> ${rel.target_language})`;
-    } else {
-         baseText = `is related (${rel.relationship_type}) from "${otherGameTitle}"`;
-         if (rel.relationship_type === 'Translation' && rel.source_language) langInfo = `(${rel.source_language} -> ${rel.target_language || '?'})`;
-    }
-
-    return (
-        <>
-            {baseText} {langInfo && <Typography variant="caption" sx={{ color: '#aaa', ml: 0.5 }}>{langInfo}</Typography>}
-            {(rel.description_source || rel.description_target) && (
-                 <Typography variant="caption" display="block" sx={{ color: '#bbb', mt: 0.2, ml:1 }}>
-                    {rel.description_source && <span>Src Desc: "{rel.description_source}" </span>}
-                    {rel.description_target && <span>Tgt Desc: "{rel.description_target}"</span>}
-                </Typography>
-             )}
-        </>
-    );
-};
-
+const fieldSx = { '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } };
 
 interface GameRelationshipEditorProps {
     selectedGame: Game;
@@ -79,11 +89,10 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-
     const [targetGame, setTargetGame] = useState<Game | null>(null);
     const [selectedOptionValue, setSelectedOptionValue] = useState<string>('');
-    const [language1, setLanguage1] = useState('');
-    const [language2, setLanguage2] = useState('');
+    const [langOriginal, setLangOriginal] = useState('');
+    const [langTranslated, setLangTranslated] = useState('');
     const [descriptionThis, setDescriptionThis] = useState('');
     const [descriptionOther, setDescriptionOther] = useState('');
     const [isAdding, setIsAdding] = useState(false);
@@ -126,6 +135,16 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
         return RELATIONSHIP_OPTIONS.find(opt => opt.value === selectedOptionValue);
     }, [selectedOptionValue]);
 
+    const thisName = <GameName which="this" title={selectedGame.title} />;
+    const otherName = <GameName which="other" title={targetGame?.title} />;
+    const sentenceFor = (opt: RelationshipOption) => (
+        <RelationSentence
+            dbType={opt.dbType}
+            derived={opt.thisIsDerived ? thisName : otherName}
+            original={opt.thisIsDerived ? otherName : thisName}
+        />
+    );
+
     const fetchRelationships = useCallback(async () => {
         if (!selectedGame?.id) return;
         setIsLoading(true); setError(null);
@@ -134,8 +153,8 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
             const result = await gameRelationshipsCollection.getFullList({ filter: filter, expand: 'source_game,target_game', sort: '-created' });
             setRelationships(result);
         }
-        catch (err: any) {
-            console.error("ModeratorPanel: Fetch relationships failed", { gameId: selectedGame.id, error: err });
+        catch (err) {
+            console.error("GameRelationshipEditor: fetch relationships failed", { gameId: selectedGame.id, error: err });
             setError("Failed to load relationships.");
         }
         finally { setIsLoading(false); }
@@ -149,41 +168,42 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
             await gameRelationshipsCollection.delete(relationshipId);
             setRelationships(prev => prev.filter(rel => rel.id !== relationshipId));
         }
-        catch (err: any) {
-            console.error("ModeratorPanel: Delete relationship failed", { relationshipId, error: err });
+        catch (err) {
+            console.error("GameRelationshipEditor: delete relationship failed", { relationshipId, error: err });
             alert("Failed to delete relationship.");
         }
     };
 
     const handleAdd = async () => {
-        if (!targetGame || !selectedOption) { alert("Please select a target game and relationship type."); return; }
+        if (!targetGame || !selectedOption) { alert("Please select the other game and what it is to this one."); return; }
         setIsAdding(true);
         try {
-            const sourceId = selectedOption.swapSourceTarget ? targetGame.id : selectedGame.id;
-            const targetId = selectedOption.swapSourceTarget ? selectedGame.id : targetGame.id;
+            const swap = selectedOption.thisIsDerived;
             const dbType = selectedOption.dbType;
-            const descSource = selectedOption.swapSourceTarget ? descriptionOther.trim() || undefined : descriptionThis.trim() || undefined;
-            const descTarget = selectedOption.swapSourceTarget ? descriptionThis.trim() || undefined : descriptionOther.trim() || undefined;
-            let langSource: string | undefined = undefined;
-            let langTarget: string | undefined = undefined;
-            if (dbType === 'Translation') {
-                langSource = language1.trim() || undefined;
-                langTarget = language2.trim() || undefined;
-            }
-
             const payload: Partial<GameRelationship> = {
-                source_game: sourceId, target_game: targetId, relationship_type: dbType,
-                description_source: descSource, description_target: descTarget,
-                source_language: langSource, target_language: langTarget,
+                source_game: swap ? targetGame.id : selectedGame.id,
+                target_game: swap ? selectedGame.id : targetGame.id,
+                relationship_type: dbType,
+                // description_source is shown on the source page, description_target on the target page.
+                description_source: (swap ? descriptionOther : descriptionThis).trim() || undefined,
+                description_target: (swap ? descriptionThis : descriptionOther).trim() || undefined,
+                source_language: dbType === 'Translation' ? langOriginal.trim() || undefined : undefined,
+                target_language: dbType === 'Translation' ? langTranslated.trim() || undefined : undefined,
             };
             await gameRelationshipsCollection.create(payload);
-            setTargetGame(null); setSelectedOptionValue(''); setLanguage1(''); setLanguage2(''); setDescriptionThis(''); setDescriptionOther('');
+            setTargetGame(null); setSelectedOptionValue(''); setLangOriginal(''); setLangTranslated(''); setDescriptionThis(''); setDescriptionOther('');
             await fetchRelationships();
-        } catch (err: any) {
-            console.error("ModeratorPanel: Add relationship failed", { selectedOption: selectedOptionValue, thisGameId: selectedGame.id, otherGameId: targetGame?.id, error: err });
-            alert(`Failed to add relationship: ${err.message || 'Unknown error'}`);
+        } catch (err) {
+            console.error("GameRelationshipEditor: add relationship failed", { selectedOption: selectedOptionValue, thisGameId: selectedGame.id, otherGameId: targetGame?.id, error: err });
+            alert(`Failed to add relationship: ${err instanceof Error ? err.message : 'Unknown error'}`);
         } finally { setIsAdding(false); }
     };
+
+    const pageLabels = selectedOption ? relationshipPageLabels(selectedOption.dbType) : null;
+    const thisPageLabel = pageLabels && (selectedOption!.thisIsDerived ? pageLabels.onTargetPage : pageLabels.onSourcePage);
+    const otherPageLabel = pageLabels && (selectedOption!.thisIsDerived ? pageLabels.onSourcePage : pageLabels.onTargetPage);
+    const otherTitle = targetGame?.title || 'the other game';
+    const thisTitle = selectedGame.title || 'this game';
 
     return (
         <Box sx={{ mt: 3, borderTop: '1px solid #555', pt: 2 }}>
@@ -191,17 +211,21 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
 
             {isLoading && <CircularProgress size={24} />}
             {error && <Typography color="error">{error}</Typography>}
-            {!isLoading && !error && relationships.length === 0 && ( <Typography variant="body2" sx={{ color: '#aaa' }}>No relationships found.</Typography> )}
+            {!isLoading && !error && relationships.length === 0 && ( <Typography variant="body2" sx={{ color: '#aaa' }}>No relationships yet.</Typography> )}
             {!isLoading && !error && relationships.length > 0 && (
                  <List dense sx={{ mb: 2 }}>
                      {relationships.map((rel) => {
-                         const otherGame = rel.source_game === selectedGame.id ? rel.expand?.target_game : rel.expand?.source_game;
+                         const thisIsSource = rel.source_game === selectedGame.id;
+                         const otherGame = thisIsSource ? rel.expand?.target_game : rel.expand?.source_game;
+                         const other = <GameName which="other" title={otherGame?.title || 'Unknown game'} />;
+                         const langs = rel.relationship_type === 'Translation' && (rel.source_language || rel.target_language)
+                             ? `${rel.source_language || '?'} → ${rel.target_language || '?'}` : '';
                          return (
                              <ListItem
                                 key={rel.id}
                                 disableGutters
                                 secondaryAction={
-                                    <Tooltip title="Delete Relationship">
+                                    <Tooltip title="Delete relationship">
                                         <IconButton edge="end" aria-label="delete" onClick={() => handleDelete(rel.id)} size="small">
                                             <DeleteIcon sx={{ color: '#aaa', '&:hover': { color: 'red'} }}/>
                                         </IconButton>
@@ -211,14 +235,30 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
                                 <ListItemText
                                     primary={
                                         <Typography variant="body2" component="span">
-                                            This game {formatRelationshipForModerator(rel, selectedGame.id)}
+                                            <RelationSentence
+                                                dbType={rel.relationship_type}
+                                                derived={thisIsSource ? other : thisName}
+                                                original={thisIsSource ? thisName : other}
+                                            />
+                                            {langs && <Typography variant="caption" sx={{ color: '#aaa', ml: 0.5 }}>({langs})</Typography>}
                                         </Typography>
                                     }
-                                    secondary={otherGame &&
-                                        <Link component={RouterLink} to={`/game/${gameCanonicalKey(otherGame)}`} target="_blank" rel="noopener noreferrer" sx={{ fontSize: '0.75rem'}}>
-                                            View related game
-                                        </Link>
+                                    secondary={
+                                        <>
+                                            {(rel.description_source || rel.description_target) && (
+                                                <Typography variant="caption" display="block" sx={{ color: '#bbb' }}>
+                                                    {(thisIsSource ? rel.description_source : rel.description_target) && <span>Note here: "{thisIsSource ? rel.description_source : rel.description_target}" </span>}
+                                                    {(thisIsSource ? rel.description_target : rel.description_source) && <span>Note on other page: "{thisIsSource ? rel.description_target : rel.description_source}"</span>}
+                                                </Typography>
+                                            )}
+                                            {otherGame && (
+                                                <Link component={RouterLink} to={`/game/${gameCanonicalKey(otherGame)}`} target="_blank" rel="noopener noreferrer" sx={{ fontSize: '0.75rem'}}>
+                                                    View other game
+                                                </Link>
+                                            )}
+                                        </>
                                     }
+                                    secondaryTypographyProps={{ component: 'div' }}
                                 />
                              </ListItem>
                          );
@@ -228,6 +268,7 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
 
             <Typography variant="subtitle2" sx={{ color: '#ccc', mt: 2, mb: 1 }}> Add New Relationship </Typography>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                 <Typography variant="caption" sx={{ color: '#aaa', mb: -0.5 }}>1. Find the other game</Typography>
                  <Autocomplete
                     options={availableTargetGames}
                     getOptionLabel={(option) => `${option.title || 'Untitled'} (ID: ${option.id})`}
@@ -247,7 +288,7 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
                     renderInput={(params) => (
                         <TextField
                             {...params}
-                            label={allGames ? 'Select Other Game' : 'Find the other game by title'}
+                            label={allGames ? 'Select the other game' : 'Find the other game by title'}
                             variant="outlined"
                             size="small"
                             InputProps={{
@@ -275,72 +316,98 @@ const GameRelationshipEditor: React.FC<GameRelationshipEditorProps> = ({ selecte
                     slotProps={{ paper: { sx: { bgcolor: '#333', color: '#e0e0e0' } } }}
                  />
 
+                 <Typography variant="caption" sx={{ color: '#aaa', mb: -0.5 }}>2. Pick the sentence that is true</Typography>
                  <Select
                     value={selectedOptionValue}
                     onChange={(event: SelectChangeEvent) => setSelectedOptionValue(event.target.value as string)}
                     displayEmpty
                     fullWidth
                     size="small"
+                    renderValue={(v) => {
+                        const opt = RELATIONSHIP_OPTIONS.find(o => o.value === v);
+                        return opt ? sentenceFor(opt) : <em>How are these two games related?</em>;
+                    }}
                     sx={{
                         color: selectedOptionValue ? '#e0e0e0' : '#aaa',
+                        '& .MuiSelect-select': { whiteSpace: 'normal' },
                         '& .MuiOutlinedInput-notchedOutline': { borderColor: '#aaa' },
                         '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#ccc' },
                         '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: 'primary.main' },
                         '& .MuiSelect-icon': { color: '#aaa' }
                     }}
-                    MenuProps={{ PaperProps: { sx: { backgroundColor: '#333', color: '#e0e0e0' } } }}
+                    MenuProps={{ PaperProps: { sx: { backgroundColor: '#333', color: '#e0e0e0', maxHeight: 480 } } }}
                  >
-                     <MenuItem value="" disabled><em>Select Relationship Between THIS and OTHER Game</em></MenuItem>
-                     {RELATIONSHIP_OPTIONS.map((option) => (
-                        <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
-                     ))}
+                     {TYPE_GROUPS.flatMap(({ dbType, title }) => [
+                         <ListSubheader key={`h_${dbType}`} sx={{ bgcolor: '#2a2a2a', color: '#999', lineHeight: '30px', fontSize: '0.75rem', textTransform: 'uppercase' }}>
+                             {title}
+                         </ListSubheader>,
+                         ...RELATIONSHIP_OPTIONS.filter(o => o.dbType === dbType).map(opt => (
+                             <MenuItem key={opt.value} value={opt.value} sx={{ whiteSpace: 'normal', pl: 3 }}>
+                                 {sentenceFor(opt)}
+                             </MenuItem>
+                         )),
+                     ])}
                  </Select>
+
+                 {selectedOption && (
+                     <Box sx={{ border: '1px dashed #666', borderRadius: 1, p: 1, bgcolor: 'rgba(255,255,255,0.03)' }}>
+                         <Typography variant="caption" display="block" sx={{ color: '#aaa' }}>Result on the cards:</Typography>
+                         <Typography variant="body2" sx={{ color: '#ddd' }}>
+                             On <strong>{thisTitle}</strong>: <em>{thisPageLabel}:</em> {otherTitle}
+                         </Typography>
+                         <Typography variant="body2" sx={{ color: '#ddd' }}>
+                             On <strong>{otherTitle}</strong>: <em>{otherPageLabel}:</em> {thisTitle}
+                         </Typography>
+                     </Box>
+                 )}
 
                  {selectedOption?.dbType === 'Translation' && (
                      <Box sx={{ display: 'flex', gap: 1 }}>
                          <TextField
-                             label="Language 1 (Original)"
-                             value={language1}
-                             onChange={(e) => setLanguage1(e.target.value)}
+                             label="Original language"
+                             placeholder="e.g. Korean"
+                             value={langOriginal}
+                             onChange={(e) => setLangOriginal(e.target.value)}
                              variant="outlined" size="small" fullWidth
                              InputLabelProps={{ style: { color: '#aaa' } }}
                              InputProps={{ style: { color: '#e0e0e0' } }}
-                             sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
-                             helperText={selectedOption.swapSourceTarget ? "Lang of OTHER" : "Lang of THIS"}
+                             sx={fieldSx}
+                             helperText={`Language of ${selectedOption.thisIsDerived ? otherTitle : thisTitle}`}
                              FormHelperTextProps={{sx:{color:'#888'}}}
                          />
                          <TextField
-                             label="Language 2 (Translated)"
-                             value={language2}
-                             onChange={(e) => setLanguage2(e.target.value)}
+                             label="Translated into"
+                             placeholder="e.g. English"
+                             value={langTranslated}
+                             onChange={(e) => setLangTranslated(e.target.value)}
                              variant="outlined" size="small" fullWidth
                              InputLabelProps={{ style: { color: '#aaa' } }}
                              InputProps={{ style: { color: '#e0e0e0' } }}
-                             sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
-                             helperText={selectedOption.swapSourceTarget ? "Lang of THIS" : "Lang of OTHER"}
+                             sx={fieldSx}
+                             helperText={`Language of ${selectedOption.thisIsDerived ? thisTitle : otherTitle}`}
                              FormHelperTextProps={{sx:{color:'#888'}}}
                          />
                      </Box>
                  )}
 
                  <TextField
-                     label="Description Shown on THIS Game's Page (Optional)"
+                     label={`Note on "${thisTitle}" page (optional)`}
                      value={descriptionThis} onChange={(e) => setDescriptionThis(e.target.value)}
                      variant="outlined" size="small" fullWidth multiline minRows={1} maxRows={3}
                      InputLabelProps={{ style: { color: '#aaa' } }}
                      InputProps={{ style: { color: '#e0e0e0' } }}
-                     sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
-                     helperText="Describes the link TO the OTHER game."
+                     sx={fieldSx}
+                     helperText={`Shown next to the link to "${otherTitle}", so describe that game.`}
                      FormHelperTextProps={{sx:{color:'#888'}}}
                  />
                  <TextField
-                     label="Description Shown on OTHER Game's Page (Optional)"
+                     label={`Note on "${otherTitle}" page (optional)`}
                      value={descriptionOther} onChange={(e) => setDescriptionOther(e.target.value)}
                      variant="outlined" size="small" fullWidth multiline minRows={1} maxRows={3}
                      InputLabelProps={{ style: { color: '#aaa' } }}
                      InputProps={{ style: { color: '#e0e0e0' } }}
-                     sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
-                     helperText="Describes the link BACK TO this game."
+                     sx={fieldSx}
+                     helperText={`Shown next to the link to "${thisTitle}", so describe this game.`}
                      FormHelperTextProps={{sx:{color:'#888'}}}
                  />
 

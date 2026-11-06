@@ -19,7 +19,11 @@ export interface BundlePage {
   orig: string; // file name in the bundle, or absolute /api/files/... path
   text?: string;
   cards?: string; // auto-detected card boxes (page px), for choice marks — tools/static_bundle/cards.py
+  names?: string; // card names + prices read by an LLM per card box — tools/static_bundle/card_names.py
 }
+
+// one item of a page's names file: a choice (name exactly as written, prices) or a section heading; b = page px
+export interface CardName { k: 'choice' | 'section'; n: string; c?: [number, string | null][]; b: number[] }
 
 export interface BundleLang {
   files: (string | null)[]; // per page

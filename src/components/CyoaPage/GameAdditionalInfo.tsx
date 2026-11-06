@@ -16,6 +16,7 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined';
 import KeyboardDoubleArrowUpIcon from '@mui/icons-material/KeyboardDoubleArrowUp';
 import DieIcon from '../DieIcon';
+import { CommentsButton, ShowCalcButton } from './GameJumpButtons';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { BUMP_COOLDOWN_MS } from './bumpCooldown';
@@ -83,6 +84,10 @@ interface GameAdditionalInfoProps {
   onEditGame?: () => void;
   onBumpGame?: () => void;
   onReuploadGame?: () => void;
+  commentsCount?: number | null; // "Go to the comments": the thread at once, the game's pages not loaded on the way
+  onJumpComments?: () => void;
+  calcHidden?: boolean;          // the notebook was hidden (its ⚙ → Hide): this row's button is the way back
+  onShowCalc?: () => void;
 }
 
 export default function GameAdditionalInfo({
@@ -104,6 +109,10 @@ export default function GameAdditionalInfo({
   onEditGame,
   onBumpGame,
   onReuploadGame,
+  commentsCount,
+  onJumpComments,
+  calcHidden,
+  onShowCalc,
 }: GameAdditionalInfoProps) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -284,6 +293,8 @@ export default function GameAdditionalInfo({
 
         <BumpVoteWidget gameId={gameId} />
 
+        {onJumpComments && <CommentsButton count={commentsCount} onClick={onJumpComments} />}
+
         <Tooltip title="Find similar games" arrow>
             <IconButton 
                 onClick={handleSimilarSearch}
@@ -344,6 +355,8 @@ export default function GameAdditionalInfo({
                 </IconButton>
             </Tooltip>
         )}
+
+        {calcHidden && onShowCalc && <ShowCalcButton onClick={onShowCalc} />}
 
         {/*
           "Cheats" switches the already-loaded saver shim into the cheat menu (postMessage, no

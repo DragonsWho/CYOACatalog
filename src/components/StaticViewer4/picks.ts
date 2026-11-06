@@ -126,18 +126,66 @@ function toFrac(b: number[], w: number, h: number, pad = 0): Box4 {
   return [Math.max(0, (b[0] - pad) / w), Math.max(0, (b[1] - pad) / h), Math.min(1, (b[2] + pad) / w), Math.min(1, (b[3] + pad) / h)];
 }
 
+// ornaments around a card's name ("♦ Shapeshifting ♦", "~ Inferno ~") are the layout, not the name
+const ORN_EDGES = /^[^\p{L}\p{N}"'(]+|[^\p{L}\p{N}"')!?.]+$/gu;
+const unOrn = (s: string) => s.replace(ORN_EDGES, '').trim();
+
 function titleOf(paras: TextPara[]): string {
   const lines = paras.flatMap((p) => p.src.split('\n')).map(oneLine).filter((l) => l.length > 1);
-  return (lines.find((l) => !isPriceLine(l)) ?? lines[0] ?? '').slice(0, 60);
+  return unOrn(lines.find((l) => !isPriceLine(l)) ?? lines[0] ?? '').slice(0, 60);
+}
+
+// OCR often glues a card's name line onto its description ("♦ Shapeshifting ♦ Once you settle on…"): the name line is
+// split off when it looks like one – short, no sentence in it, and set apart by the type: narrower than the next line
+// (centred titles), taller, or framed by ornaments. Labels and prices only; the text layer and its ids stay as they are.
+const TAIL_WORD = /\s(a|an|the|of|and|or|to|in|on|with|from|for|by|at|as|is|are|was|be|that|your|you|my|his|her|their|its|our|no|not|than|into)$/i;
+const ORN = /^[^\p{L}\p{N}\s]+\s*\S.*\S\s*[^\p{L}\p{N}\s]+$/u;
+export function splitHead(text: PageText | null, p: TextPara): TextPara[] {
+  if (!text || p.lb.length < 2) return [p];
+  // the text layer's lines whose centre lies in this line box
+  const lineText = (b: number[]) => (text.lines ?? []).filter((l) => { const [lx, ly] = mid(l.b); return inside(b, lx, ly, 2); }).map((l) => l.t).join(' ');
+  const first = oneLine(lineText(p.lb[0]));
+  if (!first) return [p];
+  const name = unOrn(first);
+  const words = name.split(/\s+/).filter(Boolean);
+  const letters = (name.match(/\p{L}/gu) ?? []).length;
+  if (words.length > 6 || name.length > 48 || letters < 2 || /[.;,]\s|[.;,:]$/.test(first)) return [p];
+  // a sentence that merely wraps (narrow centred columns): the line starts small, ends on a little word, or the next
+  // line goes on in lower case – "The halls of the Imperial Capitol / are almost as a second home…"
+  if (/^\p{Ll}/u.test(name) || TAIL_WORD.test(name)) return [p];
+  const next = oneLine(lineText(p.lb[1]));
+  if (/^[^\p{L}]*\p{Ll}/u.test(next)) return [p];
+  const w = (b: number[]) => b[2] - b[0];
+  const h = (b: number[]) => b[3] - b[1];
+  const restH = p.lb.slice(1).map(h).sort((a, b) => a - b);
+  const medH = restH[Math.floor(restH.length / 2)] || h(p.lb[0]);
+  const apart = w(p.lb[0]) <= 0.8 * w(p.lb[1]) || h(p.lb[0]) >= 1.1 * medH || ORN.test(first);
+  if (!apart) return [p];
+  // the rest keeps the paragraph (its src minus the name line, as the lines read)
+  const restSrc = p.src.startsWith(first) ? p.src.slice(first.length).trim() : p.lb.slice(1).map(lineText).join(' ');
+  const rb = p.lb.slice(1).reduce<number[]>((u, l) => [Math.min(u[0], l[0]), Math.min(u[1], l[1]), Math.max(u[2], l[2]), Math.max(u[3], l[3])], [...p.lb[1]]);
+  return [
+    { ...p, src: first, b: [...p.lb[0]] as TextPara['b'], lb: [p.lb[0]], lc: p.lc.slice(0, 1) },
+    { ...p, src: restSrc, b: rb as TextPara['b'], lb: p.lb.slice(1), lc: p.lc.slice(1) },
+  ];
 }
 
 function costsOf(paras: TextPara[]): Cost[] {
   return paras.flatMap((p) => detectCosts(p.src));
 }
 
-export function choose(text: PageText | null, cards: number[][] | null, w: number, h: number, fx: number, fy: number): Hit {
+const headsCache = new WeakMap<PageText, PageText>();
+function withHeads(t: PageText): PageText {
+  let v = headsCache.get(t);
+  if (!v) { v = { ...t, paras: t.paras.flatMap((p) => splitHead(t, p)) }; headsCache.set(t, v); }
+  return v;
+}
+
+export function choose(text0: PageText | null, cards: number[][] | null, w: number, h: number, fx: number, fy: number): Hit {
   const x = fx * w;
   const y = fy * h;
+  // a name line glued to its description is its own paragraph here (splitHead)
+  const text = text0 ? withHeads(text0) : null;
   const paras = text?.paras ?? [];
   const card = (cards ?? [])
     .filter((c) => inside(c, x, y, 2))

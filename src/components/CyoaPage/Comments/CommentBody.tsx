@@ -3,7 +3,7 @@
 // (bold/italic/strike/links/lists/quotes/code/tables); images explicitly dropped (hotlink abuse).
 // remark-gfm: strike, tables, task lists, autolinks; remark-breaks: single newline = line break.
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Link } from '@mui/material';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -13,6 +13,10 @@ import remarkMention from './remarkMention';
 import Spoiler from './Spoiler';
 import BuildCard from './BuildCard';
 import { splitBuildComment } from './buildComment';
+import { splitPost } from '../../Notebook/v2/postFence';
+
+// the notebook's card (and its parser) loads only for a thread that has a notebook build
+const BuildPostCard = lazy(() => import('../../Notebook/v2/BuildPostCard'));
 
 // Muted accent for links and @mentions — bright primary is too loud on the dark thread.
 const ACCENT = '#d25353';
@@ -53,14 +57,16 @@ const MD_COMPONENTS: Components = {
   ),
 } as Components;
 
-export default function CommentBody({ content, loadable, mine }: { content: string; loadable?: boolean; mine?: boolean }) {
+export default function CommentBody({ content, loadable, mine, author }: { content: string; loadable?: boolean; mine?: boolean; author?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  // A build from the cheat menu rides as a fenced ```cyoa-build block — render it as a card above
-  // the author's note. `rest` = remaining markdown.
-  const { build, rest } = splitBuildComment(content);
+  // A build from the cheat menu rides as a fenced ```cyoa-build block, a notebook build as ```cyoa-notebook (readable
+  // text) — render it as a card above the author's note. `rest` = remaining markdown.
+  const nbPost = splitPost(content);
+  const cheat = nbPost ? { build: null, rest: nbPost.rest } : splitBuildComment(content);
+  const { build, rest } = cheat;
 
   // scrollHeight reflects full content even with overflow hidden — detects need for fade/toggle
   // without rendering twice.
@@ -75,6 +81,7 @@ export default function CommentBody({ content, loadable, mine }: { content: stri
   return (
     <Box>
       {build && <BuildCard build={build} loadable={loadable} mine={mine} />}
+      {nbPost && <Suspense fallback={null}><BuildPostCard text={nbPost.text} mine={mine} loadable={loadable} author={author} /></Suspense>}
       {rest && (
       <>
       <Box

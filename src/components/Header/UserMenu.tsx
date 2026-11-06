@@ -136,6 +136,9 @@ const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px
             {hasModPerm('stats') && (
               <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/stats'); }}>View stats</MenuItem>
             )}
+            {hasModPerm('play_stats') && (
+              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/play-stats'); }}>Play stats</MenuItem>
+            )}
             {hasModPerm('roulette') && (
               <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/roulette'); }}>Bump roulette</MenuItem>
             )}

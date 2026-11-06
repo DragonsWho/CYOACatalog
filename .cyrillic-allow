@@ -5,3 +5,5 @@
 ^shoutbox_reactions_test\.go$
 ^shoutbox_user_state_test\.go$
 ^mod_comments_test\.go$
+^tr_desk_test\.go$
+^tr_translit\.go$

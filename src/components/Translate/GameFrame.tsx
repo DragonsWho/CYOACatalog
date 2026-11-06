@@ -45,7 +45,14 @@ interface Props {
   onOrder?: (keys: string[]) => void;
   // accepted picture decisions: container → data/https URL, '' = no picture
   images: Record<string, string>;
+  // credits preview: the release's credits row put into the game (n bumps = scroll to it again)
+  credits?: CreditsShow | null;
+  onCredits?: (r: CreditsResult) => void;
+  onCreditsPick?: () => void; // the eyedropper hit the credits row (not editable: comments only)
 }
+
+export interface CreditsShow { title: string; html: string; after: string; n: number; scroll?: boolean }
+export interface CreditsResult { ok: boolean; on: boolean; index: number; rows: number; visible: boolean; atEnd: boolean; gated: boolean; expanded: boolean; unsupported?: boolean; engine?: string }
 
 const HOST = 'cyoacafe-tr-host';
 
@@ -62,7 +69,7 @@ function frameSrc(url: string): string {
 }
 
 const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
-  { playUrl, units, current, version, mode, picking, onPick, onSeen, onLost, onPresent, expand, onExpanded, onEngine, follow, onView, onTargets, onPos, onClicked, onOrder, images }, ref,
+  { playUrl, units, current, version, mode, picking, onPick, onSeen, onLost, onPresent, expand, onExpanded, onEngine, follow, onView, onTargets, onPos, onClicked, onOrder, images, credits, onCredits, onCreditsPick }, ref,
 ) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -123,6 +130,9 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
   useEffect(() => { if (ready) post({ kind: 'pick', on: picking }); }, [picking, ready, post]);
   useEffect(() => { if (ready && expand !== undefined) post({ kind: 'expand', on: expand }); }, [expand, ready, post]);
   useEffect(() => { if (ready && follow !== undefined) post({ kind: 'follow', on: follow }); }, [follow, ready, post]);
+  useEffect(() => {
+    if (ready && credits !== undefined) post(credits ? { kind: 'credits', on: true, title: credits.title, html: credits.html, after: credits.after, scroll: !!credits.scroll } : { kind: 'credits', on: false });
+  }, [credits, ready, post]);
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -148,10 +158,12 @@ const GameFrame = forwardRef<GameFrameHandle, Props>(function GameFrame(
       else if (d.kind === 'targets') onTargets?.(d.map && typeof d.map === 'object' ? d.map : {});
       else if (d.kind === 'pos') onPos?.(Number(d.h) || 0, Array.isArray(d.t) ? d.t : []);
       else if (d.kind === 'clicked') onClicked?.(d.keys || [], d.target || []);
+      else if (d.kind === 'creditsPick') onCreditsPick?.();
+      else if (d.kind === 'credits') onCredits?.({ ok: !!d.ok, on: !!d.on, index: Number(d.index), rows: Number(d.rows) || 0, visible: !!d.visible, atEnd: !!d.atEnd, gated: !!d.gated, expanded: !!d.expanded, unsupported: !!d.unsupported, engine: String(d.engine || '') });
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [origin, units, pushAll, onPick, onSeen, onLost, onPresent, onView, onExpanded, onEngine, onTargets, onPos, onClicked, onOrder, post]);
+  }, [origin, units, pushAll, onPick, onSeen, onLost, onPresent, onView, onExpanded, onEngine, onTargets, onPos, onClicked, onOrder, onCredits, onCreditsPick, post]);
 
   // Nudge the shim until it answers (it may have announced before we listened).
   useEffect(() => {

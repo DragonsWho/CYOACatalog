@@ -4,7 +4,8 @@
 import { createContext, useContext } from 'react';
 
 // mKbDebug: the phone sheet's keyboard numbers.
-export type LabFlag = 'mKbDebug';
+// relSim: the lab shows its projects as released (sandbox only).
+export type LabFlag = 'mKbDebug' | 'relSim';
 
 export const LabContext = createContext<ReadonlySet<LabFlag>>(new Set());
 

@@ -15,9 +15,10 @@ import UndoIcon from '@mui/icons-material/Undo';
 import ReplyIcon from '@mui/icons-material/Reply';
 import { AuthContext } from '../../pocketbase/pocketbase';
 import { ApiError, Comment, CommentKind, Edit, trApi } from './api';
-import { Diff } from './diff';
+import { Diff, wordDiff } from './diff';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
+import { CREDITS_UNIT } from './creditsRender';
 import { readable } from './text';
 import { KIND_ICON, LlmIcon } from './icons';
 import { MinorReportActions, MinorReportBody } from './MinorImage';
@@ -54,6 +55,7 @@ export function authorLabel(author: string, source?: string): string {
 export function UnitRef({ u }: { u: string }) {
   const d = useDesk();
   const ctxOf = useCtxLabel(d);
+  if (u === CREDITS_UNIT) return <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Credits (the release&apos;s last row)</Typography>;
   const unit = d.unitById.get(u);
   const ctx = ctxOf(unit);
   // the line by its current translation, so a reader of the target language sees what it is
@@ -66,17 +68,26 @@ export function UnitRef({ u }: { u: string }) {
   );
 }
 
-// A short one-line change reads better as two lines than as a merged word diff.
+// A short one-line change reads better as two lines than as a merged word diff; the changed words are
+// marked in both, else a one-word fix looked like the whole line was rewritten.
 function NowProposed({ before, after }: { before: string; after: string }) {
   const t = useT();
   const a = readable(before), b = readable(after);
   if (a.length > 140 || b.length > 140 || a.includes('\n') || b.includes('\n')) return <Diff before={before} after={after} />;
+  const segs = a ? wordDiff(a, b) : null;
+  const line = (k: 'del' | 'add') => segs
+    ? segs.filter((s) => s.k !== (k === 'del' ? 'add' : 'del')).map((s, i) => (
+      <Box key={i} component="span" sx={s.k === 'same' ? undefined : k === 'del'
+        ? { bgcolor: 'rgba(244,67,54,.18)', textDecoration: 'line-through' }
+        : { bgcolor: 'rgba(76,175,80,.25)' }}>{s.t}</Box>
+    ))
+    : (k === 'del' ? a || '–' : b);
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1, rowGap: 0.25, typography: 'body2' }}>
       <Typography variant="caption" color="text.secondary" sx={{ pt: 0.25 }}>{t('Now', '지금')}</Typography>
-      <Box sx={{ color: 'text.secondary', textDecoration: 'line-through', textDecorationColor: 'rgba(244,67,54,.6)' }}>{a || '–'}</Box>
+      <Box sx={{ color: 'text.secondary', ...(segs ? {} : { textDecoration: 'line-through', textDecorationColor: 'rgba(244,67,54,.6)' }) }}>{line('del')}</Box>
       <Typography variant="caption" color="success.light" sx={{ pt: 0.25 }}>{t('Proposed', '제안')}</Typography>
-      <Box sx={{ fontWeight: 600 }}>{b}</Box>
+      <Box sx={{ fontWeight: 600 }}>{line('add')}</Box>
     </Box>
   );
 }
@@ -218,12 +229,18 @@ export function CommentCard({ c, showUnit, onChanged, nested, replies, onShowFix
   const d = useDesk();
   const { user } = useContext(AuthContext);
   const mine = !!user && c.author_id === user.id;
+  const [replyOpen, setReplyOpen] = useState(false);
   if (d.st.wish_votes && c.kind === 'wish') return <WishCard c={c} nested={nested} replies={replies} onChanged={onChanged} onShowFixes={onShowFixes} />;
   const [en, ko] = c.kind === 'unmatched' ? ['quick fix: text not found', '빠른 수정: 못 찾음'] : KIND_LABEL[c.kind] ?? KIND_LABEL.comment;
   const KindIcon = KIND_ICON[c.kind] ?? KIND_ICON.comment;
   const act = async (a: 'resolve' | 'reopen' | 'delete') => {
     try { await trApi.commentAction(c.id, a); onChanged?.(); d.refresh(); } catch (err) { d.toast(String((err as Error).message), 'error'); }
   };
+  const reply = async (text: string) => {
+    try { await trApi.comment(d.key, { reply_to: c.id, text }); setReplyOpen(false); onChanged?.(); d.refresh(); } catch (err) { d.toast(String((err as Error).message), 'error'); }
+  };
+  // replies need the reply_to field (st.wish_votes); a nested card is itself a reply
+  const canReply = !nested && d.canWrite && !!d.st.wish_votes && c.kind !== 'minor_image';
   return (
     <Box data-wall-card={c.kind} sx={{ ...(nested ? { py: 0.25 } : { border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }), opacity: c.resolved ? 0.6 : 1 }}>
       <Stack direction="row" spacing={0.75} alignItems="center">
@@ -248,14 +265,26 @@ export function CommentCard({ c, showUnit, onChanged, nested, replies, onShowFix
             : t('Find the line with this text (search in Lines) and suggest the fix there.', '이 문장이 있는 줄을 찾아("줄"에서 검색) 거기서 수정을 제안하세요.')}
         </Typography>
       )}
-      {(mine || d.canModerate) && (
-        <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
-          {c.kind !== 'comment' && (
+      {!!replies?.length && (
+        <Stack spacing={0.5} sx={{ mt: 0.75, ml: 0.5, pl: 1, borderLeft: 2, borderColor: 'divider' }}>
+          {replies.map((r) => <CommentCard key={r.id} c={r} nested onChanged={onChanged} />)}
+        </Stack>
+      )}
+      {(mine || d.canModerate || canReply) && (
+        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.25 }}>
+          {(mine || d.canModerate) && c.kind !== 'comment' && (
             <Button size="small" onClick={() => act(c.resolved ? 'reopen' : 'resolve')}>{c.resolved ? t('Reopen', '다시 열기') : t('Mark done', '처리됨')}</Button>
           )}
           {(mine || d.role === 'coordinator') && <Button size="small" color="inherit" onClick={() => act('delete')}>{t('Delete', '삭제')}</Button>}
+          <Box sx={{ flex: 1 }} />
+          {canReply && (
+            <Tooltip title={t('Reply', '답글')}>
+              <IconButton size="small" onClick={() => setReplyOpen((v) => !v)}><ReplyIcon fontSize="inherit" /></IconButton>
+            </Tooltip>
+          )}
         </Stack>
       )}
+      {replyOpen && <CommentBox autoFocus placeholder={t('Your reply', '답글')} onSend={reply} />}
     </Box>
   );
 }

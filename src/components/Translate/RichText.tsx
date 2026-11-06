@@ -30,6 +30,45 @@ interface Props {
 }
 
 const SWATCHES = 6;
+
+// Chrome writes the editor's own look into the text when it merges blocks (a span with the desk's
+// font-size / letter-spacing) and wraps lines in <div> on phones. Keep only styles the line already had
+// (plus toolbar colours), and turn new <div>s back into line breaks when the line had none.
+function styleDecls(html: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of html.matchAll(/style\s*=\s*"([^"]*)"/gi)) {
+    for (const d of m[1].split(';')) { const n = normDecl(d); if (n) out.add(n); }
+  }
+  return out;
+}
+function normDecl(d: string): string {
+  const i = d.indexOf(':');
+  return i < 0 ? '' : `${d.slice(0, i).trim().toLowerCase()}:${d.slice(i + 1).trim().replace(/\s+/g, ' ')}`;
+}
+function cleanEdited(html: string, origin: string): string {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const had = styleDecls(origin);
+  for (const el of Array.from(tpl.content.querySelectorAll<HTMLElement>('[style]'))) {
+    const keep = (el.getAttribute('style') || '').split(';').map((d) => d.trim()).filter((d) => {
+      const n = normDecl(d);
+      return n && (/^(color|background-color):/.test(n) || had.has(n));
+    });
+    if (keep.length) el.setAttribute('style', keep.join('; '));
+    else el.removeAttribute('style');
+  }
+  for (const el of Array.from(tpl.content.querySelectorAll('span'))) {
+    if (!el.attributes.length) el.replaceWith(...Array.from(el.childNodes));
+  }
+  if (!/<div[\s>]/i.test(origin)) {
+    for (const el of Array.from(tpl.content.querySelectorAll('div')).reverse()) {
+      if (el.childNodes.length === 1 && el.firstChild?.nodeName === 'BR') el.firstChild.remove(); // empty-line placeholder
+      if (el.previousSibling) el.before(document.createElement('br'));
+      el.replaceWith(...Array.from(el.childNodes));
+    }
+  }
+  return tpl.innerHTML;
+}
 const MARKS = [
   ['bold', FormatBoldIcon, 'Bold (Ctrl+B)', '굵게 (Ctrl+B)'],
   ['italic', FormatItalicIcon, 'Italic (Ctrl+I)', '기울임 (Ctrl+I)'],
@@ -49,6 +88,7 @@ export default function RichText({ value, onChange, readOnly, placeholder, maxHe
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const own = useRef<string | null>(null); // what we last reported: our own keystroke, keep the caret
+  const origin = useRef(value); // the text as it came in, before this editing
   const saved = useRef<Range | null>(null); // the selection while a toolbar popover has the focus
   const [on, setOn] = useState<Record<string, boolean>>({});
   const [more, setMore] = useState<HTMLElement | null>(null);
@@ -57,6 +97,7 @@ export default function RichText({ value, onChange, readOnly, placeholder, maxHe
     const el = ref.current;
     if (!el || (own.current !== null && value === own.current)) return;
     el.innerHTML = richSafe(value) ?? '';
+    origin.current = value;
     own.current = null;
   }, [value]);
 
@@ -73,10 +114,24 @@ export default function RichText({ value, onChange, readOnly, placeholder, maxHe
     return () => window.clearTimeout(id);
   }, [autoFocus, readOnly]);
 
+  // Phone keyboards send Enter without a usable keydown: catch the paragraph at beforeinput
+  // (native only, React's onBeforeInput is a different event) so it is a line break, not a <div>.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || readOnly) return undefined;
+    const onBefore = (e: InputEvent) => {
+      if (e.inputType !== 'insertParagraph') return;
+      e.preventDefault();
+      if (!document.execCommand('insertLineBreak')) document.execCommand('insertHTML', false, '<br>');
+    };
+    el.addEventListener('beforeinput', onBefore);
+    return () => el.removeEventListener('beforeinput', onBefore);
+  }, [readOnly]);
+
   const emit = () => {
     const el = ref.current;
     if (!el) return;
-    own.current = el.innerHTML;
+    own.current = cleanEdited(el.innerHTML, origin.current);
     onChange?.(own.current);
   };
 

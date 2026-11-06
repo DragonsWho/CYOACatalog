@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestTrReplace(t *testing.T) {
 	cases := []struct {
@@ -77,6 +81,10 @@ func TestTrRoles(t *testing.T) {
 	if !trCanWrite(trRoleMember, p) || trCanWrite("", p) {
 		t.Error("active project write rules")
 	}
+	p.status = "published"
+	if !trCanWrite(trRoleMember, p) || trCanWrite(trRoleGuest, p) {
+		t.Error("released project: members keep fixing, guests read")
+	}
 	p.status = "frozen"
 	if trCanWrite(trRoleMember, p) || !trCanWrite(trRoleTrusted, p) {
 		t.Error("frozen project: only trusted+ write")
@@ -84,5 +92,111 @@ func TestTrRoles(t *testing.T) {
 	p.status = "draft"
 	if trCanSee(trRoleMember, p) || !trCanSee(trRoleCoordinator, p) {
 		t.Error("drafts are hidden from members")
+	}
+}
+
+func TestTrUnsafeText(t *testing.T) {
+	cases := []struct {
+		src, text string
+		bad       bool
+	}{
+		{"안녕", "<b>Hello</b> <span style=\"color:red\">world</span>", false},
+		{"안녕", "<img src=x onerror=alert(1)>", true},
+		{"안녕", "Hi <img src=x onerror=alert(1)", true}, // unclosed: the shell may close it
+		{"안녕", "<a href=\"javascript&#58;alert(1)\">x</a>", true},
+		{"안녕", "<script>alert(1)</script>", true},
+		{"안녕", "<svg/onload=alert(1)>", true},
+		{"안녕", "Turn on = off, onward", false},
+		{"<a onclick=\"go()\">가</a>", "<a onclick=\"go()\">Go</a>", false}, // the game's own markup stays
+		{"<a onclick=\"go()\">가</a>", "<a onclick=\"go()\" onmouseover=\"x()\">Go</a>", true},
+	}
+	for _, c := range cases {
+		if got := trUnsafeText(c.src, c.text); got != c.bad {
+			t.Errorf("trUnsafeText(%q, %q) = %v, want %v", c.src, c.text, got, c.bad)
+		}
+	}
+}
+
+func TestTrSlugTranslit(t *testing.T) {
+	for in, want := range map[string]string{
+		"공주의 모험":             "gongjuui-moheom",
+		"Принцесса и дракон": "printsessa-i-drakon",
+		"Princess Quest!":    "princess-quest",
+		"★":                  "game-",
+	} {
+		if got := trSlug(in, 40); got != want {
+			t.Errorf("trSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTrNextRepublish(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026-11-06T10:00:00Z": "2026-11-09T06:00:00Z", // Friday → Monday
+		"2026-11-09T05:59:00Z": "2026-11-09T06:00:00Z", // Monday before the run
+		"2026-11-09T06:00:00Z": "2026-11-16T06:00:00Z", // the run itself → next week
+	} {
+		at, _ := time.Parse(time.RFC3339, in)
+		if got := trNextRepublish(at).Format(time.RFC3339); got != want {
+			t.Errorf("trNextRepublish(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestTrExportHash(t *testing.T) {
+	ex := func(credits string) map[string]any {
+		return map[string]any{
+			"current":     map[string]string{"a": "x", "b": "y"},
+			"glossary":    []map[string]string{{"kind": "term", "src": "s", "dst": "d"}, {"kind": "id", "src": "i", "dst": "j"}},
+			"images":      map[string]trImageFix{},
+			"credits_row": map[string]any{"html": credits, "after": ""},
+		}
+	}
+	if trExportHash(ex("ann")) == trExportHash(ex("ann, bob")) {
+		t.Error("a new credit name did not change the hash")
+	}
+	a, b := ex("x"), ex("x")
+	b["glossary"] = []map[string]string{{"kind": "term", "src": "s", "dst": "other"}, {"kind": "id", "src": "i", "dst": "j"}}
+	if trExportHash(a) != trExportHash(b) {
+		t.Error("a term (applied to texts already) changed the hash on its own")
+	}
+	b["current"] = map[string]string{"a": "x", "b": "z"}
+	if trExportHash(a) == trExportHash(b) {
+		t.Error("a text change did not change the hash")
+	}
+	b = ex("x")
+	b["credits_row"] = map[string]any{"html": "x", "after": "r9"}
+	if trExportHash(a) == trExportHash(b) {
+		t.Error("moving the credits did not change the hash")
+	}
+}
+
+func TestTrCreditsRow(t *testing.T) {
+	title, body := trCreditsRow("ko", "밈", "https://arca.live/b/cyoa/1", []string{"앨리스", "<b>bob</b>", " "}, "https://cyoa.cafe/translate/k")
+	if !strings.Contains(title, "번역 크레딧") {
+		t.Errorf("title: %s", title)
+	}
+	for _, want := range []string{`원작: <strong><a href="https://arca.live/b/cyoa/1" target="_blank" rel="noopener">밈</a></strong>`, "&lt;b&gt;bob", `href="https://cyoa.cafe/translate/k?from=game"`,
+		"<strong>앨리스</strong>, <strong>&lt;b&gt;bob&lt;/b&gt;</strong>", "patreon.com", "─ ─"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body misses %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "<b>bob") {
+		t.Error("a name was not escaped")
+	}
+	_, body = trCreditsRow("xx", "", "https://x.y/z", nil, "")
+	if strings.Contains(body, "Original creator") || strings.Contains(body, "Proofread") || strings.Contains(body, "Polish it here") || !strings.Contains(body, "CYOA.cafe") {
+		t.Errorf("no author, no names, no desk link, English fallback: %s", body)
+	}
+	if _, body = trCreditsRow("en", "", "", []string{"A", "B", "C"}, ""); !strings.Contains(body, "<strong>A</strong>, <strong>B</strong> and <strong>C</strong>") {
+		t.Errorf("English list: %s", body)
+	}
+	many := make([]string, trCreditsMaxNames+5)
+	for i := range many {
+		many[i] = "n"
+	}
+	if _, body = trCreditsRow("en", "", "", many, ""); !strings.Contains(body, "and 5 others") {
+		t.Error("the overflow count is missing")
 	}
 }

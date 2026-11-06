@@ -4,7 +4,7 @@
 // comes up with a new reply. Open wishes are pinned on top of "All"; with the wish fields in the schema
 // (st.wish_votes) wishes get support, replies and the coordinator's decision.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Chip, CircularProgress, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -24,7 +24,8 @@ type Block = { kind: 'item'; item: WallItem; at: string } | { kind: 'pack'; pack
 type Note = Comment & { type: 'comment' };
 const openNotes = (r: { items: WallItem[] }) => r.items.filter((i): i is Note => i.type === 'comment' && !i.resolved);
 
-export default function WallPanel() {
+// memo: no props, so the desk's own re-renders (divider drag, resize) skip it; context changes still reach it
+export default memo(function WallPanel() {
   const t = useT();
   const d = useDesk();
   const oneRow = useMediaQuery((th: Theme) => th.breakpoints.down('md')); // phones: the Show chips swipe sideways in one row
@@ -75,7 +76,8 @@ export default function WallPanel() {
   const replies = useMemo(() => {
     const m = new Map<string, Comment[]>();
     if (!items) return m;
-    const ids = new Set(items.filter((i) => i.type === 'edit' || (wishVotes && i.type === 'comment' && i.kind === 'wish')).map((i) => i.id));
+    // with the wish fields any comment can be replied to (reply_to)
+    const ids = new Set(items.filter((i) => i.type === 'edit' || (wishVotes && i.type === 'comment' && !i.reply_to && !i.edit)).map((i) => i.id));
     if (wishVotes) for (const w of side?.wishes ?? []) ids.add(w.id);
     for (const it of items) {
       const to = it.type === 'comment' ? it.edit || it.reply_to || '' : '';
@@ -219,7 +221,7 @@ export default function WallPanel() {
       {more && <Button fullWidth size="small" sx={{ mt: 1 }} onClick={older}>{t('Older', '이전 항목')}</Button>}
     </Box>
   );
-}
+});
 
 function PackCard({ pack, edits, replies, onChanged }: { pack: string; edits: Edit[]; replies: Map<string, Comment[]>; onChanged: () => void }) {
   const t = useT();

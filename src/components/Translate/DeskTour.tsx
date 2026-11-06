@@ -230,8 +230,8 @@ export default function DeskTour({ st, wide, ready, tab, toGame, picking, pick, 
     bus.addEventListener('tr-tour', on);
     return () => bus.removeEventListener('tr-tour', on);
   }, [want, wide, hasWhole]);
-  const seenShare = st.progress.total ? st.my_seen.length / st.progress.total : 0;
-  useEffect(() => { if (st.can_write && !st.my_signed && seenShare >= 0.8) want('signoff'); }, [st.can_write, st.my_signed, seenShare, want]);
+  const canSign = st.my_seen.length >= (st.progress.sign_need ?? 0.8 * st.progress.total);
+  useEffect(() => { if (st.can_write && !st.my_signed && canSign) want('signoff'); }, [st.can_write, st.my_signed, canSign, want]);
   useEffect(() => { if (!guest && st.can_write && read<Seen>(LS_TOUR, {}).guest) want('signedIn'); }, [guest, st.can_write, want]);
   const visits = useRef(0);
   useEffect(() => {

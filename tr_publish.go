@@ -81,6 +81,7 @@ type trPublishPayload struct {
 	NewSlug     string `json:"new_slug"`
 	Dst         string `json:"dst"`
 	PlayURL     string `json:"play_url"`
+	Preview     bool   `json:"preview"`
 }
 
 func trPublishDone(c trCtx, job *core.Record) error {
@@ -196,7 +197,11 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	_ = json.Unmarshal([]byte(dst.GetString("versions_meta")), &meta)
 	meta = append(meta, map[string]any{"v": version, "uploaded_at": now, "size_bytes": size, "file_count": files,
 		"note": "translation desk: " + p.Key})
-	dst.Set("title", title+" ("+lang+")")
+	if p.Preview {
+		dst.Set("title", title+" ("+lang+", preview)")
+	} else {
+		dst.Set("title", title+" ("+lang+")")
+	}
 	dst.Set("description", "Translation of "+p.GameSlug+" made on the translation desk.")
 	dst.Set("version", version)
 	dst.Set("size_bytes", size)
@@ -218,6 +223,17 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	playURL := fmt.Sprintf("https://%s.%s/%s/%s", p.HostingSlug, baseDomain, p.NewSlug, gamePath)
 
 	result := map[string]any{"url": playURL, "slot": p.NewSlug, "version": version, "files": files}
+	if p.Preview {
+		// not a release: no catalogue variant, no status, no release record
+		trPruneSlot(app, dst, p.HostingSlug)
+		if err := c.store.put(p.Key+"/preview.json", mustJSON(map[string]any{"url": playURL, "at": trNow(), "version": version})); err != nil {
+			return err
+		}
+		result["preview"] = true
+		b, _ := json.Marshal(result)
+		job.Set("result", string(b))
+		return nil
+	}
 	if gameID := proj.GetString("game"); gameID != "" {
 		v, err := app.FindFirstRecordByFilter("game_variants", "game = {:g} && language = {:l} && version_label = ''",
 			dbx.Params{"g": gameID, "l": p.Dst})
@@ -239,14 +255,26 @@ func trPublishDone(c trCtx, job *core.Record) error {
 		result["variant"] = v.Id
 	}
 
+	if err := c.trRecordRelease(job, playURL, version, p.NewSlug); err != nil {
+		return fmt.Errorf("remember the release: %w", err)
+	}
+	trPruneSlot(app, dst, p.HostingSlug)
+
 	proj.Set("status", "published")
-	proj.Set("credits", trCredits(app, p.Key))
+	if tp, err := c.project(p.Key); err == nil {
+		proj.Set("credits", c.credits(tp))
+	}
 	if err := app.Save(proj); err != nil {
 		return err
 	}
 	b, _ := json.Marshal(result)
 	job.Set("result", string(b))
 	return nil
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }
 
 func mustURLPath(s string) string {

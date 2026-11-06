@@ -52,7 +52,9 @@
   var STORE_ACCESSORS = [
     function () { return window.debugApp; },
     function () { return document.querySelector('#app').__vue__.$store.state.app; },
-    function () { return document.getElementById('__nuxt').__vue_app__.$nuxt.$pinia.state._rawValue.project.store._value.file.data; }
+    function () { return document.getElementById('__nuxt').__vue_app__.$nuxt.$pinia.state._rawValue.project.store._value.file.data; },
+    // Lands of Magi: own vanilla engine over an ICC-shaped project (window.magiCyoa = CyoaEngine.Engine)
+    function () { return window.magiCyoa.project; }
   ];
   var accessor = null;
   function isAppShape(a) { return !!(a && Array.isArray(a.rows) && Array.isArray(a.pointTypes)); }
@@ -80,7 +82,7 @@
   function engineKind() {
     if (isDw()) return 'dw5';
     var i = STORE_ACCESSORS.indexOf(accessor);
-    return i === 1 ? 'classic' : i === 2 ? 'nuxt' : 'iccplus2';
+    return i === 1 ? 'classic' : i === 2 ? 'nuxt' : i === 3 ? 'magi' : 'iccplus2';
   }
   function nuxtStore() {
     try { return document.getElementById('__nuxt').__vue_app__.$nuxt.$pinia._s.get('project'); } catch (e) { return null; }
@@ -98,8 +100,31 @@
       window.scrollTo(x, y);
     }, 120);
   }
+  // Magi's render() is private: feed its own save state back through its "load" input, the one public
+  // path that re-renders (keeps the build), then hide the "loaded" toast and restore the scroll.
+  var magiTimer = 0;
+  function magiRerender() {
+    clearTimeout(magiTimer);
+    magiTimer = setTimeout(function () {
+      var eng = window.magiCyoa, inp = document.getElementById('load-input');
+      if (!eng || !inp || typeof DataTransfer !== 'function') return;
+      var x = window.scrollX, y = window.scrollY;
+      try {
+        var dt = new DataTransfer();
+        dt.items.add(new File([JSON.stringify(eng.saveState())], 'state.json', { type: 'application/json' }));
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event('change'));
+      } catch (e) { return; }
+      setTimeout(function () {
+        var st = document.getElementById('status');
+        if (st) st.classList.remove('show');
+        window.scrollTo(x, y);
+      }, 60);
+    }, 150);
+  }
   function commitStore() {
     if (isDw()) { dwRerender(); return; }
+    if (engineKind() === 'magi') { magiRerender(); return; }
     if (engineKind() !== 'nuxt') return;
     var s = nuxtStore();
     if (!s || !s.store || !s.store.file || !s.store.file.data) return;
@@ -234,6 +259,8 @@
   var picking = false;
   var lastApp = null, lastRows = null;
   var seenSent = {};
+  var visSince = {};        // 'o:<id>' / 'r:<id>' → when it came on screen (kept while it stays)
+  var READ_MS = 3000;       // on screen this long = read; scrolling past doesn't count
   var seenQueue = [];
   var keysByTarget = {};    // 'o:<id>' / 'r:<id>' → keys inside that card / row
   var presentSig = '', viewSig = '';
@@ -270,7 +297,7 @@
       var r = refs[i];
       refByKey[r.key] = r;
       if (!(r.key in originals)) originals[r.key] = r.obj[r.field];
-      var t = refTarget(r);
+      var t = r.t = refTarget(r); // fixed per walk: kept on the ref for the scans
       if (t) (keysByTarget[t.kind + ':' + t.id] = keysByTarget[t.kind + ':' + t.id] || []).push(r.key);
     }
     lastApp = app; lastRows = app.rows;
@@ -342,10 +369,10 @@
   function classicEachVm(cb) {
     var root; try { root = document.querySelector('#app').__vue__; } catch (e) { root = null; }
     if (!root) return;
-    var seen = [];
+    // a component tree has no cycles: no visited list (an indexOf over it was O(n²) every scan)
     (function w(vm, d) {
-      if (!vm || d > 60 || seen.indexOf(vm) !== -1) return;
-      seen.push(vm); cb(vm);
+      if (!vm || d > 60) return;
+      cb(vm);
       var ch = vm.$children || [];
       for (var i = 0; i < ch.length; i++) w(ch[i], d + 1);
     })(root, 0);
@@ -365,6 +392,11 @@
         if (vm.object && vm.object.id != null && typeof vm.activateObject === 'function') out.push({ kind: 'o', id: vm.object.id, el: vm.$el });
         else if (vm.row && vm.row.id != null && !vm.object) out.push({ kind: 'r', id: vm.row.id, el: vm.$el });
       });
+      return out;
+    }
+    if (k === 'magi') {
+      document.querySelectorAll('[data-object-id]').forEach(function (el) { out.push({ kind: 'o', id: el.dataset.objectId, el: el }); });
+      document.querySelectorAll('section.cyoa-row[id^="row-"]').forEach(function (el) { out.push({ kind: 'r', id: el.id.slice(4), el: el }); });
       return out;
     }
     if (k === 'nuxt') {
@@ -403,6 +435,13 @@
       }
       return null;
     }
+    if (k === 'magi') {
+      var me = node && node.nodeType === 1 ? node : node && node.parentElement;
+      var mc = me && me.closest('[data-object-id]');
+      if (mc) return { kind: 'o', id: mc.dataset.objectId };
+      var ms = me && me.closest('section.cyoa-row[id^="row-"]');
+      return ms ? { kind: 'r', id: ms.id.slice(4) } : null;
+    }
     if (k === 'nuxt') {
       for (var n = node, j = 0; n && j < 20; n = n.parentElement, j++) {
         if (n.id && n.id.indexOf('obj-') === 0) return { kind: 'o', id: n.id.slice(4) };
@@ -439,15 +478,19 @@
   }
   function scanSeen() {
     if (!refs || document.hidden) return;
-    var vis = { o: {}, r: {} }, rendered = { o: {}, r: {} };
+    var vis = { o: {}, r: {} }, rendered = { o: {}, r: {} }, now = Date.now(), since = {};
     domTargets().forEach(function (t) {
-      rendered[t.kind][String(t.id)] = true;
-      if (isVisible(t.el)) vis[t.kind][String(t.id)] = true;
+      var id = String(t.id), tk = t.kind + ':' + id;
+      rendered[t.kind][id] = true;
+      if (!isVisible(t.el)) return;
+      since[tk] = visSince[tk] || now;
+      if (now - since[tk] >= READ_MS) vis[t.kind][id] = true;
     });
+    visSince = since;
     var present = [];
     for (var i = 0; i < refs.length; i++) {
       var r = refs[i];
-      var t = refTarget(r);
+      var t = r.t;
       if (!t || rendered[t.kind][String(t.id)]) present.push(r.key);
       if (seenSent[r.key]) continue;
       if (!t) { markSeen(r.key); continue; } // root, point types, words: always on screen somewhere
@@ -601,17 +644,100 @@
     setTimeout(function () { presentSig = ''; tcache = null; scanSeen(); scanView(); queuePos(); }, 400);
   }
 
+  // ---- credits preview ----
+  // The credits row of the release (title/HTML/place from the server, tr_credits.go), shown in the
+  // desk's game the way the publish worker adds it (icc_keys.append_credits – keep the shape in sync).
+  var CREDITS_ID = 'cafe-tr-credits';
+  var creditsEl = null; // where the row landed (for picks on it)
+  var ROW_RESET = { isButtonRow: false, isResultRow: false, isInfoRow: false, resultGroupId: '', buttonId: '', debugTitle: '',
+    image: '', isPrivateStyling: false, isEditModeOn: false, isRequirementOpen: false, allowedChoices: 0, currentChoices: 0 };
+  function setCredits(d) {
+    var app = getApp();
+    var kind = app ? engineKind() : '';
+    if (!app || isDw() || kind === 'magi') { send({ kind: 'credits', ok: false, unsupported: true, engine: kind }); return; }
+    var rows = app.rows;
+    creditsEl = null;
+    for (var i = rows.length - 1; i >= 0; i--) if (rows[i] && rows[i].id === CREDITS_ID) rows.splice(i, 1);
+    if (expanded) expanded.rows = expanded.rows.filter(function (x) { return x[0].id !== CREDITS_ID; });
+    var gated = false;
+    var at = -1;
+    if (d.on) {
+      at = rows.length;
+      if (d.after) for (var a = 0; a < rows.length; a++) if (rows[a] && idOf(rows[a]) === String(d.after)) { at = a + 1; break; }
+      // the look of the row it follows (the game's end), else the first row; never half width
+      var anchor = at > 0 && rows[at - 1] && typeof rows[at - 1] === 'object' ? rows[at - 1] : null;
+      var base = anchor;
+      for (var j = 0; !base && j < rows.length; j++) if (rows[j] && typeof rows[j] === 'object') base = rows[j];
+      var row = {};
+      if (base) for (var k in base) { var v = base[k]; if (v === null || typeof v !== 'object') row[k] = v; }
+      for (var r in ROW_RESET) row[r] = ROW_RESET[r];
+      row.id = CREDITS_ID; row.objects = []; row.requireds = []; row.rowDesignGroups = [];
+      row.title = d.title || ''; row.titleText = d.html || ''; row.rowJustify = 'center';
+      if ('width' in row) row.width = false; // ICC: true = a half-width row
+      if (base && 'groups' in base) row.groups = [];
+      if (!('template' in row)) row.template = 1;
+      if (!('objectWidth' in row)) row.objectWidth = 'col-md-3';
+      if (!('buttonText' in row)) row.buttonText = 'Click';
+      // the same conditions as the row it follows: a story's end opens by a choice, the credits with it
+      var areqs = anchor && anchor.requireds;
+      if (expanded && anchor) expanded.rows.forEach(function (x) { if (x[0] === anchor) areqs = x[1]; }); // «Whole game» cleared them
+      if (Array.isArray(areqs) && areqs.length) {
+        var reqs = JSON.parse(JSON.stringify(areqs));
+        gated = true;
+        if (expanded) expanded.rows.push([row, reqs]); else row.requireds = reqs; // «Whole game» shows it now
+      }
+      rows.splice(at, 0, row);
+    }
+    commitStore();
+    // where it landed, and the way there
+    setTimeout(function () {
+      var el = null;
+      if (d.on) {
+        // paragraphs join without spaces in textContent: compare with all whitespace dropped
+        var squash = function (x) { return String(x || '').replace(/\s+/g, ''); };
+        var want = squash(plain(d.title) + plain(d.html)).slice(0, 60);
+        var all = document.querySelectorAll('div,section,p');
+        for (var n = all.length - 1; n >= 0; n--) {
+          var t = squash(all[n].textContent);
+          if (t.indexOf(want) !== -1 && t.length < want.length + 3000) { el = all[n]; break; }
+        }
+        creditsEl = el;
+        if (el && d.scroll) {
+          // pictures above still load and push the page: land again after they settle
+          var target = el;
+          [0, 1200, 3000].forEach(function (ms) { setTimeout(function () { target.scrollIntoView({ block: 'center' }); }, ms); });
+          var prev = el.style.outline;
+          el.style.outline = '3px solid #ffb300';
+          setTimeout(function () { el.style.outline = prev; }, 5000);
+        }
+      }
+      var rect = el ? el.getBoundingClientRect() : null;
+      send({ kind: 'credits', ok: !d.on || !!el, on: !!d.on, index: at, rows: rows.length, engine: kind, gated: gated, expanded: !!expanded,
+        visible: !!(rect && rect.height > 0 && rect.width > 0), atEnd: at === rows.length - 1 });
+    }, 700);
+  }
+
   // ---- pick ----
   // The fields under a node, best match first: its text against every field, plus its card / row.
+  // Plain text per field, kept while the field holds the same string (every click in the game
+  // scores all fields: re-stripping tags of thousands of them each time lagged big games).
+  var plainCache = {};
+  function plainOf(r, md) {
+    var raw = r.obj[r.field], c = plainCache[r.key];
+    if (c && c.raw === raw && c.md === md) return c.p;
+    var p = plain(raw);
+    if (md) p = p.replace(/[*_`]+/g, '');
+    plainCache[r.key] = { raw: raw, md: md, p: p };
+    return p;
+  }
   function keysAt(node) {
     var snippet = plain(node && (node.innerText || node.textContent)).slice(0, 600);
-    var md = isDw() && dwGame().data.markdown; // v5 renders **bold**/*em* from markdown
+    var md = !!(isDw() && dwGame().data.markdown); // v5 renders **bold**/*em* from markdown
     var t = targetOf(node);
     var scored = [];
     for (var i = 0; i < refs.length; i++) {
       var r = refs[i];
-      var p = plain(r.obj[r.field]);
-      if (md) p = p.replace(/[*_`]+/g, '');
+      var p = plainOf(r, md);
       if (!p) continue;
       var s = 0;
       if (snippet) {
@@ -619,7 +745,7 @@
         else if (p.indexOf(snippet) !== -1) s = 50 + 30 * snippet.length / p.length;
         else if (snippet.indexOf(p) !== -1) s = 30 + 30 * p.length / snippet.length;
       }
-      var rt = refTarget(r);
+      var rt = r.t;
       if (t && rt && rt.kind === t.kind && String(rt.id) === String(t.id)) s += s ? 25 : 5;
       if (s > 0) scored.push({ key: r.key, s: s });
     }
@@ -627,6 +753,10 @@
     return { keys: scored.slice(0, 8).map(function (x) { return x.key; }), snippet: snippet, target: t };
   }
   function pickAt(node) {
+    // the credits row is not a line of the game: the desk offers a comment instead of an edit
+    for (var el = node; el && el.nodeType === 1; el = el.parentElement) {
+      if (el === creditsEl || String(el.className || '').indexOf(CREDITS_ID) !== -1) { send({ kind: 'creditsPick' }); return; }
+    }
     var k = keysAt(node);
     send({ kind: 'pick', keys: k.keys, text: k.snippet.slice(0, 200), img: imageAt(node) });
   }
@@ -735,6 +865,8 @@
       setExpand(!!d.on);
     } else if (d.kind === 'follow') {
       setFollowing(d.on);
+    } else if (d.kind === 'credits') {
+      setCredits(d);
     }
   });
 

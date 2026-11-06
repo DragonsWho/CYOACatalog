@@ -5,13 +5,15 @@
 // place (on phones it opens in the sheet). Phones: no quick-fix box, the filters in one swiped row.
 
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Chip, Collapse, InputAdornment, Stack, TextField, Tooltip, Typography, useMediaQuery } from '@mui/material';
+import { Box, Button, Chip, Collapse, InputAdornment, LinearProgress, Stack, TextField, Tooltip, Typography, useMediaQuery } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheck';
+import SkipNextIcon from '@mui/icons-material/SkipNext';
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import type { Unit } from './api';
 import { useCtxLabel } from './ctx';
 import { useDesk } from './deskContext';
@@ -77,7 +79,8 @@ function inListOrder(xs: Band[]): Band[] {
   return out.reverse();
 }
 
-export default function LinesPanel() {
+// memo: no props, so the desk's own re-renders (divider drag, resize) skip it; context changes still reach it
+export default memo(function LinesPanel() {
   const t = useT();
   const d = useDesk();
   const phone = useMediaQuery((th: Theme) => th.breakpoints.down('md'));
@@ -118,10 +121,15 @@ export default function LinesPanel() {
     const found = (u: Unit) => !dq || u.src.toLowerCase().includes(dq) || d.current(u.u).toLowerCase().includes(dq)
       || (u.ctx ?? '').toLowerCase().includes(dq) || ctxOf(u).toLowerCase().includes(dq);
     return { has, found };
-  }, [d, dq, ctxOf]);
+    // Not on `d`: it changes with every game scroll while following (view), and filtering all lines
+    // with the leftover check each time lagged. What the filters read changes with these: st (stats,
+    // keep), current (overrides), myRead (the seen set grows in place).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.units, d.st, d.current, d.myRead, d.srcLang, d.dstLang, dq, ctxOf]);
 
-  const rows = useMemo(() => d.units.filter((u) => pass.has(u, filter) && pass.found(u)), [d, filter, pass]);
-  useEffect(() => { d.setListOrder(rows.map((u) => u.u)); }, [rows, d]);
+  const rows = useMemo(() => d.units.filter((u) => pass.has(u, filter) && pass.found(u)), [d.units, filter, pass]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { d.setListOrder(rows.map((u) => u.u)); }, [rows]); // a ref on the desk: any d writes it
 
   const chips: [Filter, string][] = [
     ['all', t('All', '전체')],
@@ -135,7 +143,20 @@ export default function LinesPanel() {
   const counts = useMemo(() => {
     const found = d.units.filter(pass.found);
     return Object.fromEntries(chips.map(([f]) => [f, found.filter((u) => pass.has(u, f)).length])) as Record<Filter, number>;
-  }, [d, pass]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d.units, pass, t]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Show lines I have not read" (header, Progress): this list on that filter, from the top.
+  const tookUnread = useRef(d.unreadReq);
+  useEffect(() => {
+    if (d.unreadReq === tookUnread.current) return;
+    tookUnread.current = d.unreadReq;
+    setFilter('unseen');
+    setQ('');
+    setLimit(PAGE);
+    setOpenRow(null);
+    const sc = scrollBox(box.current);
+    if (sc) sc.scrollTop = 0;
+  }, [d.unreadReq]);
 
   const shown = rows.slice(0, limit);
   const filtering = filter !== 'all' || !!dq;
@@ -454,6 +475,15 @@ export default function LinesPanel() {
           );
         })}
       </Stack>
+      {filter === 'unseen' && <UnreadBox rows={rows} onJump={(u) => {
+        setFlash({ u, card: new Set() });
+        const el = rowEl(u);
+        const sc = scrollBox(box.current);
+        if (el && sc) {
+          hold.current = Date.now() + 1500;
+          sc.scrollTo({ top: sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - sc.clientHeight / 3, behavior: 'smooth' });
+        }
+      }} />}
       <Stack direction="row" spacing={1} alignItems="center">
         <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{rows.length} / {d.units.length}</Typography>
         <Typography variant="caption" color="text.secondary">
@@ -490,6 +520,65 @@ export default function LinesPanel() {
       {rows.length > limit && (
         <Button fullWidth size="small" sx={{ mt: 1 }} onClick={() => setLimit((l) => l + PAGE)}>{t('Show more', '더 보기')}</Button>
       )}
+    </Box>
+  );
+});
+
+// On "Not read by me": how far I am towards a sign-off, how reading counts, and a button that takes
+// the game to my next unread line that is on the game page now (in list order, round and round).
+// None on the page: hidden rows open with Whole game, the rest sit behind choices.
+function UnreadBox({ rows, onJump }: { rows: Unit[]; onJump: (u: string) => void }) {
+  const t = useT();
+  const d = useDesk();
+  // where the last jump went, as a place in the game order (that line leaves this list once read)
+  const last = useRef(-1);
+  const pos = useMemo(() => new Map(d.units.map((u, i) => [u.u, i])), [d.units]);
+  const lines = useMemo(() => rows.filter((u) => groupOf(u) !== UI_GROUP), [rows]);
+  const reach = useMemo(() => (d.present ? lines.filter((u) => d.present!.has(u.u)) : lines), [lines, d.present]);
+  const left = Math.max(0, d.readNeed - d.myRead);
+  const pct = d.readNeed ? Math.min(100, Math.round((d.myRead / d.readNeed) * 100)) : 100;
+  const signed = !!d.st.my_signed;
+
+  const next = () => {
+    if (!reach.length) {
+      d.toast(d.wholeGame && !d.wholeGame.on
+        ? t('None of your unread lines are on the game page now. Turn on "Whole game" to open the hidden rows, or make other choices.', '안 읽은 줄이 지금 게임 페이지에 없어요. "게임 전체"를 켜서 숨은 행을 열거나 다른 선택을 해 보세요.')
+        : t('None of your unread lines are on the game page now – they are behind other choices or on another tab of the game.', '안 읽은 줄이 지금 게임 페이지에 없어요. 다른 선택지 뒤나 게임의 다른 탭에 있어요.'), 'info');
+      return;
+    }
+    const after = reach.find((u) => (pos.get(u.u) ?? 0) > last.current) ?? reach[0];
+    last.current = pos.get(after.u) ?? -1;
+    onJump(after.u);
+    d.showInGame(after.u);
+  };
+
+  return (
+    <Box sx={{ mb: 1, p: 1.25, border: 1, borderColor: !signed && left > 0 ? 'info.main' : 'success.main', borderRadius: 1 }}>
+      {d.canWrite && d.readNeed > 0 && (
+        <>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {signed ? t('You signed off – thank you!', '서명했어요 – 고마워요!')
+              : left > 0 ? t(`Read ${left} more lines to sign off (${d.myRead} of ${d.readNeed}).`, `서명하려면 ${left}줄 더 읽어 주세요 (${d.myRead}/${d.readNeed}).`)
+                : t('You have read enough to sign off: press "Finished the game" when you are done.', '서명할 만큼 읽었어요. 다 끝나면 "게임을 끝냈어요"를 눌러 주세요.')}
+          </Typography>
+          <LinearProgress variant="determinate" color={!signed && left > 0 ? 'info' : 'success'} value={pct} sx={{ my: 0.75, height: 6, borderRadius: 3 }} />
+        </>
+      )}
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+        {t('A line counts as read once it stays on your screen in the game for 3 seconds – scrolling past quickly does not count.',
+          '게임 화면에 3초 동안 머문 줄이 읽은 것으로 셉니다. 빠르게 스크롤하면 세지 않아요.')}
+        {d.present && ' ' + t(`${reach.length} of your unread lines are on the game page now (marked with the eye).`, `안 읽은 줄 중 ${reach.length}개가 지금 게임 페이지에 있어요 (눈 표시).`)}
+      </Typography>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+        <Button size="small" variant="contained" color="info" startIcon={<SkipNextIcon />} onClick={next} disabled={!lines.length} sx={{ textTransform: 'none' }}>
+          {t('Next unread in the game', '게임에서 다음 안 읽은 줄')}
+        </Button>
+        {d.wholeGame && !d.wholeGame.on && (
+          <Button size="small" variant="outlined" color="info" startIcon={<UnfoldMoreIcon />} onClick={d.wholeGame.toggle} sx={{ textTransform: 'none' }}>
+            {t('Open hidden rows (Whole game)', '숨은 행 열기 (게임 전체)')}
+          </Button>
+        )}
+      </Stack>
     </Box>
   );
 }

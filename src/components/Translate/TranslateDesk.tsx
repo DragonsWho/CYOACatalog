@@ -39,7 +39,7 @@ import { STATIC_JUMP_EVENT } from '../StaticViewer/bundle';
 import { ApiError, ImportJob, ProjectState, SourceFile, Unit, cachedFile, trApi } from './api';
 import { Desk, DeskContext, useDesk } from './deskContext';
 import DeskTour, { tourSignal } from './DeskTour';
-import GameFrame, { GameFrameHandle, ViewMode } from './GameFrame';
+import GameFrame, { CreditsResult, CreditsShow, GameFrameHandle, ViewMode } from './GameFrame';
 import GlossaryPanel from './GlossaryPanel';
 import HowItWorks from './HowItWorks';
 import LinesPanel from './LinesPanel';
@@ -50,9 +50,11 @@ import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } f
 import { UiToggle } from './TranslateHub';
 import { deadlineLeft } from './progress';
 import { inGameOrder, keyToUnit } from './text';
-import { DeadlineIcon, PickIcon, SignoffIcon } from './icons';
+import { DeadlineIcon, PickIcon, ReadIcon, SignoffIcon } from './icons';
 import { safeAreaBottom, useVisibleArea } from './viewport';
 import { DeskPathContext, DeskSignInContext, useLab } from './lab/flags';
+import { FromGameWelcome, ReleaseBanner } from './release';
+import CreditsBox, { CreditsDialog } from './CreditsBox';
 
 type TabId = 'game' | 'lines' | 'wall' | 'glossary' | 'progress';
 
@@ -154,6 +156,18 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   const [present, setPresent] = useState<Set<string> | null>(null);
   const [view, setView] = useState<string[]>([]);
   const [expand, setExpand] = useState(false);
+  // the release's credits row shown in the desk's game (CreditsBox on Progress)
+  const [creditsShown, setCreditsShown] = useState<CreditsShow | null>(null);
+  const [creditsResult, setCreditsResult] = useState<CreditsResult | null>(null);
+  const [creditsDialog, setCreditsDialog] = useState(false);
+  // the credits are always in the desk's game (ICC), where the release will have them
+  const creditsKey = st?.project.kind === 'icc' ? st.project.key : '';
+  useEffect(() => {
+    if (!creditsKey) return;
+    let live = true;
+    trApi.credits(creditsKey).then((r) => { if (live) setCreditsShown({ title: r.title, html: r.html, after: r.after, n: Date.now() }); }).catch(() => {});
+    return () => { live = false; };
+  }, [creditsKey]);
   const [engine, setEngine] = useState('');
   // Follow: the toggle lives in the header; positions go straight to the list (no state per frame)
   const [follow, setFollow] = useState(() => { try { return localStorage.getItem('tr.follow') === '1'; } catch { return false; } });
@@ -252,6 +266,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   }, [projectKey, applyState]);
 
   // ---- feed polling: other people's edits show up in the game without a reload ----
+  const lastSigned = useRef(-1); // sign-offs are not in the feed's rows: a changed count reloads the state
   useEffect(() => {
     if (!st) return;
     const iv = window.setInterval(async () => {
@@ -259,6 +274,9 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       try {
         const f = await trApi.feed(projectKey, since.current);
         since.current = f.now;
+        const signedChanged = f.signed !== undefined && lastSigned.current !== -1 && f.signed !== lastSigned.current;
+        if (f.signed !== undefined) lastSigned.current = f.signed;
+        if (signedChanged) refresh();
         if (!f.edits.length && !f.comments.length) return;
         const ov = f.overrides;
         if (Object.keys(ov).length) {
@@ -276,18 +294,22 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   }, [st !== null, projectKey, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- seen ----
-  const flushSeen = useCallback(() => {
+  const flushSeen = useCallback(async () => {
     if (!pendingSeen.current.size) return;
     const list = [...pendingSeen.current];
     pendingSeen.current = new Set();
     if (!signedIn) return; // guests read only
-    trApi.seen(projectKey, list).catch(() => list.forEach((u) => pendingSeen.current.add(u)));
+    try {
+      await trApi.seen(projectKey, list);
+    } catch {
+      list.forEach((u) => pendingSeen.current.add(u));
+    }
   }, [projectKey, signedIn]);
   useEffect(() => {
-    const iv = window.setInterval(flushSeen, SEEN_FLUSH_MS);
-    const onHide = () => { if (document.visibilityState === 'hidden') flushSeen(); };
+    const iv = window.setInterval(() => void flushSeen(), SEEN_FLUSH_MS);
+    const onHide = () => { if (document.visibilityState === 'hidden') void flushSeen(); };
     document.addEventListener('visibilitychange', onHide);
-    return () => { window.clearInterval(iv); document.removeEventListener('visibilitychange', onHide); flushSeen(); };
+    return () => { window.clearInterval(iv); document.removeEventListener('visibilitychange', onHide); void flushSeen(); };
   }, [flushSeen]);
 
   // P toggles picking, Esc leaves it (only while the focus is in the desk, not the game).
@@ -453,12 +475,54 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       tourSignal('whole');
     } else showInGame(u);
   }, [wide, showInGame, present, t]);
+  // Reading towards a sign-off: the bar is the server's (most of what anyone could reach); "show
+  // unread" opens Lines on the lines I have not read yet.
+  const [unreadReq, setUnreadReq] = useState(0);
+  const showUnread = useCallback(() => {
+    setUnit(null);
+    setSheet(null);
+    setTab('lines');
+    setUnreadReq((n) => n + 1);
+  }, []);
+  // seenVersion: the seen Set mutates in place
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const myRead = useMemo(() => units.filter((u) => seen.current.has(u.u)).length, [units, seenVersion, st]);
+  const readNeed = st?.progress.sign_need ?? 0;
+  const readLeft = Math.max(0, readNeed - myRead);
+  const wantsRead = !!st?.can_write && !st.my_signed && readNeed > 0;
+  // the moment the bar is reached, say so: the button turns into "Finished the game"
+  const leftBefore = useRef(-1);
+  useEffect(() => {
+    if (!wantsRead) { leftBefore.current = -1; return; }
+    if (leftBefore.current > 0 && readLeft === 0) {
+      setToastMsg({ msg: t('You have read enough to sign off. When you are done, press "Finished the game".', '서명할 만큼 읽었어요. 다 끝나면 "게임을 끝냈어요"를 눌러 주세요.'), sev: 'success' });
+    }
+    leftBefore.current = readLeft;
+  }, [wantsRead, readLeft, t]);
+
   const openUnit = useCallback((u: string | null, from?: 'list') => {
     if (u && phoneSheet) { setSheet(u); return; } // on a phone every line opens in the sheet
     setUnit(u);
     if (u && tab === 'game') setTab('lines');
     if (u && from === 'list') pointAt(u);
   }, [tab, pointAt, phoneSheet]);
+  // ?u=<unit> (the all-suggestions page): open that line, then point at it once the game is up
+  const deepUnit = useRef<{ u: string; opened: boolean } | null>((() => {
+    const u = new URLSearchParams(window.location.search).get('u');
+    return u ? { u, opened: false } : null;
+  })());
+  useEffect(() => {
+    const d = deepUnit.current;
+    if (!d || !st || !unitById.has(d.u)) return;
+    if (!d.opened) {
+      d.opened = true;
+      if (wide) { setTab('lines'); setInlineReq((r) => ({ u: d.u, n: (r?.n ?? 0) + 1 })); } else setSheet(d.u);
+    }
+    if (wide && (present || st.project.kind === 'static')) {
+      deepUnit.current = null;
+      window.setTimeout(() => pointAt(d.u), 300); // static: let the pages lay out first
+    } else if (!wide) deepUnit.current = null;
+  }, [st, unitById, wide, present, pointAt]);
   // A pick unfolds its line right in the list (wide) or opens it in the sheet (phones).
   const onPick = useCallback((keys: string[], _text: string, img: string) => {
     const u = keys.map((k) => k2u.get(k)).find(Boolean);
@@ -502,6 +566,8 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       srcLang: st.project.src_lang, dstLang: st.project.dst_lang,
       current, isEdited: (u) => u in overrides, stat: (u) => st.units[u] ?? {},
       seen: seen.current, glossary: st.glossary,
+      myRead, readNeed, showUnread, unreadReq, flushSeen,
+      wholeGame: st.project.kind !== 'static' && engine && engine !== 'dw5' ? { on: expand, toggle: () => setExpand((v) => !v) } : undefined,
       openUnit, showInGame, refresh, feedTick,
       listOrder: () => (listOrder.current.length ? listOrder.current : units.map((x) => x.u)),
       setListOrder: (us) => { listOrder.current = us; },
@@ -531,7 +597,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     // seenVersion: the seen Set mutates in place
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st, source, projectKey, units, unitById, current, overrides, openUnit, showInGame, refresh, feedTick, seenVersion, lastPick, imageFixes, present, view,
-    follow, targetsVer, onGamePos, wide, found, inlineReq, pointAt, phoneSheet]);
+    follow, targetsVer, onGamePos, wide, found, inlineReq, pointAt, phoneSheet, myRead, readNeed, showUnread, unreadReq, flushSeen, engine, expand]);
 
   // The sheet's line panel: "back" closes the sheet, "show in game" closes it and points at the text.
   const sheetDesk: Desk | null = useMemo(() => desk && {
@@ -589,7 +655,12 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       {tab === 'lines' && <LinesPanel />}
       {tab === 'wall' && <WallPanel />}
       {tab === 'glossary' && <GlossaryPanel />}
-      {tab === 'progress' && <><ProgressPanel />{st.role === 'coordinator' && <CoordinatorBox />}</>}
+      {tab === 'progress' && <><ProgressPanel />
+        {st.project.kind === 'icc' && (
+          <CreditsBox projectKey={st.project.key} role={st.role} units={units} current={current} shown={creditsShown}
+            onShow={(c) => { setCreditsResult(null); setCreditsShown(c); }} result={creditsResult} toGame={() => { if (!wide) setTab('game'); }} />
+        )}
+        {st.role === 'coordinator' && <CoordinatorBox />}</>}
     </>
   );
   // Wide: the tab stays mounted (and keeps its filter and scroll) under the open line.
@@ -602,6 +673,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
 
   const sign = async (on: boolean) => {
     try {
+      if (on) await flushSeen();
       await trApi.signoff(projectKey, on);
       setToastMsg({ msg: on ? t('Thank you! Signed.', '고마워요! 서명했어요.') : t('Sign-off withdrawn', '서명을 취소했어요'), sev: 'success' });
       refresh();
@@ -710,6 +782,9 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       onClicked={wide ? onClicked : undefined}
       onOrder={onOrder}
       images={frameImages}
+      credits={creditsShown}
+      onCredits={setCreditsResult}
+      onCreditsPick={() => { setPicking(false); setCreditsDialog(true); }}
     />
   );
   // While picking, an orange frame sits over the game (clicks go through).
@@ -729,7 +804,8 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
   // On laptop widths the title row holds the game controls too, so the right side gets short labels
   // (full ones in the tooltips) and never wraps onto a second line.
   const tight = wide && vw < 1800;
-  const deadline = left && (
+  // a released game has no weekly deadline any more
+  const deadline = left && !(p.status === 'published') && (
     <Tooltip title={late ? t('The week is over, but edits stay open until the coordinator closes the game.', '이번 주는 끝났지만 코디네이터가 닫을 때까지 수정할 수 있어요.') : t('Time left in this week’s round', '이번 주 남은 시간')}>
       <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: late ? 'warning.light' : 'text.secondary' }}>
         <DeadlineIcon sx={{ fontSize: 16 }} />
@@ -737,7 +813,20 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
       </Stack>
     </Tooltip>
   );
-  const signButton = st.can_write && (st.my_signed ? (
+  // Not read enough yet: instead of a sign-off the server would refuse, how far I am – a click shows
+  // the lines I have not read. The thin bar under the label fills up as I read.
+  const readPct = readNeed ? Math.min(100, Math.round((myRead / readNeed) * 100)) : 100;
+  const readButton = (
+    <Tooltip title={t(`You have read ${myRead} of the ${readNeed} lines needed to sign off. A line counts once it stays on your screen for 3 seconds. Click to see the lines you have not read yet.`,
+      `서명에 필요한 ${readNeed}줄 중 ${myRead}줄을 읽었어요. 화면에 3초 동안 머문 줄이 읽은 것으로 셉니다. 클릭하면 아직 안 읽은 줄을 보여줘요.`)}>
+      <Button size="small" color="info" variant="outlined" startIcon={<ReadIcon />} onClick={showUnread} data-tour="signoff"
+        sx={{ textTransform: 'none', py: 0.25, whiteSpace: 'nowrap', position: 'relative', overflow: 'hidden' }}>
+        {tight ? t(`${readLeft} lines to read`, `${readLeft}줄 남음`) : t(`Read ${myRead}/${readNeed} · ${readLeft} to go`, `읽음 ${myRead}/${readNeed} · ${readLeft}줄 남음`)}
+        <LinearProgress variant="determinate" color="info" value={readPct} sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 }} />
+      </Button>
+    </Tooltip>
+  );
+  const signButton = st.can_write && (wantsRead && readLeft > 0 ? readButton : st.my_signed ? (
     <Tooltip title={t('You signed off. Click to withdraw.', '서명했어요. 클릭하면 취소됩니다.')}>
       <Button size="small" color="success" variant="outlined" startIcon={<SignoffIcon />} onClick={() => sign(false)} data-tour="signoff" sx={{ textTransform: 'none', py: 0.25, whiteSpace: 'nowrap' }}>
         {t('Signed off', '서명함')}
@@ -818,13 +907,21 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     ['glossary', t('Glossary', '용어집'), MenuBookOutlinedIcon],
     ['progress', t('Progress', '진행'), SignoffIcon],
   ];
+  // a released game is still open for fixes, so no warning colour
+  const statusChip = p.status === 'active' ? null : p.status === 'published'
+    ? <Chip size="small" color="success" variant="outlined" label={t('released', '공개됨')} />
+    : <Chip size="small" color="warning" label={p.status} />;
   const phoneTop = (
     <Stack direction="row" alignItems="center" spacing={0.5}
       sx={{ pl: 0.5, pr: 0.25, minHeight: 44, flexShrink: 0, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
       <IconButton size="small" component={RouterLink} to={deskPath} aria-label={t('All games', '모든 게임')}><ArrowBackIcon fontSize="small" /></IconButton>
       <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1, minWidth: 0 }} noWrap title={p.title}>{p.title}</Typography>
       <Chip size="small" label={`${LANG_LABEL[p.src_lang] ?? p.src_lang} → ${LANG_LABEL[p.dst_lang] ?? p.dst_lang}`} />
-      {p.status !== 'active' && <Chip size="small" color="warning" label={p.status} />}
+      {statusChip}
+      {wantsRead && readLeft > 0 && (
+        <Chip size="small" color="info" variant="outlined" icon={<ReadIcon sx={{ fontSize: 16 }} />} label={`${readPct}%`} onClick={showUnread}
+          aria-label={t(`${readLeft} lines to read before you can sign off`, `서명 전에 ${readLeft}줄 더 읽기`)} />
+      )}
       <IconButton aria-label={t('Menu', '메뉴')} onClick={() => setMenu(true)} data-tour="menu"><MoreVertIcon /></IconButton>
     </Stack>
   );
@@ -942,7 +1039,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
           <IconButton size="small" component={RouterLink} to={deskPath}><ArrowBackIcon fontSize="small" /></IconButton>
           <Typography variant="subtitle1" sx={{ fontWeight: 700, ...(wide ? { maxWidth: '14vw' } : {}) }} noWrap title={p.title}>{p.title}</Typography>
           <Chip size="small" label={`${LANG_LABEL[p.src_lang] ?? p.src_lang} → ${LANG_LABEL[p.dst_lang] ?? p.dst_lang}`} />
-          {p.status !== 'active' && <Chip size="small" color="warning" label={p.status} />}
+          {statusChip}
           {wide && (
             <Stack direction="row" spacing={1} alignItems="center" sx={{ pl: 1, ml: 0.5, borderLeft: 1, borderColor: 'divider' }}>
               {pickButton}{langToggle}
@@ -967,9 +1064,13 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
             ) : undefined}>
             {st.role === 'guest'
               ? t('You can read and play without an account. Sign in to suggest fixes and vote.', '계정 없이도 읽고 플레이할 수 있어요. 수정 제안과 투표는 로그인 후 가능합니다.')
-              : t('This game is closed for changes; you can still read and play.', '이 게임은 수정이 닫혔어요. 읽고 플레이하는 것은 가능합니다.')}
+              : st.role === 'blocked'
+                ? t('The coordinator closed your access to the desk; you can still read and play.', '코디네이터가 데스크 참여를 막았어요. 읽고 플레이하는 것은 가능합니다.')
+                : t('This game is closed for changes; you can still read and play.', '이 게임은 수정이 닫혔어요. 읽고 플레이하는 것은 가능합니다.')}
           </Alert>
         )}
+        {st.release && <ReleaseBanner r={st.release} coordinator={st.role === 'coordinator'} compact={mShell} />}
+        <FromGameWelcome phone={mShell} />
 
         {wide ? (
           <Box sx={{ display: 'flex', alignItems: isStatic ? 'flex-start' : 'stretch', ...(isStatic ? {} : { flex: 1, minHeight: 0 }) }}>
@@ -1035,6 +1136,8 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
           sheet={!!sheet} covered={menu || help} immersed={immersed} hasWhole={!!wholeButton} replay={tourRun}
           note={(msg) => setToastMsg({ msg, sev: 'info' })} />
       )}
+      <CreditsDialog open={creditsDialog} onClose={() => setCreditsDialog(false)} projectKey={p.key} canWrite={st.can_write}
+        signIn={labSignIn ?? (() => window.location.assign('/login'))} />
       <Snackbar
         open={!!toastMsg} autoHideDuration={4000} onClose={() => setToastMsg(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}

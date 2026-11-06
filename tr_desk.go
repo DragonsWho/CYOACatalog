@@ -31,9 +31,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -41,6 +43,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -61,11 +64,13 @@ const (
 	trCommentMax      = 4000
 	trVotesToAccept   = 3
 	trSignoffsToReady = 3
-	trMaxItems        = 300
-	trMaxSourceBytes  = 30 << 20
-	trMaxImageBytes   = 8 << 20 // replacement pictures attached to minor_image reports
-	trMaxCoverBytes   = 4 << 20 // hub card covers (a 960×1280 WebP is ~100–300 KB)
-	trPBTime          = "2006-01-02 15:04:05.000Z"
+	// "Finished the game" needs this share of the lines anyone has read: lines no route shows don't block it.
+	trSignReadShare  = 0.95
+	trMaxItems       = 300
+	trMaxSourceBytes = 30 << 20
+	trMaxImageBytes  = 8 << 20 // replacement pictures attached to minor_image reports
+	trMaxCoverBytes  = 4 << 20 // hub card covers (a 960×1280 WebP is ~100–300 KB)
+	trPBTime         = "2006-01-02 15:04:05.000Z"
 )
 
 const (
@@ -179,8 +184,21 @@ func trLoadSource(store trStore, key, name string) (*trSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	trFiles.Store(rel, src)
+	trFilesStore(key, "source.", name, src)
 	return src, nil
+}
+
+// trFilesStore caches a project file and drops the project's older file of that kind (a resync
+// uploads a new hash; the old one would stay in memory for good).
+func trFilesStore(key, kind, name string, v any) {
+	trFiles.Store(key+"/"+name, v)
+	old := key + "/" + kind
+	trFiles.Range(func(k, _ any) bool {
+		if s := k.(string); strings.HasPrefix(s, old) && s != key+"/"+name {
+			trFiles.Delete(k)
+		}
+		return true
+	})
 }
 
 func trParseSource(data []byte) (*trSource, error) {
@@ -222,7 +240,7 @@ func trLoadBase(store trStore, key, name string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	trFiles.Store(rel, m)
+	trFilesStore(key, "base.", name, m)
 	return m, nil
 }
 
@@ -248,18 +266,16 @@ func trHashName(prefix string, data []byte) string {
 
 // ---------- text helpers (mirrored in src/components/Translate/text.ts) ----------
 
+var trScriptRes = map[string]*regexp.Regexp{
+	"ko": regexp.MustCompile(`[\x{AC00}-\x{D7A3}\x{1100}-\x{11FF}\x{3130}-\x{318F}]`),
+	"ja": regexp.MustCompile(`[\x{3040}-\x{30FF}]`),
+	"zh": regexp.MustCompile(`[\x{4E00}-\x{9FFF}]`),
+	"ru": regexp.MustCompile(`[\x{0400}-\x{04FF}]`),
+	"uk": regexp.MustCompile(`[\x{0400}-\x{04FF}]`),
+}
+
 func trScriptRe(lang string) *regexp.Regexp {
-	switch strings.SplitN(lang, "-", 2)[0] {
-	case "ko":
-		return regexp.MustCompile(`[\x{AC00}-\x{D7A3}\x{1100}-\x{11FF}\x{3130}-\x{318F}]`)
-	case "ja":
-		return regexp.MustCompile(`[\x{3040}-\x{30FF}]`)
-	case "zh":
-		return regexp.MustCompile(`[\x{4E00}-\x{9FFF}]`)
-	case "ru", "uk":
-		return regexp.MustCompile(`[\x{0400}-\x{04FF}]`)
-	}
-	return nil
+	return trScriptRes[strings.SplitN(lang, "-", 2)[0]]
 }
 
 var trLatinRe = regexp.MustCompile(`[A-Za-z]{2,}`)
@@ -276,6 +292,45 @@ func trLeftover(srcRe, dstRe *regexp.Regexp, src, cur string) bool {
 	}
 	srcPlain := trTagRe.ReplaceAllString(src, " ")
 	return trLatinRe.MatchString(srcPlain) && !dstRe.MatchString(plain)
+}
+
+// Active markup a text must not bring in: accepted texts run in the game (desk and published copy).
+// An unclosed "<img … onerror=…" counts too: the field's shell may close it. Entities are decoded
+// first (javascript&#58; is still javascript:).
+var (
+	trAnyTagRe      = regexp.MustCompile(`<[^>]*(?:>|$)`)
+	trTagNameRe     = regexp.MustCompile(`^<\s*/?\s*([a-zA-Z][a-zA-Z0-9-]*)`)
+	trEventAttrRe   = regexp.MustCompile(`(?i)[\s/"'=]on[a-z]+\s*=`)
+	trScriptURLRe   = regexp.MustCompile(`(?i)(?:java|vb)script\s*:|data\s*:\s*text/html`)
+	trActiveAttrRe  = regexp.MustCompile(`(?i)[\s/"'](?:srcdoc|formaction)\s*=`)
+	trActiveTagName = map[string]bool{"script": true, "iframe": true, "frame": true, "frameset": true, "object": true,
+		"embed": true, "applet": true, "link": true, "meta": true, "base": true, "form": true, "svg": true, "math": true,
+		"template": true, "noscript": true}
+)
+
+func trActiveMarkup(s string) map[string]int {
+	out := map[string]int{}
+	for _, tag := range trAnyTagRe.FindAllString(s, -1) {
+		tag = html.UnescapeString(tag)
+		if m := trTagNameRe.FindStringSubmatch(tag); m != nil && trActiveTagName[strings.ToLower(m[1])] {
+			out["tag:"+strings.ToLower(m[1])]++
+		}
+		out["on"] += len(trEventAttrRe.FindAllStringIndex(tag, -1))
+		out["url"] += len(trScriptURLRe.FindAllStringIndex(tag, -1))
+		out["attr"] += len(trActiveAttrRe.FindAllStringIndex(tag, -1))
+	}
+	return out
+}
+
+// trUnsafeText: the text carries more active markup than the original line (games ship their own).
+func trUnsafeText(src, text string) bool {
+	orig := trActiveMarkup(src)
+	for k, n := range trActiveMarkup(text) {
+		if n > orig[k] {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------- context ----------
@@ -318,6 +373,12 @@ func (c trCtx) project(key string) (*trProject, error) {
 	if err != nil {
 		return nil, errors.New("not found")
 	}
+	return c.projectOf(rec)
+}
+
+// projectOf: the project of an already loaded tr_projects row (its files are cached by name).
+func (c trCtx) projectOf(rec *core.Record) (*trProject, error) {
+	key := rec.GetString("key")
 	src, err := trLoadSource(c.store, key, rec.GetString("source_file"))
 	if err != nil {
 		return nil, fmt.Errorf("source file: %w", err)
@@ -342,6 +403,9 @@ func (c trCtx) role(e *core.RequestEvent) string {
 	if isSuperuser(e) {
 		return trRoleCoordinator
 	}
+	if _, out := trLoadBlocked(c.store)[e.Auth.Id]; out {
+		return trRoleBlocked
+	}
 	m, err := c.app.FindFirstRecordByFilter("tr_members", "user = {:u}", dbx.Params{"u": e.Auth.Id})
 	if err == nil {
 		return m.GetString("role")
@@ -357,15 +421,16 @@ func (c trCtx) role(e *core.RequestEvent) string {
 
 func trCanModerate(role string) bool { return role == trRoleTrusted || role == trRoleCoordinator }
 
-// Members may write while the project is active; trusted/coordinators also on draft/frozen.
+// Members may write while the project is active or released (published: fixes go out weekly,
+// tr_release.go); trusted/coordinators also on draft/frozen.
 func trCanWrite(role string, p *trProject) bool {
-	if role == "" || role == trRoleGuest {
+	if role == "" || role == trRoleGuest || role == trRoleBlocked {
 		return false
 	}
 	if trCanModerate(role) {
 		return p.status != "archived"
 	}
-	return p.status == "active"
+	return p.status == "active" || p.status == "published"
 }
 
 func trCanSee(role string, p *trProject) bool {
@@ -559,6 +624,47 @@ type trProgress struct {
 	Readers   int              `json:"readers"`
 	Ready     bool             `json:"ready"`
 	NeedSigns int              `json:"need_signoffs"`
+	SignNeed  int              `json:"sign_need"` // lines a reader must have read to sign off
+}
+
+// Who read how much of a game. A sign-off counts only from a reader with need lines read.
+type trReading struct {
+	need    int
+	read    map[string]int // user → lines of this game read
+	readers int
+	byUnit  map[string]int // unit → readers
+	signed  []*core.Record // sign-off rows, oldest first
+}
+
+func (rd trReading) counts(r *core.Record) bool { return rd.read[r.GetString("user")] >= rd.need }
+
+func (c trCtx) reading(p *trProject) trReading {
+	rd := trReading{read: map[string]int{}, byUnit: map[string]int{}}
+	rows, err := c.app.FindRecordsByFilter("tr_progress", "project = {:p}", "", 0, 0, dbx.Params{"p": p.key()})
+	if err != nil {
+		return rd
+	}
+	for _, r := range rows {
+		var seen []string
+		_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
+		if len(seen) > 0 {
+			rd.readers++
+		}
+		n := 0
+		for _, u := range seen {
+			if _, ok := p.src.Index[u]; ok {
+				rd.byUnit[u]++
+				n++
+			}
+		}
+		rd.read[r.GetString("user")] = n
+		if r.GetString("signed_at") != "" {
+			rd.signed = append(rd.signed, r)
+		}
+	}
+	rd.need = int(math.Ceil(trSignReadShare * float64(len(rd.byUnit))))
+	sort.Slice(rd.signed, func(i, j int) bool { return rd.signed[i].GetString("signed_at") < rd.signed[j].GetString("signed_at") })
+	return rd
 }
 
 type trUnitStat struct {
@@ -568,8 +674,46 @@ type trUnitStat struct {
 	Seen     int  `json:"seen,omitempty"`
 }
 
-// Disputed unit: two or more open suggestions, or an open one with a down vote.
+// progress is cached per project: the hub lists every game's and every desk reloads it after each
+// change in the feed. Any write to a tr_* row of the project bumps its generation (hooks in
+// registerTranslationDesk, so scripts writing PB directly count too); keep.json writes bump it here.
+// The cached maps are shared: callers only read them.
+type trProgEntry struct {
+	gen       uint64
+	files     string
+	pr        trProgress
+	stats     map[string]*trUnitStat
+	overrides map[string]string
+}
+
+var (
+	trProgGens  sync.Map // project key → *atomic.Uint64
+	trProgCache sync.Map // project key → *trProgEntry
+)
+
+func trProgGen(key string) *atomic.Uint64 {
+	v, _ := trProgGens.LoadOrStore(key, &atomic.Uint64{})
+	return v.(*atomic.Uint64)
+}
+
+func trTouch(key string) { trProgGen(key).Add(1) }
+
 func (c trCtx) progress(p *trProject) (trProgress, map[string]*trUnitStat, map[string]string) {
+	key := p.key()
+	files := p.rec.GetString("source_file") + "|" + p.rec.GetString("base_file")
+	gen := trProgGen(key).Load()
+	if v, ok := trProgCache.Load(key); ok {
+		if e := v.(*trProgEntry); e.gen == gen && e.files == files {
+			return e.pr, e.stats, e.overrides
+		}
+	}
+	pr, stats, overrides := c.computeProgress(p)
+	trProgCache.Store(key, &trProgEntry{gen: gen, files: files, pr: pr, stats: stats, overrides: overrides})
+	return pr, stats, overrides
+}
+
+// Disputed unit: two or more open suggestions, or an open one with a down vote.
+func (c trCtx) computeProgress(p *trProject) (trProgress, map[string]*trUnitStat, map[string]string) {
 	key := p.key()
 	stats := map[string]*trUnitStat{}
 	st := func(u string) *trUnitStat {
@@ -627,38 +771,27 @@ func (c trCtx) progress(p *trProject) (trProgress, map[string]*trUnitStat, map[s
 			pr.Disputed++
 		}
 	}
-	signers := map[string]bool{}
-	var signRows []*core.Record
-	if rows, err := c.app.FindRecordsByFilter("tr_progress", "project = {:p}", "", 0, 0, dbx.Params{"p": key}); err == nil {
-		for _, r := range rows {
-			var seen []string
-			_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
-			if len(seen) > 0 {
-				pr.Readers++
-			}
-			for _, u := range seen {
-				if _, ok := p.src.Index[u]; ok {
-					st(u).Seen++
-				}
-			}
-			if r.GetString("signed_at") != "" {
-				signers[r.GetString("user")] = true
-				signRows = append(signRows, r)
-			}
-		}
-	}
-	for _, s := range stats {
-		if s.Seen >= 1 {
-			pr.Seen1++
-		}
-		if s.Seen >= 2 {
+	rd := c.reading(p)
+	pr.Readers = rd.readers
+	pr.SignNeed = rd.need
+	for u, n := range rd.byUnit {
+		st(u).Seen = n
+		pr.Seen1++
+		if n >= 2 {
 			pr.Seen2++
 		}
 	}
+	signers := map[string]bool{}
+	for _, r := range rd.signed {
+		if rd.counts(r) {
+			signers[r.GetString("user")] = true
+		}
+	}
 	names := trNames(c.app, signers)
-	sort.Slice(signRows, func(i, j int) bool { return signRows[i].GetString("signed_at") < signRows[j].GetString("signed_at") })
-	for _, r := range signRows {
-		pr.Signoffs = append(pr.Signoffs, map[string]any{"user": names[r.GetString("user")], "at": r.GetString("signed_at")})
+	for _, r := range rd.signed {
+		if signers[r.GetString("user")] {
+			pr.Signoffs = append(pr.Signoffs, map[string]any{"user": names[r.GetString("user")], "at": r.GetString("signed_at")})
+		}
 	}
 	pr.Ready = len(pr.Signoffs) >= trSignoffsToReady && pr.Disputed == 0 && pr.Leftover == 0
 	return pr, stats, overrides
@@ -668,8 +801,13 @@ func (c trCtx) progress(p *trProject) (trProgress, map[string]*trUnitStat, map[s
 
 // applyEdit makes an open edit the unit's text. Caller holds the project lock.
 func (c trCtx) applyEdit(p *trProject, r *core.Record, by string) error {
+	return c.applyEditPrev(p, r, by, c.current(p, r.GetString("unit")))
+}
+
+// applyEditPrev: the same with the unit's current text known (batches keep their own map).
+func (c trCtx) applyEditPrev(p *trProject, r *core.Record, by, prev string) error {
 	u := r.GetString("unit")
-	r.Set("prev", c.current(p, u))
+	r.Set("prev", prev)
 	r.Set("status", "accepted")
 	if by != "" {
 		r.Set("decided_by", by)
@@ -677,6 +815,16 @@ func (c trCtx) applyEdit(p *trProject, r *core.Record, by string) error {
 	r.Set("decided_at", types.NowDateTime())
 	if err := c.app.Save(r); err != nil {
 		return err
+	}
+	// The other open suggestions were made against the old text: applied later they would silently
+	// undo this one. Closed as replaced; their authors can suggest again against the new text.
+	if rows, err := c.app.FindRecordsByFilter("tr_edits", "project = {:p} && unit = {:u} && status = 'open' && id != {:id}",
+		"", 0, 0, dbx.Params{"p": p.key(), "u": u, "id": r.Id}); err == nil {
+		for _, o := range rows {
+			o.Set("status", "superseded")
+			o.Set("decided_at", types.NowDateTime())
+			_ = c.app.Save(o)
+		}
 	}
 	return nil
 }
@@ -695,35 +843,38 @@ func (c trCtx) syncStatic(p *trProject, units []string, author string) {
 		return
 	}
 	cur := c.acceptedByUnit(p.key(), nil)
-	for _, u := range units {
-		if !staticParaRe.MatchString(u) {
-			continue
-		}
-		patch := map[string]any{}
-		if rows, err := c.app.FindRecordsByFilter(staticEditsColl, "bundle = {:b} && lang = {:l} && para = {:p}",
-			"-created", 1, 0, dbx.Params{"b": bundle, "l": lang, "p": u}); err == nil && len(rows) == 1 {
-			_ = json.Unmarshal([]byte(rows[0].GetString("patch")), &patch)
-			if patch == nil {
-				patch = map[string]any{}
+	_ = c.app.RunInTransaction(func(tx core.App) error {
+		for _, u := range units {
+			if !staticParaRe.MatchString(u) {
+				continue
+			}
+			patch := map[string]any{}
+			if rows, err := tx.FindRecordsByFilter(staticEditsColl, "bundle = {:b} && lang = {:l} && para = {:p}",
+				"-created", 1, 0, dbx.Params{"b": bundle, "l": lang, "p": u}); err == nil && len(rows) == 1 {
+				_ = json.Unmarshal([]byte(rows[0].GetString("patch")), &patch)
+				if patch == nil {
+					patch = map[string]any{}
+				}
+			}
+			if a, ok := cur[u]; ok {
+				patch["text"] = a.GetString("text")
+			} else {
+				delete(patch, "text")
+			}
+			rec := core.NewRecord(col)
+			rec.Set("bundle", bundle)
+			rec.Set("lang", lang)
+			rec.Set("para", u)
+			if len(patch) > 0 {
+				rec.Set("patch", patch)
+			}
+			rec.Set("author", author)
+			if err := tx.Save(rec); err != nil {
+				log.Printf("tr_desk: static edit %s/%s: %v", bundle, u, err)
 			}
 		}
-		if a, ok := cur[u]; ok {
-			patch["text"] = a.GetString("text")
-		} else {
-			delete(patch, "text")
-		}
-		rec := core.NewRecord(col)
-		rec.Set("bundle", bundle)
-		rec.Set("lang", lang)
-		rec.Set("para", u)
-		if len(patch) > 0 {
-			rec.Set("patch", patch)
-		}
-		rec.Set("author", author)
-		if err := c.app.Save(rec); err != nil {
-			log.Printf("tr_desk: static edit %s/%s: %v", bundle, u, err)
-		}
-	}
+		return nil
+	})
 	if _, _, err := bakeStaticEdits(c.app, store, bundle); err != nil {
 		log.Printf("tr_desk: bake %s: %v", bundle, err)
 	}
@@ -778,9 +929,10 @@ func (c trCtx) exportData(p *trProject) map[string]any {
 	}
 	return map[string]any{
 		"project": trProjectMeta(p.rec), "current": cur, "progress": pr, "glossary": glossary,
-		"wishes": wishes, "wish_votes": wishVotes, "credits": trCredits(app, p.key()),
-		"images": trLoadImageFixes(c.store, p.key()),
-		"keep":   keep,
+		"wishes": wishes, "wish_votes": wishVotes, "credits": c.credits(p),
+		"credits_row": c.creditsRow(p), // the row the publish worker appends (tr_credits.go)
+		"images":      trLoadImageFixes(c.store, p.key()),
+		"keep":        keep,
 	}
 }
 
@@ -817,6 +969,19 @@ func (c trCtx) putFiles(r *core.Record, source, base []byte) (map[string]any, er
 }
 
 func registerTranslationDesk(app *pocketbase.PocketBase) {
+	touch := func(e *core.RecordEvent) error {
+		field := "project"
+		if e.Record.Collection().Name == "tr_projects" {
+			field = "key"
+		}
+		trTouch(e.Record.GetString(field))
+		return e.Next()
+	}
+	cols := []string{"tr_edits", "tr_comments", "tr_progress", "tr_projects"}
+	app.OnRecordAfterCreateSuccess(cols...).BindFunc(touch)
+	app.OnRecordAfterUpdateSuccess(cols...).BindFunc(touch)
+	app.OnRecordAfterDeleteSuccess(cols...).BindFunc(touch)
+
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		store := newTrStore()
 		if store == nil {
@@ -826,7 +991,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		c := trCtx{app: app, store: store}
 		g := se.Router.Group("/api/tr")
 
-		// Every handler: schema present, signed in, and (except join/me) a member.
+		// Every handler: schema present; writes need a signed-in user who is not blocked.
 		type handler func(e *core.RequestEvent, role string) error
 		wrap := func(needMember bool, h handler) func(e *core.RequestEvent) error {
 			return func(e *core.RequestEvent) error {
@@ -838,8 +1003,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					return trErr(e, http.StatusUnauthorized, "sign in to take part")
 				}
 				role := c.role(e)
-				if needMember && role == "" {
-					return trErr(e, http.StatusForbidden, "open the invite link first")
+				if needMember && role == trRoleBlocked && e.Request.Method != http.MethodGet {
+					return trErr(e, http.StatusForbidden, "the coordinator closed your access to the desk")
 				}
 				return h(e, role)
 			}
@@ -880,22 +1045,33 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if err != nil {
 				return trErr(e, http.StatusInternalServerError, "list failed")
 			}
+			blocked := trLoadBlocked(store)
 			ids := map[string]bool{}
 			for _, r := range rows {
 				ids[r.GetString("user")] = true
 			}
+			for uid := range blocked {
+				ids[uid] = true
+			}
 			names := trNames(app, ids)
-			out := make([]map[string]any, 0, len(rows))
+			out := make([]map[string]any, 0, len(rows)+len(blocked))
 			for _, r := range rows {
+				if _, skip := blocked[r.GetString("user")]; skip {
+					continue
+				}
 				out = append(out, map[string]any{
 					"id": r.GetString("user"), "user": names[r.GetString("user")], "role": r.GetString("role"),
 					"joined": r.GetString("created"),
 				})
 			}
+			for uid, b := range blocked {
+				out = append(out, map[string]any{"id": uid, "user": names[uid], "role": trRoleBlocked, "joined": b.At})
+			}
 			return e.JSON(http.StatusOK, map[string]any{"items": out})
 		}))
 
-		// Coordinator: set someone's role. user = id or username; role "" removes the member.
+		// Coordinator: set someone's role. user = id or username; "blocked" shuts them out (they stay out
+		// until given a role again), "" drops the row (back to member on their next visit).
 		g.POST("/members", wrap(false, func(e *core.RequestEvent, role string) error {
 			if role != trRoleCoordinator {
 				return trErr(e, http.StatusForbidden, "coordinators only")
@@ -907,19 +1083,26 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if err := trDecode(e, 4096, &req); err != nil {
 				return trErr(e, http.StatusBadRequest, "bad json")
 			}
-			if req.Role != "" && req.Role != trRoleMember && req.Role != trRoleTrusted && req.Role != trRoleCoordinator {
+			if req.Role != "" && req.Role != trRoleMember && req.Role != trRoleTrusted && req.Role != trRoleCoordinator && req.Role != trRoleBlocked {
 				return trErr(e, http.StatusBadRequest, "bad role")
 			}
 			u, err := app.FindFirstRecordByFilter("users", "id = {:v} || username = {:v}", dbx.Params{"v": req.User})
 			if err != nil {
 				return trErr(e, http.StatusNotFound, "no such user")
 			}
+			if u.Id == trAuthorID(e) && req.Role != trRoleCoordinator {
+				return trErr(e, http.StatusBadRequest, "you can't change your own role")
+			}
+			if err := trSetBlocked(store, u.Id, req.Role == trRoleBlocked, trAuthorID(e)); err != nil {
+				log.Printf("tr_desk: blocked list: %v", err)
+				return trErr(e, http.StatusInternalServerError, "save failed")
+			}
 			m, err := app.FindFirstRecordByFilter("tr_members", "user = {:u}", dbx.Params{"u": u.Id})
-			if req.Role == "" {
+			if req.Role == "" || req.Role == trRoleBlocked {
 				if err == nil {
 					_ = app.Delete(m)
 				}
-				return e.JSON(http.StatusOK, map[string]any{"ok": true})
+				return e.JSON(http.StatusOK, map[string]any{"ok": true, "user": u.GetString("username"), "role": req.Role})
 			}
 			if err != nil {
 				col, _ := app.FindCollectionByNameOrId("tr_members")
@@ -947,13 +1130,16 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			out := make([]map[string]any, 0, len(rows))
 			for _, r := range rows {
-				p, err := c.project(r.GetString("key"))
+				p, err := c.projectOf(r)
 				if err != nil || !trCanSee(role, p) {
 					continue
 				}
 				meta := trProjectMeta(r)
 				pr, _, _ := c.progress(p)
 				meta["progress"] = pr
+				if rel := c.releaseInfo(p); rel != nil {
+					meta["release"] = rel
+				}
 				out = append(out, meta)
 			}
 			return e.JSON(http.StatusOK, map[string]any{"items": out})
@@ -999,6 +1185,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				"keep":            trLoadKeep(store, p.key()),
 				"votes_to_accept": trVotesToAccept,
 				"wish_votes":      c.wishVotes(),
+				"release":         c.releaseInfo(p),
 			})
 		}))
 
@@ -1034,6 +1221,13 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			params := dbx.Params{"p": p.key(), "s": since}
 			edits, _ := app.FindRecordsByFilter("tr_edits", "project = {:p} && updated >= {:s}", "updated", 500, 0, params)
 			comments, _ := app.FindRecordsByFilter("tr_comments", "project = {:p} && updated >= {:s}", "updated", 500, 0, params)
+			// a full page: the next poll goes on from its last row, not from now (rows in between)
+			if len(edits) == 500 {
+				now = min(now, edits[len(edits)-1].GetString("updated"))
+			}
+			if len(comments) == 500 {
+				now = min(now, comments[len(comments)-1].GetString("updated"))
+			}
 			names := trCollectNames(app, edits, comments)
 			me := trAuthorID(e)
 			touched := map[string]bool{}
@@ -1061,8 +1255,10 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					}
 				}
 			}
+			// sign-offs live in tr_progress (not in the feed): the count lets desks notice a new one
+			signed, _ := app.CountRecords("tr_progress", dbx.NewExp("project = {:p} AND signed_at != ''", dbx.Params{"p": p.key()}))
 			return e.JSON(http.StatusOK, map[string]any{
-				"now": now, "edits": outE, "comments": outC, "overrides": cur,
+				"now": now, "edits": outE, "comments": outC, "overrides": cur, "signed": signed,
 				"more": len(edits) == 500 || len(comments) == 500,
 			})
 		}))
@@ -1189,54 +1385,79 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			created := []*core.Record{}
 			skipped := []map[string]string{}
 			applied := []string{}
+			// One read of the accepted texts and one transaction for all rows (a commit per row was slow).
+			ids := make([]string, 0, len(req.Items))
 			for _, it := range req.Items {
-				if _, ok := p.src.Index[it.U]; !ok {
-					skipped = append(skipped, map[string]string{"u": it.U, "why": "unknown line"})
-					continue
+				ids = append(ids, it.U)
+			}
+			acc := c.acceptedByUnit(p.key(), ids)
+			cur := func(u string) string {
+				if r, ok := acc[u]; ok {
+					return r.GetString("text")
 				}
-				if len(it.Text) > trTextMax || !utf8.ValidString(it.Text) || len(it.Reason) > trReasonMax {
-					skipped = append(skipped, map[string]string{"u": it.U, "why": "too long"})
-					continue
-				}
-				// The original itself is a suggestion too ("no translation needed"), even when the
-				// machine pass left the line untouched – unless an accepted edit already keeps it.
-				un := p.src.Units[p.src.Index[it.U]]
-				_, edited := c.acceptedByUnit(p.key(), []string{it.U})[it.U]
-				if it.Text == c.current(p, it.U) && (it.Text != un.Src || edited) {
-					skipped = append(skipped, map[string]string{"u": it.U, "why": "same as current"})
-					continue
-				}
-				// One open suggestion per author per unit: a new one replaces the old.
-				if me != "" && req.Source != "pack" && req.Source != "llm" {
-					if old, err := app.FindRecordsByFilter("tr_edits", "project = {:p} && unit = {:u} && author = {:a} && status = 'open'",
-						"", 0, 0, dbx.Params{"p": p.key(), "u": it.U, "a": me}); err == nil {
-						for _, o := range old {
-							o.Set("status", "superseded")
-							_ = app.Save(o)
+				return p.baseText(u)
+			}
+			txErr := app.RunInTransaction(func(tx core.App) error {
+				tc := trCtx{app: tx, store: c.store}
+				for _, it := range req.Items {
+					if _, ok := p.src.Index[it.U]; !ok {
+						skipped = append(skipped, map[string]string{"u": it.U, "why": "unknown line"})
+						continue
+					}
+					if len(it.Text) > trTextMax || !utf8.ValidString(it.Text) || len(it.Reason) > trReasonMax {
+						skipped = append(skipped, map[string]string{"u": it.U, "why": "too long"})
+						continue
+					}
+					un := p.src.Units[p.src.Index[it.U]]
+					if trUnsafeText(un.Src, it.Text) {
+						skipped = append(skipped, map[string]string{"u": it.U, "why": "scripts and event attributes are not allowed"})
+						continue
+					}
+					// The original itself is a suggestion too ("no translation needed"), even when the
+					// machine pass left the line untouched – unless an accepted edit already keeps it.
+					_, edited := acc[it.U]
+					if it.Text == cur(it.U) && (it.Text != un.Src || edited) {
+						skipped = append(skipped, map[string]string{"u": it.U, "why": "same as current"})
+						continue
+					}
+					// One open suggestion per author per unit: a new one replaces the old.
+					if me != "" && req.Source != "pack" && req.Source != "llm" {
+						if old, err := tx.FindRecordsByFilter("tr_edits", "project = {:p} && unit = {:u} && author = {:a} && status = 'open'",
+							"", 0, 0, dbx.Params{"p": p.key(), "u": it.U, "a": me}); err == nil {
+							for _, o := range old {
+								o.Set("status", "superseded")
+								_ = tx.Save(o)
+							}
 						}
 					}
-				}
-				r := core.NewRecord(col)
-				r.Set("project", p.key())
-				r.Set("unit", it.U)
-				r.Set("text", it.Text)
-				r.Set("reason", strings.TrimSpace(it.Reason))
-				r.Set("author", me)
-				r.Set("status", "open")
-				r.Set("source", req.Source)
-				r.Set("pack", req.Pack)
-				r.Set("votes", map[string]int{})
-				r.Set("score", 0)
-				if err := app.Save(r); err != nil {
-					skipped = append(skipped, map[string]string{"u": it.U, "why": "save failed"})
-					continue
-				}
-				if req.Apply {
-					if err := c.applyEdit(p, r, me); err == nil {
-						applied = append(applied, it.U)
+					r := core.NewRecord(col)
+					r.Set("project", p.key())
+					r.Set("unit", it.U)
+					r.Set("text", it.Text)
+					r.Set("reason", strings.TrimSpace(it.Reason))
+					r.Set("author", me)
+					r.Set("status", "open")
+					r.Set("source", req.Source)
+					r.Set("pack", req.Pack)
+					r.Set("votes", map[string]int{})
+					r.Set("score", 0)
+					if err := tx.Save(r); err != nil {
+						skipped = append(skipped, map[string]string{"u": it.U, "why": "save failed"})
+						continue
 					}
+					if req.Apply {
+						if err := tc.applyEditPrev(p, r, me, cur(it.U)); err == nil {
+							applied = append(applied, it.U)
+							acc[it.U] = r
+						}
+					}
+					created = append(created, r)
 				}
-				created = append(created, r)
+				return nil
+			})
+			if txErr != nil {
+				log.Printf("tr_desk: suggest: %v", txErr)
+				return trErr(e, http.StatusInternalServerError, "save failed")
 			}
 			c.syncStatic(p, applied, me)
 			names := trCollectNames(app, created, nil)
@@ -1302,6 +1523,13 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				if err := c.applyEdit(p, r, ""); err == nil {
 					c.syncStatic(p, []string{r.GetString("unit")}, "")
 				}
+			} else if score <= -trVotesToAccept {
+				// voted down as firmly as an accept: closed without the coordinator
+				r.Set("status", "rejected")
+				r.Set("decided_at", types.NowDateTime())
+				if err := app.Save(r); err != nil {
+					return trErr(e, http.StatusInternalServerError, "save failed")
+				}
 			}
 			names := trCollectNames(app, []*core.Record{r}, nil)
 			return e.JSON(http.StatusOK, trEditJSON(r, names, me))
@@ -1330,7 +1558,9 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			mu := trLock(p.key())
 			mu.Lock()
 			defer mu.Unlock()
-			r, _ = app.FindRecordById("tr_edits", r.Id)
+			if r, err = app.FindRecordById("tr_edits", r.Id); err != nil { // re-read under the lock
+				return trErr(e, http.StatusNotFound, "no such suggestion")
+			}
 			st := r.GetString("status")
 			switch action {
 			case "apply":
@@ -1395,22 +1625,36 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				return trErr(e, http.StatusInternalServerError, "query failed")
 			}
 			units := []string{}
-			for _, r := range rows {
-				switch action {
-				case "apply":
-					if err := c.applyEdit(p, r, me); err != nil {
-						continue
-					}
-				default:
-					r.Set("status", map[string]string{"reject": "rejected", "revert": "reverted"}[action])
-					r.Set("decided_by", me)
-					r.Set("decided_at", types.NowDateTime())
-					if err := app.Save(r); err != nil {
-						continue
-					}
-				}
-				units = append(units, r.GetString("unit"))
+			acc := map[string]*core.Record{}
+			if action == "apply" {
+				acc = c.acceptedByUnit(p.key(), nil)
 			}
+			_ = app.RunInTransaction(func(tx core.App) error {
+				tc := trCtx{app: tx, store: c.store}
+				for _, r := range rows {
+					u := r.GetString("unit")
+					switch action {
+					case "apply":
+						prev := p.baseText(u)
+						if a, ok := acc[u]; ok {
+							prev = a.GetString("text")
+						}
+						if err := tc.applyEditPrev(p, r, me, prev); err != nil {
+							continue
+						}
+						acc[u] = r
+					default:
+						r.Set("status", map[string]string{"reject": "rejected", "revert": "reverted"}[action])
+						r.Set("decided_by", me)
+						r.Set("decided_at", types.NowDateTime())
+						if err := tx.Save(r); err != nil {
+							continue
+						}
+					}
+					units = append(units, u)
+				}
+				return nil
+			})
 			if action != "reject" {
 				c.syncStatic(p, units, me)
 			}
@@ -1471,7 +1715,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					continue
 				}
 				after := trReplaceOutsideTags(re, cur, req.To)
-				if after != cur {
+				if after != cur && !trUnsafeText(un.Src, after) {
 					matches = append(matches, match{un.U, cur, after, n})
 				}
 			}
@@ -1492,24 +1736,28 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				reason = fmt.Sprintf("replace %q → %q", req.From, req.To)
 			}
 			units := []string{}
-			for _, m := range matches {
-				r := core.NewRecord(col)
-				r.Set("project", p.key())
-				r.Set("unit", m.U)
-				r.Set("text", m.After)
-				r.Set("reason", reason)
-				r.Set("author", me)
-				r.Set("status", "open")
-				r.Set("source", "bulk")
-				r.Set("pack", pack)
-				r.Set("votes", map[string]int{})
-				if err := app.Save(r); err != nil {
-					continue
+			_ = app.RunInTransaction(func(tx core.App) error {
+				tc := trCtx{app: tx, store: c.store}
+				for _, m := range matches {
+					r := core.NewRecord(col)
+					r.Set("project", p.key())
+					r.Set("unit", m.U)
+					r.Set("text", m.After)
+					r.Set("reason", reason)
+					r.Set("author", me)
+					r.Set("status", "open")
+					r.Set("source", "bulk")
+					r.Set("pack", pack)
+					r.Set("votes", map[string]int{})
+					if err := tx.Save(r); err != nil {
+						continue
+					}
+					if err := tc.applyEditPrev(p, r, me, m.Before); err == nil {
+						units = append(units, m.U)
+					}
 				}
-				if err := c.applyEdit(p, r, me); err == nil {
-					units = append(units, m.U)
-				}
-			}
+				return nil
+			})
 			c.syncStatic(p, units, me)
 			return e.JSON(http.StatusOK, map[string]any{"pack": pack, "applied": len(units)})
 		}))
@@ -1540,7 +1788,9 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			default:
 				return trErr(e, http.StatusBadRequest, "bad kind")
 			}
-			if req.U != "" {
+			// the credits row is not a line of the game (nobody edits it) but takes comments: a wrong
+			// author, a missing name – they reach the coordinator as a report (tr_coord.go digest)
+			if req.U != "" && req.U != trCreditsRowID {
 				if _, ok := p.src.Index[req.U]; !ok {
 					return trErr(e, http.StatusBadRequest, "unknown line")
 				}
@@ -1552,13 +1802,20 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				}
 				req.U = ed.GetString("unit")
 			}
-			// a reply under a wish: a plain comment pointing at it
+			// a reply: a plain comment pointing at the thread's first comment (on its line, if any);
+			// a reply to a reply on a suggestion goes under the suggestion
 			if req.ReplyTo != "" {
 				w, err := app.FindRecordById("tr_comments", req.ReplyTo)
-				if !c.wishVotes() || err != nil || w.GetString("project") != p.key() || w.GetString("kind") != "wish" {
-					return trErr(e, http.StatusBadRequest, "unknown wish")
+				if !c.wishVotes() || err != nil || w.GetString("project") != p.key() {
+					return trErr(e, http.StatusBadRequest, "unknown comment")
 				}
-				req.U, req.Edit, req.Kind = "", "", "comment"
+				if root := w.GetString("reply_to"); root != "" {
+					req.ReplyTo = root
+				}
+				req.U, req.Edit, req.Kind = w.GetString("unit"), w.GetString("edit"), "comment"
+				if req.Edit != "" {
+					req.ReplyTo = ""
+				}
 			}
 			col, _ := app.FindCollectionByNameOrId("tr_comments")
 			r := core.NewRecord(col)
@@ -1667,7 +1924,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			mu := trLock(p.key())
 			mu.Lock()
-			fixes := trLoadImageFixes(store, p.key())
+			fixes := maps.Clone(trLoadImageFixes(store, p.key()))
 			if req.Undo {
 				delete(fixes, req.Target)
 			} else {
@@ -1865,7 +2122,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				if err := app.Delete(r); err != nil {
 					return trErr(e, http.StatusInternalServerError, "delete failed")
 				}
-				if wish { // its replies go with it
+				if c.wishVotes() { // its replies go with it (any comment can be replied to)
 					if rows, err := app.FindRecordsByFilter("tr_comments", "reply_to = {:w}", "", 0, 0, dbx.Params{"w": r.Id}); err == nil {
 						for _, x := range rows {
 							_ = app.Delete(x)
@@ -2016,6 +2273,10 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				return trErr(e, http.StatusInternalServerError, "save failed")
 			}
 			if req.On {
+				rd := c.reading(p)
+				if rd.read[me] < rd.need {
+					return trErr(e, http.StatusConflict, fmt.Sprintf("read the whole game first: %d of %d lines", rd.read[me], rd.need))
+				}
 				r.Set("signed_at", types.NowDateTime())
 			} else {
 				r.Set("signed_at", "")
@@ -2080,6 +2341,12 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			if v, ok := req["credits"]; ok {
 				r.Set("credits", v)
+			}
+			// the shim is injected only by our hosting: an ICC game played from elsewhere can't be proofread
+			if _, opening := req["status"]; opening && r.GetString("status") == "active" && r.GetString("kind") == "icc" {
+				if u, err := url.Parse(r.GetString("play_url")); err != nil || !(strings.HasSuffix(u.Hostname(), ".cyoa.cafe") || u.Hostname() == "127.0.0.1" || strings.HasSuffix(u.Hostname(), "localhost")) {
+					return trErr(e, http.StatusBadRequest, "the game is not on cyoa.cafe hosting: upload it there first")
+				}
 			}
 			if err := app.Save(r); err != nil {
 				return trErr(e, http.StatusBadRequest, "save failed: "+err.Error())
@@ -2151,7 +2418,17 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			}
 			key := form("key")
 			if key == "" {
-				key = trSlug(title, 40) + "-" + src + "-" + dst
+				// a made-up key never lands on another game's project: -2, -3… (a typed key = re-import)
+				langs := "-" + strings.ToLower(src+"-"+dst)
+				stem := trSlug(title, 44-len(langs)) + langs // room for -NN within the 47 of trKeyRe
+				key = stem
+				for i := 2; i < 100; i++ {
+					r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key})
+					if err != nil || (r.GetString("game") == gameID && r.GetString("play_url") == playURL) {
+						break
+					}
+					key = fmt.Sprintf("%s-%d", stem, i)
+				}
 			}
 			if !trKeyRe.MatchString(key) {
 				return trErr(e, http.StatusBadRequest, "key: 3..47 of a-z 0-9 -")
@@ -2260,33 +2537,30 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if err != nil {
 				return trErr(e, http.StatusNotFound, "no such project")
 			}
-			if p.rec.GetString("kind") != "icc" {
-				return trErr(e, http.StatusBadRequest, "only interactive (ICC) games can be published from here")
-			}
-			hs, gs, err := trHostedParts(p.rec.GetString("play_url"))
+			job, err := c.enqueuePublish(p, trAuthorID(e), nil)
 			if err != nil {
-				return trErr(e, http.StatusBadRequest, err.Error())
-			}
-			if open, _ := app.CountRecords("tr_comments", dbx.NewExp("project = {:p} && kind = 'minor_image' && resolved = false",
-				dbx.Params{"p": p.key()})); open > 0 {
-				return trErr(e, http.StatusConflict, fmt.Sprintf("%d picture report(s) still open: accept a replacement or mark them done first", open))
-			}
-			source, err := c.store.get(p.key() + "/" + p.rec.GetString("source_file"))
-			if err != nil {
-				return trErr(e, http.StatusInternalServerError, "project files unavailable")
-			}
-			export, _ := json.Marshal(c.exportData(p))
-			dst := p.rec.GetString("dst_lang")
-			job, err := workerEnqueue(app, "tr_publish", map[string]any{
-				"key": p.key(), "title": p.rec.GetString("title"), "src": p.rec.GetString("src_lang"), "dst": dst,
-				"play_url": p.rec.GetString("play_url"), "hosting_slug": hs, "game_slug": gs, "new_slug": trPublishSlug(gs, dst),
-			}, trAuthorID(e), map[string][]byte{"export.json": export, "source.json": source})
-			if err != nil {
-				return trErr(e, http.StatusServiceUnavailable, err.Error())
+				var pe *trPublishErr
+				if errors.As(err, &pe) {
+					return trErr(e, pe.code, pe.msg)
+				}
+				return trErr(e, http.StatusInternalServerError, err.Error())
 			}
 			return e.JSON(http.StatusOK, map[string]any{"job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
 		}))
 		workerDoneHooks["tr_publish"] = func(app core.App, job *core.Record) error { return trPublishDone(c, job) }
+		if trRepublishOn() {
+			app.Cron().MustAdd("tr_republish", trRepublishCron, c.trRepublishTick)
+			app.Cron().MustAdd("tr_review", trReviewCron, c.trReviewTick)
+			app.Cron().MustAdd("tr_report", trReportCron, c.trReportTick)
+		}
+		workerDoneHooks["tr_report"] = func(app core.App, job *core.Record) error { return c.trReportDone(job) }
+		workerDoneHooks["tr_review"] = func(app core.App, job *core.Record) error { return c.trReviewDone(job) }
+		wrapFn := func(need bool, h func(*core.RequestEvent, string) error) func(*core.RequestEvent) error {
+			return wrap(need, h)
+		}
+		registerTrReviewRoutes(c, g, wrapFn)
+		registerTrCoordRoutes(c, g, wrapFn)
+		registerTrCreditsRoutes(c, g, wrapFn)
 
 		// The worker uploaded source.json and base.json to the job; move them into the project.
 		workerDoneHooks["tr_import"] = func(app core.App, job *core.Record) error {
@@ -2452,7 +2726,9 @@ func trLeaderboard(app core.App, since string) []map[string]any {
 			}
 		}
 	}
-	if votes, err := app.FindRecordsByFilter("tr_edits", "updated >= {:s}", "", 0, 0, dbx.Params{"s": since}); err == nil {
+	// Votes and reading carry no time of their own: for a period, the votes on suggestions made in it
+	// and the reading of games first opened in it (not someone's whole history on any touched row).
+	if votes, err := app.FindRecordsByFilter("tr_edits", "created >= {:s}", "", 0, 0, dbx.Params{"s": since}); err == nil {
 		for _, r := range votes {
 			for uid := range trVotes(r) {
 				get(uid).Votes++
@@ -2467,9 +2743,11 @@ func trLeaderboard(app core.App, since string) []map[string]any {
 	if pr, err := app.FindRecordsByFilter("tr_progress", "updated >= {:s}", "", 0, 0, dbx.Params{"s": since}); err == nil {
 		for _, r := range pr {
 			x := get(r.GetString("user"))
-			var seen []string
-			_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
-			x.Seen += len(seen)
+			if r.GetString("created") >= since {
+				var seen []string
+				_ = json.Unmarshal([]byte(r.GetString("seen")), &seen)
+				x.Seen += len(seen)
+			}
 			if s := r.GetString("signed_at"); s != "" && s >= since {
 				x.Signoffs++
 			}
@@ -2499,8 +2777,10 @@ func trLeaderboard(app core.App, since string) []map[string]any {
 	return out
 }
 
-// Credits for a project: everyone with an applied suggestion or a sign-off, most applied first.
-func trCredits(app core.App, key string) []map[string]any {
+// Credits for a project: everyone with an applied suggestion or a sign-off after reading the game,
+// most applied first.
+func (c trCtx) credits(p *trProject) []map[string]any {
+	app, key := c.app, p.key()
 	count := map[string]int{}
 	signed := map[string]bool{}
 	if edits, err := app.FindRecordsByFilter("tr_edits", "project = {:p} && status = 'accepted' && author != '' && (source = 'human' || source = 'quick')",
@@ -2509,8 +2789,9 @@ func trCredits(app core.App, key string) []map[string]any {
 			count[r.GetString("author")]++
 		}
 	}
-	if pr, err := app.FindRecordsByFilter("tr_progress", "project = {:p} && signed_at != ''", "", 0, 0, dbx.Params{"p": key}); err == nil {
-		for _, r := range pr {
+	rd := c.reading(p)
+	for _, r := range rd.signed {
+		if rd.counts(r) {
 			signed[r.GetString("user")] = true
 		}
 	}
@@ -2521,6 +2802,24 @@ func trCredits(app core.App, key string) []map[string]any {
 	for u := range signed {
 		ids[u] = true
 	}
+	// coordinators lead the credits: they proofread through the agent and batch edits, which the
+	// per-edit count above cannot see; named by their display name
+	var lead []map[string]any
+	if ms, err := app.FindRecordsByFilter("tr_members", "role = 'coordinator'", "created", 0, 0); err == nil {
+		for _, m := range ms {
+			uid := m.GetString("user")
+			u, err := app.FindRecordById("users", uid)
+			if err != nil {
+				continue
+			}
+			name := u.GetString("name")
+			if name == "" {
+				name = u.GetString("username")
+			}
+			lead = append(lead, map[string]any{"user": name, "applied": count[uid], "signed": signed[uid], "coordinator": true})
+			delete(ids, uid)
+		}
+	}
 	names := trNames(app, ids)
 	out := []map[string]any{}
 	for u := range ids {
@@ -2529,14 +2828,20 @@ func trCredits(app core.App, key string) []map[string]any {
 		}
 		out = append(out, map[string]any{"user": names[u], "applied": count[u], "signed": signed[u]})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["applied"].(int) > out[j]["applied"].(int) })
-	return out
+	// most applied first, then by name: a stable order keeps the credits row (and the republish hash) stable
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := out[i]["applied"].(int), out[j]["applied"].(int); a != b {
+			return a > b
+		}
+		return out[i]["user"].(string) < out[j]["user"].(string)
+	})
+	return append(lead, out...)
 }
 
 var trSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
 
 func trSlug(s string, max int) string {
-	out := strings.Trim(trSlugRe.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	out := strings.Trim(trSlugRe.ReplaceAllString(trTranslit(s), "-"), "-")
 	if len(out) > max {
 		out = strings.TrimRight(out[:max], "-")
 	}

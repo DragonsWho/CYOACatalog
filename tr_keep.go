@@ -40,5 +40,6 @@ func trSaveKeep(store trStore, key string, m map[string]trKeepMark) error {
 		return err
 	}
 	trKeepCache.Store(key, m)
+	trTouch(key) // leftovers count keep marks
 	return nil
 }

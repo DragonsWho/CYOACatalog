@@ -36,6 +36,7 @@ export const DisputedIcon = BalanceIcon;
 export const DeadlineIcon = HourglassEmptyIcon;
 export const ReadersIcon = PeopleOutlineIcon;
 export const LinesIcon = NotesIcon;
+export const ReadIcon = VisibilityOutlinedIcon;
 export const LlmIcon = SmartToyOutlinedIcon;
 
 export const KIND_ICON: Record<CommentKind, SvgIconComponent> = {

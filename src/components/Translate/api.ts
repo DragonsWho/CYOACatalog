@@ -2,7 +2,7 @@
 
 import { authedFetch } from '../../pocketbase/pocketbase';
 
-export type Role = '' | 'guest' | 'member' | 'trusted' | 'coordinator';
+export type Role = '' | 'guest' | 'member' | 'trusted' | 'coordinator' | 'blocked';
 
 export interface Unit {
   u: string;
@@ -41,6 +41,20 @@ export interface ProjectMeta {
   credits: unknown;
   updated: string;
   progress?: Progress;
+  // published projects only (tr_release.go)
+  release?: ReleaseInfo | null;
+}
+
+// A released translation stays open on the desk; accepted fixes reach the published copy weekly.
+export interface ReleaseInfo {
+  kind: 'icc' | 'static';
+  live?: boolean; // static: accepted fixes show in the viewer at once
+  at?: string; // when the published copy was taken
+  url?: string;
+  version?: number;
+  pending?: number; // fixes accepted or reverted since then
+  next?: string; // next weekly update (absent = weekly run is off)
+  blocked?: string; // what stops the next update
 }
 
 export interface Progress {
@@ -55,6 +69,7 @@ export interface Progress {
   signoffs: { user: string; at: string }[];
   ready: boolean;
   need_signoffs: number;
+  sign_need?: number; // lines a reader must have read before "Finished the game"
 }
 
 export interface UnitStat { open?: number; comments?: number; disputed?: boolean; seen?: number }
@@ -87,6 +102,7 @@ export interface ProjectState {
   image_fixes?: Record<string, ImageFix>;
   // lines marked "keep as is" (no translation needed): u → who and when
   keep?: Record<string, { by: string; at: string }>;
+  release?: ReleaseInfo | null;
 }
 
 // A picture decision for a row / option / addon (tr_images.go): replacement, removal or cut option.
@@ -124,6 +140,42 @@ export interface Edit {
   updated: string;
 }
 
+// /suggestions: open suggestions (or recently applied edits) of every game on the desk.
+export type CheckMark = '' | 'ok' | 'hold' | 'revert' | 'reverted';
+export interface SuggestionItem extends Edit {
+  project: string;
+  src?: string;
+  current: string;
+  // applied tab: the weekly check of an edit applied by votes after the release ('' = not checked yet)
+  check?: { v: CheckMark; note: string; by: string };
+  // open tab, trusted+: the check's recommendation
+  rec?: { rec: 'accept' | 'reject' | 'discuss'; note: string; at: string };
+}
+export interface SuggestionGame { key: string; title: string; src_lang: string; dst_lang: string; status: string; kind: string }
+export interface Suggestions { kind: 'open' | 'applied'; games: SuggestionGame[]; items: SuggestionItem[]; checked_at?: string }
+
+// /coord: the weekly report (tr_coord.go) and the digest behind it, for translation moderators.
+export interface CoordNote { id: string; author: string; text: string; at: string; report?: string; used?: string }
+export interface CoordReport {
+  id: string; at: string; by?: string; model?: string;
+  title_en: string; en: string; title_ru?: string; ru?: string;
+  items: Record<string, { en?: string; ru?: string }>;
+}
+export interface CoordItem extends Record<string, unknown> {
+  id: string; project: string; u?: string; text: string; author?: string; created?: string; src?: string;
+  kind?: string; prev?: string; current?: string; reason?: string; v?: string; rec?: string; note?: string;
+  up?: number; down?: number; decided_at?: string;
+}
+export interface CoordDigest {
+  now: string; since: string; titles: Record<string, string>;
+  projects: (ProjectMeta & { open_week_old?: number; activity?: Record<string, number>; preview?: { url: string; at: string } | null; desk_url: string })[];
+  reports: CoordItem[]; wishes: CoordItem[]; check: CoordItem[]; recs: CoordItem[]; notes: CoordNote[];
+}
+
+// The credits row of the release (tr_credits.go): who is in it, its HTML, where it goes.
+export interface CreditsPerson { user: string; applied: number; signed: boolean }
+export interface CreditsRow { id: string; title: string; html: string; after: string; author: string; author_set: string; author_url: string; announced: string; people: CreditsPerson[] }
+
 export type CommentKind = 'comment' | 'wish' | 'image_text' | 'layout' | 'unmatched' | 'minor_image';
 
 export interface Comment {
@@ -157,6 +209,7 @@ export interface Feed {
   comments: Comment[];
   overrides: Record<string, string | null>;
   more: boolean;
+  signed?: number; // sign-off rows of the project: a change means someone signed or withdrew
 }
 
 export interface LeaderRow {
@@ -221,6 +274,22 @@ export const trApi = {
   suggest: (key: string, items: { u: string; text: string; reason?: string }[], opts: { source?: string; apply?: boolean } = {}) =>
     post<{ items: Edit[]; skipped: { u: string; why: string }[] }>(`/projects/${enc(key)}/suggest`, { items, ...opts }),
   vote: (id: string, v: -1 | 0 | 1) => post<Edit>(`/edits/${enc(id)}/vote`, { v }),
+  suggestions: (q: { kind?: 'open' | 'applied'; project?: string } = {}) => {
+    const p = new URLSearchParams();
+    Object.entries(q).forEach(([k, v]) => v && p.set(k, v));
+    return call<Suggestions>(`/suggestions?${p}`);
+  },
+  // weekly check, trusted+: ship (ok) or revert an applied edit; drop a recommendation; coordinator: run now
+  check: (id: string, v: 'ok' | 'revert', note = '') => post<{ v: CheckMark }>(`/check/${enc(id)}`, { v, note }),
+  checkDismiss: (id: string) => post<{ ok: boolean }>(`/check/${enc(id)}/dismiss`),
+  credits: (key: string) => call<CreditsRow>(`/projects/${enc(key)}/credits`),
+  saveCredits: (key: string, set: { after?: string; author?: string; author_url?: string; announced?: boolean }) => post<CreditsRow>(`/admin/projects/${enc(key)}/credits`, set),
+  coordDigest: () => call<CoordDigest>('/coord/digest'),
+  coordReport: (id = '') => call<{ report: CoordReport | null; notes: CoordNote[]; busy: boolean }>(`/coord/report${id ? `?id=${enc(id)}` : ''}`),
+  coordReports: () => call<{ items: { id: string; at: string; title_en: string; by?: string }[]; busy: boolean }>('/coord/reports'),
+  coordNote: (text: string, report = '') => post<CoordNote>('/coord/notes', { text, report }),
+  coordRunReport: () => post<{ job: ImportJob }>('/coord/report/run'),
+  runCheck: () => post<{ games: number; job?: ImportJob; workers_online?: number }>('/admin/check/run'),
   editAction: (id: string, action: 'apply' | 'reject' | 'revert') =>
     post<{ edit: Edit; current: string }>(`/edits/${enc(id)}/${action}`),
   packAction: (key: string, pack: string, action: 'apply' | 'reject' | 'revert') =>

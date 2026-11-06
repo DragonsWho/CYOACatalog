@@ -4,10 +4,11 @@
 // refuses non-GET calls to /api/tr and /api/worker as a second guard.
 
 import {
-  ApiError, Comment, Edit, GlossaryEntry, ImageFix, ImportJob, ProjectMeta, ProjectState, Role, SourceFile, UnitStat,
+  ApiError, CheckMark, Comment, CoordDigest, CoordItem, CoordNote, Edit, SuggestionItem, GlossaryEntry, ImageFix, ImportJob, ProjectMeta, ProjectState, Role, SourceFile, UnitStat,
   WallItem, trApi,
 } from '../api';
 import { isLeftover, plain } from '../text';
+import { renderCredits } from '../creditsRender';
 
 export const LAB_USER_ID = 'lab-user';
 export const LAB_USER_NAME = 'you (lab)';
@@ -42,7 +43,42 @@ let seq = 0;
 const stamp = (msAgo = 0) => new Date(Date.now() - msAgo).toISOString().replace('T', ' ');
 const newId = (p: string) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
 const canModerate = () => role === 'trusted' || role === 'coordinator';
-const canWrite = (m: ProjectMeta) => (role === 'guest' || role === '' ? false : canModerate() ? m.status !== 'archived' : m.status === 'active');
+const canWrite = (m: ProjectMeta) => (role === 'guest' || role === '' ? false : canModerate() ? m.status !== 'archived' : m.status === 'active' || m.status === 'published');
+
+// Lab relSim: the first projects look released (status published + release info like tr_release.go).
+let simRelease = false;
+export function setLabRelease(on: boolean) { simRelease = on; }
+const SIM_RELEASED = 3;
+function nextMonday(): string {
+  const d = new Date();
+  d.setUTCHours(6, 0, 0, 0);
+  do d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() !== 1);
+  return d.toISOString().replace('T', ' ');
+}
+function released(m: ProjectMeta, i: number, accepted = 0): ProjectMeta {
+  if (!simRelease || i >= SIM_RELEASED || (m.status !== 'active' && m.status !== 'published')) return m;
+  return {
+    ...m, status: 'published',
+    release: m.kind === 'static' ? { kind: 'static', live: true } : {
+      kind: 'icc', at: stamp(5 * 86400e3), url: m.play_url, version: 2, pending: i === 1 ? 0 : 4 + accepted, next: nextMonday(),
+    },
+  };
+}
+const simIndex = new Map<string, number>();
+// Lab weekly check: marks of applied edits and recommendations for waiting ones (examples, in memory)
+const checkMarks = new Map<string, { v: CheckMark; note: string; by: string }>();
+const recs = new Map<string, { rec: 'accept' | 'reject' | 'discuss'; note: string; at: string } | null>();
+const DEMO_MARKS: { v: CheckMark; note: string }[] = [
+  { v: '', note: '' },
+  { v: 'hold', note: 'Lab example: a livelier word, but the line changed twice this week – a human should settle it.' },
+  { v: 'revert', note: 'Lab example: the new text is not in the original – looks like a joke.' },
+  { v: 'ok', note: 'Lab example: matches the original and the glossary.' },
+];
+const DEMO_RECS = [
+  { rec: 'accept' as const, note: 'Lab example: fixes a real mistranslation and breaks nothing.' },
+  { rec: 'discuss' as const, note: 'Lab example: both read fine – a matter of taste.' },
+  { rec: 'reject' as const, note: 'Lab example: changes the meaning of the original.' },
+];
 
 const cur = (s: Store, u: string) => s.overrides[u] ?? s.base[u] ?? '';
 
@@ -179,15 +215,19 @@ function state(s: Store): ProjectState {
   if (!s.mySigned && s.real.my_signed) signoffs.pop();
   const need = s.real.progress.need_signoffs;
   const open = s.edits.filter((e) => e.status === 'open').length;
+  // like the server: a sign-off needs 95% of the lines anyone has read
+  const signNeed = Math.ceil(0.95 * s.source.units.filter((u) => units[u.u]?.seen).length);
+  const meta = released(s.meta, simIndex.get(s.meta.key) ?? 99, s.edits.filter((e) => e.status === 'accepted').length);
   return {
     ...s.real,
-    project: { ...s.meta, play_url: framedUrl(s.meta.play_url) },
+    project: { ...meta, play_url: framedUrl(meta.play_url) },
+    release: meta.release ?? null,
     role,
-    can_write: canWrite(s.meta),
+    can_write: canWrite(meta),
     progress: {
       total: s.source.units.length, edited, leftover, open, disputed, seen1, seen2,
       readers: s.real.progress.readers + (s.mySeen.size && !realMine.size ? 1 : 0),
-      signoffs, need_signoffs: need, ready: signoffs.length >= need && disputed === 0 && leftover === 0,
+      signoffs, need_signoffs: need, sign_need: signNeed, ready: signoffs.length >= need && disputed === 0 && leftover === 0,
     },
     units,
     overrides: { ...s.overrides },
@@ -249,7 +289,13 @@ export function installLabApi(): () => void {
   const orig = { ...trApi } as Api;
   const store = (key: string) => {
     let p = stores.get(key);
-    if (!p) { p = seed(orig, key); stores.set(key, p); p.catch(() => stores.delete(key)); }
+    if (!p) {
+      // relSim picks projects by their place in the hub list: know it before the first state
+      const order = simIndex.size ? Promise.resolve() : orig.projects().then((r) => r.items.forEach((m, i) => { if (!simIndex.has(m.key)) simIndex.set(m.key, i); })).catch(() => {});
+      p = order.then(() => seed(orig, key));
+      stores.set(key, p);
+      p.catch(() => stores.delete(key));
+    }
     return p;
   };
   const byEdit = async (id: string) => {
@@ -271,19 +317,124 @@ export function installLabApi(): () => void {
   const need = (ok: boolean, msg = 'not allowed for this role') => { if (!ok) throw new ApiError(403, msg); };
   const write = async (key: string) => {
     const s = await store(key);
-    need(canWrite(s.meta), role === 'guest' ? 'sign in to take part' : 'this project is read-only now');
+    need(canWrite(released(s.meta, simIndex.get(key) ?? 99)), role === 'guest' ? 'sign in to take part' : 'this project is read-only now');
     return s;
   };
 
+  // /suggestions over every project's sandbox store (loads them all once)
+  const suggestions: Api['suggestions'] = async (q = {}) => {
+    const r = await orig.projects();
+    const metas = r.items.map((m, i) => released(m, i)).filter((m) => m.status === 'active' || m.status === 'published');
+    const stores2 = await Promise.all(metas.map((m) => store(m.key).catch(() => null)));
+    const kind = q.kind === 'applied' ? 'applied' : 'open';
+    const since = stamp(14 * 86400e3);
+    const items: SuggestionItem[] = [];
+    metas.forEach((m, i) => {
+      const s = stores2[i];
+      if (!s) return;
+      const idx = new Map(s.source.units.map((u) => [u.u, u.src]));
+      let n = 0;
+      for (const e of s.edits) {
+        const it: SuggestionItem = { ...e, project: m.key, src: idx.get(e.u), current: cur(s, e.u) };
+        if (kind === 'open' && e.status === 'open') {
+          if (!recs.has(e.id)) recs.set(e.id, n < 3 ? { ...DEMO_RECS[n % 3], at: stamp() } : null);
+          const rec = recs.get(e.id);
+          if (rec && canModerate()) it.rec = rec;
+          n++;
+          items.push(it);
+        } else if (kind === 'applied' && e.status === 'accepted' && (e.decided_at || e.created) > since) {
+          if (m.status === 'published' && !e.decided_by) {
+            if (!checkMarks.has(e.id)) { const d = DEMO_MARKS[n % DEMO_MARKS.length]; checkMarks.set(e.id, { ...d, by: d.v ? 'check' : '' }); }
+            it.check = checkMarks.get(e.id);
+          }
+          n++;
+          items.push(it);
+        }
+      }
+    });
+    return {
+      kind, items, checked_at: canModerate() ? stamp(2 * 86400e3) : undefined,
+      games: metas.map((m) => ({ key: m.key, title: m.title, src_lang: m.src_lang, dst_lang: m.dst_lang, status: m.status, kind: m.kind })),
+    };
+  };
+
+  // /coord for the moderator page: built from the same sandbox stores + an example report
+  const labNotes: CoordNote[] = [];
+  const coordDigest = async (): Promise<CoordDigest> => {
+    const [open, applied, r] = await Promise.all([suggestions({ kind: 'open' }), suggestions({ kind: 'applied' }), orig.projects()]);
+    const titles = Object.fromEntries(open.games.map((g) => [g.key, g.title]));
+    const reports: CoordItem[] = [], wishes: CoordItem[] = [];
+    for (const g of open.games) {
+      const s = await store(g.key).catch(() => null);
+      for (const c of s?.comments ?? []) {
+        if (c.resolved) continue;
+        if (c.kind === 'wish' && !c.status) wishes.push({ ...c, project: g.key } as unknown as CoordItem);
+        else if (['image_text', 'layout', 'minor_image', 'unmatched'].includes(c.kind)) reports.push({ ...c, project: g.key } as unknown as CoordItem);
+      }
+    }
+    return {
+      now: stamp(), since: stamp(7 * 86400e3), titles, notes: labNotes,
+      projects: r.items.map((m) => ({ ...m, desk_url: '' })),
+      reports, wishes,
+      check: applied.items.filter((x) => x.check && (x.check.v === 'hold' || x.check.v === 'revert')).map((x) => ({ ...x, v: x.check!.v, note: x.check!.note }) as unknown as CoordItem),
+      recs: open.items.filter((x) => x.rec).map((x) => ({ ...x, rec: x.rec!.rec, note: x.rec!.note }) as unknown as CoordItem),
+    };
+  };
+  const LAB_REPORT = {
+    id: 'rep-lab', at: stamp(86400e3), model: 'lab', items: {},
+    title_en: 'Lab example: 2 picture reports, 3 held edits, 5 forgotten suggestions',
+    en: '## In short\nLab example report – the real one is written by the agent every Monday.\n\n## What needs a decision\n- **Picture reports** – open the line on the desk, pick a replacement, then *Resolve*.\n- **Held edits** – *Ship it* if the new text is right, *Revert* if not.\n\n## Safe to ignore\n- Suggestions that still collect votes.',
+  };
+
+  // credits like tr_credits.go (same creditsText.json): authors of applied human edits + sign-offs
+  const creditsSet = new Map<string, { after: string; author: string; author_url: string }>();
+  const creditsOf = async (key: string) => {
+    const s = await store(key);
+    const count = new Map<string, number>();
+    for (const e of s.edits) if (e.status === 'accepted' && e.author && (e.source === 'human' || e.source === 'quick')) count.set(e.author, (count.get(e.author) ?? 0) + 1);
+    const signed = new Set(state(s).progress.signoffs.map((x) => String(x.user)));
+    const people = [...new Set([...count.keys(), ...signed])].map((user) => ({ user, applied: count.get(user) ?? 0, signed: signed.has(user) }))
+      .sort((a, b) => b.applied - a.applied || a.user.localeCompare(b.user));
+    // like the server: coordinators lead (the lab knows only the site's one by name)
+    people.unshift({ user: "Dragon's Whore", applied: 0, signed: false });
+    const set = creditsSet.get(key) ?? { after: '', author: '', author_url: '' };
+    const r = renderCredits(s.meta.dst_lang, set.author, set.author ? set.author_url : '', people.map((x) => x.user), `https://cyoa.cafe/translate/${key}`);
+    return { id: 'cafe-tr-credits', ...r, after: set.after, author: set.author, author_set: set.author, author_url: set.author_url, announced: '', people };
+  };
+
   const lab: Partial<Api> = {
+    credits: creditsOf,
+    saveCredits: async (key, set) => {
+      need(role === 'coordinator');
+      const cur = creditsSet.get(key) ?? { after: '', author: '', author_url: '' };
+      creditsSet.set(key, { after: set.after ?? cur.after, author: set.author ?? cur.author, author_url: set.author_url ?? cur.author_url });
+      return creditsOf(key);
+    },
+    suggestions,
+    coordDigest,
+    coordReport: async () => { need(canModerate()); return { report: LAB_REPORT, notes: labNotes, busy: false }; },
+    coordReports: async () => ({ items: [{ id: LAB_REPORT.id, at: LAB_REPORT.at, title_en: LAB_REPORT.title_en }], busy: false }),
+    coordNote: async (text) => { need(canModerate()); const n = { id: newId('n'), author: LAB_USER_NAME, text, at: stamp() }; labNotes.push(n); return n; },
+    coordRunReport: async () => { need(canModerate()); throw new ApiError(409, 'lab: the agent does not run in the lab – your note is kept in this tab'); },
+    check: async (id, v, note = '') => {
+      need(canModerate());
+      const { s, e } = await byEdit(id);
+      if (v === 'revert') { need(e.status === 'accepted', 'only applied edits can be reverted'); revert(s, e); }
+      const mark = { v: (v === 'revert' ? 'reverted' : 'ok') as CheckMark, note, by: LAB_USER_NAME };
+      checkMarks.set(id, mark);
+      return { v: mark.v };
+    },
+    checkDismiss: async (id) => { need(canModerate()); recs.set(id, null); return { ok: true }; },
+    runCheck: async () => { need(role === 'coordinator'); return { games: 0 }; },
     me: async () => ({ role, votes_to_accept: 3, signoffs_to_ready: 3 }),
     projects: async () => {
       const r = await orig.projects();
-      const items = await Promise.all(r.items.map(async (m) => {
+      r.items.forEach((m, i) => { if (!simIndex.has(m.key)) simIndex.set(m.key, i); });
+      const items = await Promise.all(r.items.map(async (m, i) => {
         const p = stores.get(m.key);
-        if (!p) return m;
+        if (!p) return released(m, i);
         const s = await p;
-        return { ...m, ...s.meta, progress: state(s).progress };
+        return released({ ...m, ...s.meta, progress: state(s).progress }, i);
       }));
       return { items };
     },
@@ -439,6 +590,8 @@ export function installLabApi(): () => void {
     },
     signoff: async (key, on) => {
       const s = await write(key);
+      const signNeed = state(s).progress.sign_need ?? 0;
+      if (on && s.mySeen.size < signNeed) throw new ApiError(409, `read the whole game first: ${s.mySeen.size} of ${signNeed} lines`);
       s.mySigned = on ? stamp() : '';
       return { signed_at: s.mySigned };
     },

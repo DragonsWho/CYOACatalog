@@ -1,0 +1,33 @@
+{
+  "_comment": "Credits row of a released translation. One source for the server (tr_credits.go, go:embed) and the desk lab. Lines are paragraphs; '---' is the divider; {author} {names} {n} fill in; [label](link|join|patreon) are links. A line with {author} is left out when the author is unknown, {names} when nobody proofread.",
+  "links": {
+    "join": "https://cyoa.cafe/translate?from=game",
+    "patreon": "https://www.patreon.com/DragonsWhore"
+  },
+  "en": {
+    "title": "Translation credits",
+    "and": "and",
+    "more": "{n} others",
+    "lines": [
+      "Original creator: <strong>{author}</strong>",
+      "This translation was made on CYOA.cafe",
+      "Proofread by {names}",
+      "---",
+      "Found an awkward sentence? [Polish it here](link) – fixes go live every week!",
+      "Enjoyed it? [Play our next translations before release](join) and help polish them, or support us on [Patreon](patreon)."
+    ]
+  },
+  "ko": {
+    "title": "번역 크레딧",
+    "and": "",
+    "more": "외 {n}명",
+    "lines": [
+      "원작: <strong>{author}</strong>",
+      "이 번역은 CYOA.cafe에서 만들어졌습니다",
+      "검수: {names}",
+      "---",
+      "어색한 문장을 찾으셨나요? [여기서 다듬어 주세요](link) – 수정 사항은 매주 반영돼요!",
+      "재미있게 즐기셨나요? [다음 번역을 출시 전에 먼저 플레이](join)하고 다듬는 걸 도와주세요. [Patreon](patreon)에서 후원도 할 수 있어요."
+    ]
+  }
+}

@@ -8,7 +8,7 @@ import { useDesk } from './deskContext';
 import { Leaderboard } from './TranslateHub';
 import { useT } from './i18n';
 import { deadlineLeft } from './progress';
-import { DeadlineIcon, IconChip, LinesIcon, OpenSuggestionsIcon, ReadersIcon, SignoffIcon, TodoIcon } from './icons';
+import { DeadlineIcon, IconChip, LinesIcon, OpenSuggestionsIcon, ReadersIcon, ReadIcon, SignoffIcon, TodoIcon } from './icons';
 
 export default function ProgressPanel() {
   const t = useT();
@@ -16,14 +16,18 @@ export default function ProgressPanel() {
   const p = d.st.progress;
   const [busy, setBusy] = useState(false);
   const pct = (n: number) => (p.total ? Math.round((n / p.total) * 100) : 0);
-  const mine = d.units.filter((u) => d.seen.has(u.u)).length;
+  const mine = d.myRead;
+  // the server counts a sign-off only after this many lines read (most of what anyone could reach)
+  const need = d.readNeed;
+  const left = Math.max(0, need - mine);
   const signed = !!d.st.my_signed;
-  const left = deadlineLeft(d.st.project.deadline);
+  const timeLeft = deadlineLeft(d.st.project.deadline);
   const guest = d.role === 'guest';
 
   const sign = async (on: boolean) => {
     setBusy(true);
     try {
+      if (on) await d.flushSeen();
       await trApi.signoff(d.key, on);
       d.toast(on ? t('Thank you! Signed.', '고마워요! 서명했어요.') : t('Sign-off withdrawn', '서명을 취소했어요'), 'success');
       d.refresh();
@@ -44,9 +48,9 @@ export default function ProgressPanel() {
     <Box sx={{ p: 1.5 }}>
       {p.ready
         ? <Alert severity="success" sx={{ mb: 1.5 }}>{t('Ready! This translation goes to publication.', '완료! 이 번역은 게시됩니다.')}</Alert>
-        : left && (left === 'time is up'
+        : timeLeft && (timeLeft === 'time is up'
           ? <Alert severity="warning" icon={<DeadlineIcon fontSize="inherit" />} sx={{ mb: 1.5 }}>{t('This week’s deadline has passed – edits are still open until the coordinator closes the game.', '이번 주 마감이 지났어요. 코디네이터가 닫을 때까지 수정할 수 있어요.')}</Alert>
-          : <Alert severity="info" icon={<DeadlineIcon fontSize="inherit" />} sx={{ mb: 1.5 }}>{t(`${left} left this week`, `이번 주 남은 시간 ${left}`)}</Alert>)}
+          : <Alert severity="info" icon={<DeadlineIcon fontSize="inherit" />} sx={{ mb: 1.5 }}>{t(`${timeLeft} left this week`, `이번 주 남은 시간 ${timeLeft}`)}</Alert>)}
 
       <Stack spacing={0.5} sx={{ mb: 2 }}>
         {checks.map(([ok, label]) => (
@@ -83,12 +87,24 @@ export default function ProgressPanel() {
           <Typography variant="body2" sx={{ mb: 1 }}>{t(`I have read ${mine} of ${p.total} lines (${pct(mine)}%).`, `${p.total}줄 중 ${mine}줄 읽음 (${pct(mine)}%).`)}</Typography>
         )}
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-          {t('Lines count as read when they appear on your screen in the game. Try different routes!',
-            '게임 화면에 나타난 줄은 읽은 것으로 셉니다. 다른 루트도 시도해 보세요!')}
+          {t('A line counts as read when it stays on your screen in the game for a few seconds. Try different routes!',
+            '게임 화면에 몇 초 동안 머문 줄은 읽은 것으로 셉니다. 다른 루트도 시도해 보세요!')}
         </Typography>
         {d.canWrite && (signed
           ? <Button size="small" onClick={() => sign(false)} disabled={busy} sx={{ textTransform: 'none' }}>{t('Withdraw my sign-off', '서명 취소')}</Button>
-          : <Button variant="contained" size="small" color="success" startIcon={<SignoffIcon />} onClick={() => sign(true)} disabled={busy} sx={{ textTransform: 'none' }}>{t('Finished the game', '게임을 끝냈어요')}</Button>)}
+          : <>
+            <Button variant="contained" size="small" color="success" startIcon={<SignoffIcon />} onClick={() => sign(true)} disabled={busy || left > 0} sx={{ textTransform: 'none' }}>{t('Finished the game', '게임을 끝냈어요')}</Button>
+            {left > 0 && (
+              <>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                  {t(`Read ${left} more lines to sign off (${mine} of ${need}).`, `서명하려면 ${left}줄 더 읽어 주세요 (${mine}/${need}).`)}
+                </Typography>
+                <Button size="small" variant="outlined" color="info" startIcon={<ReadIcon />} onClick={d.showUnread} sx={{ textTransform: 'none', mt: 0.5 }}>
+                  {t('Show lines I have not read', '안 읽은 줄 보기')}
+                </Button>
+              </>
+            )}
+          </>)}
       </Box>
 
       <Box sx={{ mt: 2 }}><Leaderboard compact /></Box>

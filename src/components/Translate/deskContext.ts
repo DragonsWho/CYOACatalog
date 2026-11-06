@@ -18,6 +18,16 @@ export interface Desk {
   isEdited: (u: string) => boolean;
   stat: (u: string) => UnitStat;
   seen: Set<string>;
+  // lines I have read / the server's bar for a sign-off (sign_need; 0 = no bar yet)
+  myRead: number;
+  readNeed: number;
+  // open Lines on "Not read by me" (unreadReq bumps for the list to switch its filter)
+  showUnread: () => void;
+  unreadReq: number;
+  // send the reading not yet saved (before a sign-off: the server counts only saved lines)
+  flushSeen: () => Promise<void>;
+  // the "Whole game" toggle (ICC only): rows hidden behind requirements open up to be read
+  wholeGame?: { on: boolean; toggle: () => void };
   glossary: GlossaryEntry[];
   // from 'list': opened from the lines list (then pointed at in the game)
   openUnit: (u: string | null, from?: 'list') => void;

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -41,11 +42,18 @@ var trImgTargetRe = regexp.MustCompile(`^[rk]\.[^#/\s]{1,80}(/o\.[^#/\s]{1,80}(/
 
 func trImagesPath(key string) string { return key + "/images.json" }
 
+// Cached like keep.json (every project state carries the fixes). The map is shared: copy to change.
+var trImagesCache sync.Map // project key → map[string]trImageFix
+
 func trLoadImageFixes(store trStore, key string) map[string]trImageFix {
+	if v, ok := trImagesCache.Load(key); ok {
+		return v.(map[string]trImageFix)
+	}
 	out := map[string]trImageFix{}
 	if data, err := store.get(trImagesPath(key)); err == nil {
 		_ = json.Unmarshal(data, &out)
 	}
+	trImagesCache.Store(key, out)
 	return out
 }
 
@@ -54,7 +62,11 @@ func trSaveImageFixes(store trStore, key string, m map[string]trImageFix) error 
 	if err != nil {
 		return err
 	}
-	return store.put(trImagesPath(key), data)
+	if err := store.put(trImagesPath(key), data); err != nil {
+		return err
+	}
+	trImagesCache.Store(key, m)
+	return nil
 }
 
 // trTargetKnown: the container (or something inside it) has a text unit, i.e. it exists in this game.
@@ -89,9 +101,11 @@ func trFetchImage(store trStore, key, link string) (string, error) {
 	if !strings.HasPrefix(link, "https://") && !strings.HasPrefix(link, "http://") {
 		return "", errors.New("the link must be http(s)")
 	}
-	cl := &http.Client{Timeout: 20 * time.Second}
-	resp, err := cl.Get(link)
+	resp, err := publicHTTPClient(20 * time.Second).Get(link)
 	if err != nil {
+		if errors.Is(err, errPrivateAddr) {
+			return "", errors.New("this link points into a private network")
+		}
 		return "", errors.New("could not download the picture")
 	}
 	defer resp.Body.Close()

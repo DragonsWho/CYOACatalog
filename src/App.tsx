@@ -11,6 +11,7 @@ import OverloadNotice from './components/OverloadNotice';
 import SearchPage from './components/Search/SearchPage';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import './utils/beta'; // ?beta=1 / ?beta=0 on any page (testers)
+import BetaLab from './components/GameLab/BetaLab';
 import PrepaintFallback from './components/PrepaintFallback';
 
 const GameDetails = lazy(() => import('./components/CyoaPage/GameDetails'));
@@ -66,7 +67,7 @@ const NotebookLab = lazy(() => import('./components/Notebook/NotebookLab'));
 const NotebookLab2 = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/NotebookLab2')) : null;
 // Game page lab (notebook + static viewer v2 bundle + card suggestions): dev server only.
 const GameLab = import.meta.env.DEV ? lazy(() => import('./components/GameLab/GameLab')) : null;
-const MarkupDesk = import.meta.env.DEV ? lazy(() => import('./components/Markup/Desk')) : null;
+const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup-lab: dev, and beta testers on the live site
 
 import {
   AuthContext,
@@ -606,7 +607,7 @@ export default function App() {
                 <Route path="/feed-lab3" element={<FeedLabRedirect />} />
                 <Route path="/header-lab" element={<Navigate to="/" replace />} />
                 <Route path="/header-lab/game/:id" element={<LabGameRedirect />} />
-                <Route path="/game/:id" element={<GameDetails filterMode={filterMode} />} />
+                <Route path="/game/:id" element={<BetaLab><GameDetails filterMode={filterMode} /></BetaLab>} />
                 <Route path="/cheat-lab" element={<CheatPage />} />
                 <Route path="/shout-lab" element={<Navigate to="/" replace />} />
                 {/*
@@ -644,7 +645,7 @@ export default function App() {
                 {NotebookLab2 && <Route path="/notebook-lab2" element={<NotebookLab2 />} />}
                 {GameLab && <Route path="/game-lab" element={<GameLab filterMode={filterMode} />} />}
                 {GameLab && <Route path="/game-lab/:id" element={<GameLab filterMode={filterMode} />} />}
-                {MarkupDesk && <Route path="/markup-lab" element={<MarkupDesk />} />}
+                <Route path="/markup-lab" element={<MarkupDesk />} />
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
                 <Route path="/translate" element={<TranslateHub filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />
                 <Route path="/translate/coord" element={<CoordinatorPage />} />

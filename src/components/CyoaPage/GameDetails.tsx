@@ -46,8 +46,8 @@ import { LangSuggest, ReadStrip } from '../GameLab/ReadPanel';
 import { usePageDims } from '../../utils/pageDims';
 const GameNotebook = lazy(() => import('../Notebook/v2/GameNotebook'));
 // game lab only: the marked cards of a static game (tap → notebook, crowd fixes)
-const CardLayer = import.meta.env.DEV ? lazy(() => import('../Markup/CardLayer')) : null;
-const MarkupRoot = import.meta.env.DEV ? lazy(() => import('../Markup/MarkupRoot')) : null;
+const CardLayer = lazy(() => import('../Markup/CardLayer')); // loaded only when the cards are on (lab / beta testers)
+const MarkupRoot = lazy(() => import('../Markup/MarkupRoot'));
 const NO_FLAGS: ReadonlySet<NbFlag> = new Set();
 
 // Below the fold / owner-and-moderator only: separate chunks, fetched when needed.
@@ -473,7 +473,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         // Canonical redirect: legacy ids and retired slugs → /game/<slug>, preserving query
         // (?lang=…) and hash. Client-side replace; the guard above prevents refetching.
         const canonicalKey = gameCanonicalKey(gameData);
-        if (id !== canonicalKey && !inLab) { // the game lab stays on /game-lab/<id>
+        if (id !== canonicalKey && !window.location.pathname.startsWith('/game-lab')) { // the game lab stays on /game-lab/<id>
           skipRefetchKeyRef.current = canonicalKey;
           navigate(`/game/${canonicalKey}${window.location.search}${window.location.hash}`, {
             replace: true,

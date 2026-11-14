@@ -61,6 +61,8 @@ func foldMarkupOps(ops []markupOp) []markupOp {
 			field[card+"|"+op] = i
 		case "del", "undel":
 			field[card+"|del"] = i
+		case "look":
+			field["|look"] = i
 		case "group":
 			field[card+"|g|"+o.str("g")] = i
 		case "rule", "unrule":

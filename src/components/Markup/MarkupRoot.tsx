@@ -39,9 +39,9 @@ import { ACCENT, BAD, Btn, DIM, GroupIcon, INFO, Label, OK, RuleIcon, Seg, Tag, 
 
 const CSS = `
 .mk-c{container-type:inline-size;position:absolute;box-sizing:border-box;border-radius:6px;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;outline-offset:-2px;transition:background-color .12s}
-.mk-f-always .mk-c{outline:1.5px solid rgba(255,255,255,.45);box-shadow:inset 0 0 0 3.5px rgba(0,0,0,.28)}
-@media (hover:hover){.mk-f-touch .mk-c:hover{outline:2px solid rgba(255,255,255,.85);box-shadow:inset 0 0 0 4px rgba(0,0,0,.32)}}
-.mk-f-touch .mk-c:active,.mk-c.mk-wait{outline:2px solid rgba(255,255,255,.85);box-shadow:inset 0 0 0 4px rgba(0,0,0,.32)}
+.mk-f-always .mk-c{outline:1.5px solid color-mix(in srgb,var(--mk,#fff) 50%,transparent);box-shadow:inset 0 0 0 3.5px rgba(0,0,0,.28)}
+@media (hover:hover){.mk-f-touch .mk-c:hover{outline:2px solid var(--mk,#fff);box-shadow:inset 0 0 0 4px rgba(0,0,0,.32)}}
+.mk-f-touch .mk-c:active,.mk-c.mk-wait{outline:2px solid var(--mk,#fff);box-shadow:inset 0 0 0 4px rgba(0,0,0,.32)}
 .mk-layer .mk-c.mk-p-outline{outline:3px solid var(--mk);outline-offset:-3px;box-shadow:inset 0 0 0 5px rgba(0,0,0,.4)}
 .mk-layer .mk-c.mk-p-tint{outline:2px solid var(--mk);background:color-mix(in srgb,var(--mk) 24%,transparent);box-shadow:none}
 .mk-layer .mk-c.mk-p-check{outline:1.5px solid var(--mk);box-shadow:none}
@@ -54,6 +54,9 @@ const CSS = `
 .mk-step button:disabled{opacity:.3;cursor:default}
 .mk-step svg{font-size:17px}
 .mk-layer .mk-c.mk-dim{background:rgba(8,8,10,.58)}
+.mk-layer .mk-c.mk-off{-webkit-backdrop-filter:grayscale(1) brightness(.8);backdrop-filter:grayscale(1) brightness(.8);background:rgba(110,110,110,.12);cursor:default}
+@media (hover:hover){.mk-f-touch .mk-c.mk-off:hover{outline:none;box-shadow:none}}
+.mk-f-touch .mk-c.mk-off:active{outline:none;box-shadow:none}
 .mk-badge{position:absolute;top:3px;left:3px;display:flex;align-items:center;gap:.15em;font-size:11px;font-size:clamp(8px,7cqw,13px);height:1.55em;padding:0 .36em;border-radius:.45em;background:rgba(14,14,14,.86);color:#cfcfcf;pointer-events:none}
 .mk-badge svg{vertical-align:0;font-size:1em}
 .mk-badge.mk-b-unmet{background:#ffa726;color:#111}
@@ -259,7 +262,7 @@ function CardPopover() {
         {!t && locked && <Typography sx={{ fontSize: 12, color: DIM, lineHeight: 1.25, pl: 0.25 }}>Cannot be taken now</Typography>}
         {t && <Btn small icon={<RemoveIcon />} onClick={() => { dropTake(game, card, t, { ...where, all: !many }); if (!many || t.times <= 1) mkUi({ pop: null }); }}>{many && t.times > 1 ? 'One less' : 'Remove'}</Btn>}
         {t && many && <Btn small icon={<AddIcon />} off={full || locked} onClick={() => takeCard(game, card, v, where)}>One more</Btn>}
-        {t && many && <Typography sx={{ fontSize: 13, fontWeight: 800, color: t.color }}>×{t.times}</Typography>}
+        {t && many && <Typography sx={{ fontSize: 13, fontWeight: 800, color: mk.look }}>×{t.times}</Typography>}
         <Box sx={{ flex: 1 }} />
         <Btn small icon={<EditOutlined />} onClick={() => mkUi({ pop: null, fix: card.id })}>Fix</Btn>
       </Box>
@@ -353,6 +356,33 @@ function Check({ on, onClick, title, sub, plain }: { on: boolean; onClick: () =>
   );
 }
 
+// the game's colour of outlines and picks, one for everyone: a choice is suggested to all and goes out once people agree
+const LOOKS = ['#ffffff', '#212121', '#64b5f6', '#26c6da', '#66bb6a', '#ffca28', '#ffa726', '#ef5350', '#f06292', '#ab47bc'];
+function GameLook() {
+  const mk = useMk();
+  const pick = (col: string) => {
+    if (col === mk.look) return;
+    const made = mkEdit({ op: 'look', col, card: '', page: 0, why: 'Frame colour', share: true });
+    nbHost()?.toast?.('Colour suggested to everyone', () => mkUndo(made.map((o) => o.id)));
+  };
+  return (
+    <Box sx={{ py: 1.1, borderTop: `1px solid ${PANEL_BD}` }}>
+      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.8 }}>
+        <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>Game’s colour</Typography>
+        <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>outlines and picks, for everyone</Typography>
+      </Box>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+        {LOOKS.map((c) => (
+          <ButtonBase key={c} aria-label={`Colour ${c}`} onClick={() => pick(c)} sx={{
+            width: 28, height: 28, borderRadius: '50%', bgcolor: c, border: '2px solid rgba(255,255,255,.25)',
+            boxShadow: c === mk.look ? `0 0 0 2px ${PANEL_BG}, 0 0 0 4px #fff` : 'none',
+          }} />
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
 function PrefsPanel({ wide }: { wide: boolean }) {
   const mk = useMk();
   const n = mk.cards.filter((c) => !c.gone).length;
@@ -360,7 +390,8 @@ function PrefsPanel({ wide }: { wide: boolean }) {
     <Panel wide={wide} title="Cards look" onClose={() => mkUi({ panel: null })}>
       <Choice first k="frames" label="Outlines" sub="where the marked cards are" options={[['off', 'Hidden'], ['touch', 'On touch'], ['always', 'Always']]} />
       <Choice k="picked" label="Picked cards" sub="a card in your build" options={[['outline', 'Outline'], ['tint', 'Tint'], ['check', 'Check mark']]} />
-      <Choice k="unmet" label="Cards that do not fit" sub="a requirement is unmet, a group is full" options={[['take', 'Take anyway'], ['ask', 'Ask first'], ['lock', 'Locked']]} />
+      <Choice k="unmet" label="Cards that do not fit" sub="a requirement is unmet, a group is full" options={[['lock', 'Grey, no tap'], ['take', 'Take anyway']]} />
+      <GameLook />
       <Choice k="rules" label="Rule marks" sub="icons in a card’s corner" options={[['off', 'Off'], ['badge', 'Badge'], ['dim', 'Dim misfits']]} />
       {mk.prefs.rules === 'dim' && <Check on={mk.prefs.byTrust} onClick={() => mkSetPrefs({ byTrust: !mk.prefs.byTrust })} title="Dim only where people checked the markup" sub="experimental – unchecked games show badges at most" />}
       <Box sx={{ pt: 1.1, borderTop: `1px solid ${PANEL_BD}` }}>
@@ -436,7 +467,7 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const cardsText = moved.length ? ` · ${moved.filter((o) => o.op === 'group' && o.on).length} in${moved.some((o) => o.op === 'group' && !o.on) ? `, ${moved.filter((o) => o.op === 'group' && !o.on).length} out` : ''}` : '';
   const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'group' ? gtext
     : op.op === 'sec' ? `${renamed ? `“${op.n}”` : `${it.wasG ? '' : 'new group, '}${pickText(op)}`}${cardsText}` : opText(op);
-  const title = isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
+  const title = op.op === 'look' ? 'Game’s colour' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
   const show = () => { mkUi({ panel: null }); showCard(isG ? lead?.id ?? '' : op.card); };
   const ref = op.ref;
   // counts without my stored vote, plus the one on screen (accounts and guests are counted apart)

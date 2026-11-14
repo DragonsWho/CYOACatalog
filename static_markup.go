@@ -402,6 +402,8 @@ func mkFieldKey(o markupOp) (fine, coarse string) {
 		return c + "|r|" + o.ruleID(), c + ":rules"
 	case "sec", "unsec":
 		return "§" + o.str("g"), ""
+	case "look":
+		return "§look", ""
 	case "add":
 		return c + "|add", ""
 	}
@@ -1390,7 +1392,7 @@ func (s *markupSvc) feed(game, state, card, cursor string, viewer mkActor) ([]mk
 					}
 					out[p.row].WasG = g
 				}
-			case "add":
+			case "add", "look":
 			default:
 				out[p.row].Was = st.card(p.head.str("card"))
 			}

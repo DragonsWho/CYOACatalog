@@ -1,8 +1,8 @@
 // The cards of one page, drawn over it (inside StaticPage's box, in % of the page).
 // Play: a tap takes the card into the notebook, a second tap takes it back out; a card that can be taken several
 // times gets a − ×2 + pill; a long press / right click opens its popover. A card of a "pick one" group replaces the
-// one taken before. A card whose requirement is unmet (or whose group is full) is taken, asked about first, or not
-// taken – as the player set it; asked = its popover opens on the reason. Markup mode: every frame is on show with its name, price, group and rules written on its top
+// one taken before. A card whose requirement is unmet (or whose group is full) is grey and a tap does nothing (the
+// requirement is written on the card); a player who set "take anyway" takes it. Outlines and picks wear the game's colour. Markup mode: every frame is on show with its name, price, group and rules written on its top
 // edge, a tap opens the "Fix this card" sheet; every group has a chip at its heading (a hand-made one: over its
 // first card) that opens the group's sheet. While a sheet asks to point at cards, a tap only marks them.
 // Inside the phone's own zoom a double tap zooms the page: there a tap waits a moment for a second one (cardDtap).
@@ -43,7 +43,7 @@ export default function CardLayer({ page }: { page: number }) {
   // does something stand in the way of one more take (a full "one of" group does not, while a new pick replaces the old)
   const stuck = (v: CardView) => (swap ? v.hard : v.state !== 'ok');
   const take = (c: MkCard, v: CardView, x: number, y: number) => {
-    if (prefs.unmet !== 'take' && stuck(v)) { mkUi({ pop: { id: c.id, x, y, ask: true } }); return false; }
+    if (prefs.unmet !== 'take' && stuck(v)) return false;
     takeCard(game, c, v, { at: { x, y }, floats, swap });
     return true;
   };
@@ -119,7 +119,7 @@ export default function CardLayer({ page }: { page: number }) {
   const open = ui.grp?.cards;
 
   return (
-    <div data-mk-layer={page} className={`mk-layer mk-f-${prefs.frames}${markup ? ' mk-markup' : ''}${pointing ? ' mk-pointing' : ''}`} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3 }}>
+    <div data-mk-layer={page} className={`mk-layer mk-f-${prefs.frames}${markup ? ' mk-markup' : ''}${pointing ? ' mk-pointing' : ''}`} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3, ['--mk' as string]: mk.look }}>
       {cards.map((c) => {
         if (c.gone && !markup) return null;
         const t = mk.taken.get(c.id);
@@ -133,7 +133,8 @@ export default function CardLayer({ page }: { page: number }) {
         };
         const cls = ['mk-c'];
         if (markup) cls.push(c.gone ? 'mk-gone' : c.from === 'mine' ? 'mk-mine' : c.edited.length ? 'mk-edited' : 'mk-auto');
-        else if (t) { cls.push(`mk-p-${prefs.picked}`); (st as Record<string, string>)['--mk'] = t.color; }
+        else if (t) cls.push(`mk-p-${prefs.picked}`);
+        else if (prefs.unmet === 'lock' && !pointing && stuck(v)) cls.push('mk-off');
         else if (rulesLook === 'dim' && v.state !== 'ok') cls.push('mk-dim');
         if (sel) cls.push('mk-sel');
         if (markup && gs.length) { cls.push('mk-ing'); (st as Record<string, string>)['--g'] = gs[0].col; }

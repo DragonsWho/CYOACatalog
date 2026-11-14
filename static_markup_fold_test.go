@@ -51,3 +51,25 @@ func TestFoldMarkupOps(t *testing.T) {
 		}
 	}
 }
+
+// the game's frame colour: only the last one goes into the patch
+func TestFoldMarkupLook(t *testing.T) {
+	ops := []markupOp{
+		{"op": "look", "card": "", "page": float64(0), "col": "#ffffff"},
+		{"op": "name", "card": "0:a", "page": float64(0), "n": "A"},
+		{"op": "look", "card": "", "page": float64(0), "col": "#64b5f6"},
+	}
+	got := foldMarkupOps(ops)
+	looks := 0
+	for _, o := range got {
+		if o.str("op") == "look" {
+			looks++
+			if o.str("col") != "#64b5f6" {
+				t.Fatalf("kept %v, want the last colour", o["col"])
+			}
+		}
+	}
+	if looks != 1 || len(got) != 2 {
+		t.Fatalf("folded %v", got)
+	}
+}

@@ -40,7 +40,7 @@ function DeskRow({ r, m, level, guest, onChanged }: { r: SrvRow; m: BundleManife
   const isG = op.op === 'sec' || op.op === 'unsec';
   const box: Px | undefined = op.op === 'box' || op.op === 'add' ? op.b : isG ? r.wasG?.b ?? undefined : r.was?.b;
   const old = op.op === 'box' ? r.was?.b : null;
-  const name = isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
+  const name = op.op === 'look' ? 'Game’s colour' : isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
   const wasText = op.op === 'sec' ? (r.wasG ? pickText(r.wasG) : null)
     : !r.was ? null : op.op === 'name' ? `“${r.was.n}”` : op.op === 'cost' ? priceText(r.was.c) : op.op === 'takes' ? takesText(r.was.takes) : null;
   const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes)

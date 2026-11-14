@@ -27,6 +27,7 @@ var markupOpFields = map[string][]string{
 	"box": {"b"}, "name": {"n"}, "cost": {"c"}, "takes": {"takes"}, "rule": {"rule"}, "unrule": {"rid"},
 	"add": {"b", "n", "c"}, "del": {}, "undel": {}, "group": {"g", "on"},
 	"sec": {"g", "n", "max", "min", "free", "pool", "by", "t"}, "unsec": {"g"}, "ask": {"text"}, "mech": {"text"},
+	"look": {"col"}, // the game's frame colour for every player (card "")
 }
 var markupCommon = map[string]bool{"id": true, "at": true, "card": true, "page": true, "why": true, "ref": true, "share": true, "batch": true, "op": true}
 var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "ref": true}
@@ -42,6 +43,7 @@ type markupGame struct {
 }
 
 var reTag = regexp.MustCompile(`<[^>]*>`)
+var reCol = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 func markupClean(s string) string {
 	s = reTag.ReplaceAllString(s, "")
@@ -169,9 +171,9 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 	hasCard := func(id string) bool { return g.Cards[id] || newCards[id] }
 	hasGroup := func(id string) bool { return g.Groups[id] || newGroups[id] }
 	switch op {
-	case "sec", "unsec":
+	case "sec", "unsec", "look":
 		if card != "" {
-			return fmt.Errorf("a group operation has no card")
+			return fmt.Errorf("a group or game operation has no card")
 		}
 	case "add":
 		if card == "" || hasCard(card) || len(card) > 160 {
@@ -287,6 +289,10 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 		}
 	case "ask", "mech":
 		return mkText(o, "text", 1, markupLim.Words, "text")
+	case "look":
+		if c, _ := o["col"].(string); !reCol.MatchString(c) {
+			return fmt.Errorf("look: col is #rrggbb")
+		}
 	}
 	return nil
 }

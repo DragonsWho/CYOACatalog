@@ -91,6 +91,7 @@ export type MkOp = OpBase & (
   | { op: 'unsec'; g: string }            // not a group
   | { op: 'ask'; text: string }           // in words, for a moderator or an agent to turn into a rule
   | { op: 'mech'; text: string }          // "the game needs a mechanic the list lacks" – goes to the site's author
+  | { op: 'look'; col: string }           // the game's frame colour for everyone (#rrggbb, card '')
 );
 // Omit over the union's members (a plain Omit would collapse it)
 export type NewOp = MkOp extends infer T ? (T extends MkOp ? Omit<T, 'id' | 'at'> : never) : never;
@@ -416,6 +417,7 @@ export function opText(o: MkOp): string {
     case 'unsec': return 'not a group';
     case 'ask': return `in words: ${o.text}`;
     case 'mech': return `new mechanic asked: ${o.text}`;
+    case 'look': return `frame colour ${o.col}`;
     default: return '';
   }
 }

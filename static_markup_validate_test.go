@@ -22,6 +22,9 @@ func TestCheckMarkupBatch(t *testing.T) {
 		name, ops, err string
 	}{
 		{"box ok", `{` + base + `"card":"0:a","op":"box","b":[0,0,100,100]}`, ""},
+		{"look ok", `{` + base + `"card":"","op":"look","col":"#64b5f6"}`, ""},
+		{"look on a card", `{` + base + `"card":"0:a","op":"look","col":"#64b5f6"}`, "no card"},
+		{"look bad colour", `{` + base + `"card":"","op":"look","col":"red;x"}`, "#rrggbb"},
 		{"box outside", `{` + base + `"card":"0:a","op":"box","b":[0,0,1100,100]}`, "inside the page"},
 		{"box tiny", `{` + base + `"card":"0:a","op":"box","b":[0,0,5,100]}`, "at least"},
 		{"box inverted", `{` + base + `"card":"0:a","op":"box","b":[100,0,0,100]}`, "inside the page"},

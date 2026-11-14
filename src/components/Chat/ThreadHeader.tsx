@@ -202,7 +202,10 @@ export default function ThreadHeader({
         // Left stripe is not amber: amber means "pinned" in this chat.
         boxShadow: 'inset 3px 0 0 rgba(140,170,255,0.55)',
         cursor: collapsed ? 'pointer' : 'default',
-        '&:hover': collapsed ? { bgcolor: 'rgba(255,255,255,0.07)' } : undefined,
+        // Hover tints the overlay layer only: bgcolor must stay opaque or the feed shows through.
+        '&:hover': collapsed
+          ? { backgroundImage: 'linear-gradient(rgba(255,255,255,0.07), rgba(255,255,255,0.07))' }
+          : undefined,
       }}
     >
       {collapsed ? (

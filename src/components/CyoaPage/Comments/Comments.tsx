@@ -31,6 +31,7 @@ import {
   fetchTopLevel,
   pinComment,
   postComment,
+  ROOT_STREAMS,
   SortMode,
   ThreadFilter,
 } from './commentsApi';
@@ -42,6 +43,11 @@ import { seedForKind } from '../../Moderation/modKinds';
 import { BUILD_POSTED_EVENT } from '../../../utils/cheat';
 
 const PER_PAGE = 20;
+
+// One ordered slice of the root query (ROOT_STREAMS): "All" = comments, then builds. total -1 = not fetched yet.
+type RootStream = { items: Comment[]; total: number; pages: number };
+const streamDone = (st: RootStream) => st.total >= 0 && st.items.length >= st.total;
+const pinnedFirst = (list: Comment[]) => [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
 // Walk up from a target comment to its top-level root and the ancestor chain. All replies are
 // loaded in bulk, so the chain is known even if the root's page isn't loaded.
@@ -72,10 +78,10 @@ export default function Comments({ game }: { game: Game }) {
   const { user, isModerator } = useContext(AuthContext);
   const theme = useTheme();
 
-  const [roots, setRoots] = useState<Comment[]>([]);
+  const [streams, setStreams] = useState<RootStream[]>([]);
+  // Roots pulled in by a #comment-<id> deep link from a page not loaded yet.
+  const [extraRoots, setExtraRoots] = useState<Comment[]>([]);
   const [replies, setReplies] = useState<Comment[]>([]);
-  const [rootsTotal, setRootsTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,21 +118,39 @@ export default function Comments({ game }: { game: Game }) {
   // reply/edit forms (typed text lost).
   const userId = user?.id ?? null;
 
-  // (Re)load replies plus the first `page` pages of roots in one go — on mount, sort change and
-  // after any mutation so the view stays whole.
+  // Fetch the streams of the active tab with as many pages as were loaded before. A stream is fetched only once the
+  // one before it is complete, so a busy talk thread never downloads the builds hidden below it.
+  const loadStreams = useCallback(
+    async (pages: number[]): Promise<RootStream[]> => {
+      const out: RootStream[] = [];
+      for (let i = 0; i < ROOT_STREAMS[filter].length; i++) {
+        if (i > 0 && !streamDone(out[i - 1])) {
+          out.push({ items: [], total: -1, pages: 0 });
+          continue;
+        }
+        const n = Math.max(pages[i] ?? 0, 1);
+        const res = await fetchTopLevel(game.id, sort, 1, PER_PAGE * n, filter, i);
+        out.push({ items: res.items, total: res.totalItems, pages: n });
+      }
+      return out;
+    },
+    [game.id, sort, filter],
+  );
+
+  // (Re)load replies plus the loaded pages of roots in one go — on mount, sort change and after any mutation so the
+  // view stays whole.
   const reload = useCallback(
-    async (pages: number) => {
+    async (pages: number[]) => {
       setError(null);
       try {
-        const [rootsRes, repliesRes, liked, rootCounts, mine] = await Promise.all([
-          fetchTopLevel(game.id, sort, 1, PER_PAGE * pages, filter),
+        const [rootStreams, repliesRes, liked, rootCounts, mine] = await Promise.all([
+          loadStreams(pages),
           fetchReplies(game.id),
           userId ? fetchMyLikedIds(game.id, userId) : Promise.resolve(new Set<string>()),
           fetchRootCounts(game.id),
           userId ? fetchMyBuilds(game.id).catch(() => [] as Build[]) : Promise.resolve([] as Build[]),
         ]);
-        setRoots(rootsRes.items);
-        setRootsTotal(rootsRes.totalItems);
+        setStreams(rootStreams);
         setReplies(repliesRes);
         setLikedIds(liked);
         setCounts(rootCounts);
@@ -137,14 +161,25 @@ export default function Comments({ game }: { game: Game }) {
         setLoading(false);
       }
     },
-    [game.id, sort, filter, userId],
+    [game.id, loadStreams, userId],
   );
 
   useEffect(() => {
     setLoading(true);
-    setPage(1);
-    void reload(1);
+    setExtraRoots([]);
+    void reload([]);
   }, [reload]);
+
+  // Visible roots: streams in order up to and including the first incomplete one, then deep-link extras.
+  const roots = useMemo(() => {
+    const out: Comment[] = [];
+    for (const st of streams) {
+      out.push(...st.items);
+      if (!streamDone(st)) break;
+    }
+    const seen = new Set(out.map((c) => c.id));
+    return [...out, ...extraRoots.filter((c) => !seen.has(c.id))];
+  }, [streams, extraRoots]);
 
   // ?call=mod: prefill the composer with the @moderator summon, focus and scroll. The param is
   // consumed so refresh/back doesn't re-trigger.
@@ -187,7 +222,7 @@ export default function Comments({ game }: { game: Game }) {
       fetchComment(path.rootId)
         .then((rec) => {
           if (!cancelled) {
-            setRoots((prev) => (prev.some((p) => p.id === rec.id) ? prev : [...prev, rec]));
+            setExtraRoots((prev) => (prev.some((p) => p.id === rec.id) ? prev : [...prev, rec]));
           }
         })
         .catch(() => {
@@ -236,22 +271,34 @@ export default function Comments({ game }: { game: Game }) {
     };
   }, [loading, location.hash, location.key, roots.length, expandPath]);
 
+  // Next page of the first incomplete stream; when that completes it, the next stream's first page comes along so
+  // the button never yields an empty step.
   const loadMore = useCallback(async () => {
     setLoadingMore(true);
     try {
-      const next = page + 1;
-      const res = await fetchTopLevel(game.id, sort, next, PER_PAGE, filter);
-      setRoots((prev) => [...prev, ...res.items]);
-      setRootsTotal(res.totalItems);
-      setPage(next);
+      const next = streams.map((st) => ({ ...st }));
+      const i = next.findIndex((st) => !streamDone(st));
+      if (i >= 0) {
+        const st = next[i];
+        const res = await fetchTopLevel(game.id, sort, st.pages + 1, PER_PAGE, filter, i);
+        next[i] = { items: [...st.items, ...res.items], total: res.totalItems, pages: st.pages + 1 };
+        const j = i + 1;
+        if (j < next.length && streamDone(next[i]) && next[j].total < 0) {
+          const first = await fetchTopLevel(game.id, sort, 1, PER_PAGE, filter, j);
+          next[j] = { items: first.items, total: first.totalItems, pages: 1 };
+        }
+      }
+      setStreams(next);
     } catch {
       setError('Failed to load more comments.');
     } finally {
       setLoadingMore(false);
     }
-  }, [game.id, sort, filter, page]);
+  }, [game.id, sort, filter, streams]);
 
-  const refresh = useCallback(() => reload(page), [reload, page]);
+  const pagesRef = useRef<number[]>([]);
+  pagesRef.current = streams.map((st) => st.pages);
+  const refresh = useCallback(() => reload(pagesRef.current), [reload]);
 
   // A build posted from the in-game cheat menu creates a comment via the Go endpoint (not this
   // component) — refresh when it fires.
@@ -304,13 +351,13 @@ export default function Comments({ game }: { game: Game }) {
   // Pin targets only top-level comments (one boolean), so patch `roots` in place instead of
   // `refresh()` (which re-fetches 5 collections incl. the entire unpaginated replies list). Re-sort
   // afterwards to mirror the server's `-pinned,...`; Array.sort is stable.
+  // A pinned build stays in the builds stream until the next reload.
   const handlePin = useCallback(async (id: string, pinned: boolean) => {
     await pinComment(id, pinned);
-    setRoots((prev) =>
-      prev
-        .map((c) => (c.id === id ? { ...c, pinned } : c))
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned)),
-    );
+    const patch = (list: Comment[]) =>
+      pinnedFirst(list.map((c) => (c.id === id ? { ...c, pinned } : c)));
+    setStreams((prev) => prev.map((st) => ({ ...st, items: patch(st.items) })));
+    setExtraRoots((prev) => patch(prev));
   }, []);
 
   // Re-derived only on roots/replies change: popular threads are hundreds of roots + thousands of
@@ -321,7 +368,10 @@ export default function Comments({ game }: { game: Game }) {
   const buildsCount = counts.buildRoots;
   const commentsCount = counts.roots - counts.buildRoots + replies.length;
   const total = counts.roots + replies.length;
-  const hasMore = roots.length < rootsTotal;
+  // "All" spans streams whose totals arrive lazily, so its total is the filter-independent root count.
+  const rootsTotal = filter === 'all' ? counts.roots : (streams[0]?.total ?? 0);
+  const loadedRoots = streams.reduce((n, st) => n + st.items.length, 0);
+  const hasMore = streams.some((st) => !streamDone(st)) && loadedRoots < rootsTotal;
 
   const chipSx = (active: boolean) =>
     ({
@@ -451,7 +501,7 @@ export default function Comments({ game }: { game: Game }) {
                 disabled={loadingMore}
                 startIcon={loadingMore ? <CircularProgress size={14} /> : undefined}
               >
-                {loadingMore ? 'Loading…' : `Load more comments (${rootsTotal - roots.length})`}
+                {loadingMore ? 'Loading…' : `Load more comments (${rootsTotal - loadedRoots})`}
               </Button>
             </Box>
           )}

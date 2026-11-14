@@ -387,6 +387,25 @@ function droppedOf(evs: Ev[]): Set<string> {
   return dropped;
 }
 
+// The live takes of a build, one per pick, as the build has them now (edits applied), in the order of taking.
+// hand: the player changed its price or comment by hand. An edit marked x.auto was made by the page (the card's
+// price followed the markup or a discount) and is not the player's.
+export function livePicks(d: Data, runId: string): { pick: PickEv; hand: boolean }[] {
+  const evs = d.events.filter((e) => e.run === runId) as Ev[];
+  const dropped = droppedOf(evs);
+  const out = new Map<string, { pick: PickEv; hand: boolean }>();
+  for (const e of evs) if (e.k === 'pick' && !dropped.has(e.id)) out.set(e.id, { pick: e, hand: false });
+  const same = (a: Cost[], b: Cost[]) => a.length === b.length && a.every((c, i) => c.cur === b[i].cur && c.delta === b[i].delta);
+  for (const e of evs) {
+    if (e.k !== 'edit' || dropped.has(e.id)) continue;
+    const p = out.get(e.target);
+    if (!p) continue;
+    if (!e.x?.auto && ((e.costs && !same(e.costs, p.pick.costs)) || (e.memo != null && e.memo !== (p.pick.memo ?? '')))) p.hand = true;
+    p.pick = { ...p.pick, ...(e.label != null ? { label: e.label } : {}), ...(e.costs ? { costs: e.costs } : {}), ...(e.memo != null ? { memo: e.memo } : {}) };
+  }
+  return [...out.values()];
+}
+
 function evText(e: Ev, picks: Map<string, PickEv>, notes: Map<string, NoteEv>, curs: Cur[]): string {
   switch (e.k) {
     case 'pick': { const p = picks.get(e.id) ?? e; return renderPick(p.label || (p.pos ? `(p.${p.pos.page + 1})` : '(unnamed)'), p.costs, 1, p.memo ?? '', curs); }

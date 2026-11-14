@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, CircularProgress, Container, Paper, Stack, TextField, Typography } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { pb } from '../../pocketbase/pocketbase';
@@ -12,7 +12,6 @@ const StyledTextField = styled(TextField)(() => ({
 
 export default function VerificationPage() {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const token = searchParams.get('token');
 
   const [email, setEmail] = useState('');
@@ -63,7 +62,7 @@ export default function VerificationPage() {
           ) : status === 'success_confirm' ? (
             <Stack spacing={3}>
               <Alert severity="success">Your email has been verified! You can return to the site now.</Alert>
-              <Button variant="contained" fullWidth onClick={() => navigate('/')}>Go to Homepage</Button>
+              <Button variant="contained" fullWidth component={RouterLink} to="/">Go to Homepage</Button>
             </Stack>
           ) : (
             <Stack spacing={3}>

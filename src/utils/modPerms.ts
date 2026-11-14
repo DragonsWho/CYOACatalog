@@ -22,7 +22,9 @@ export type ModPermKey =
   | 'stats'
   | 'perms'
   | 'mod_upload'
-  | 'play_stats';
+  | 'play_stats'
+  | 'translations'
+  | 'stamps';
 
 export interface ModCapability {
   key: ModPermKey;

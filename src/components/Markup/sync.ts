@@ -1,0 +1,107 @@
+// The player's shared edits on the server (static_markup.go): sending them (an offline queue in this browser),
+// the game's feed, votes, taking back, a trusted player's / moderator's decision. Every call fails soft: with no
+// server the markup stays a personal layer, as before.
+
+import { authedFetch, pb } from '../../pocketbase/pocketbase';
+import { bundleBase } from '../StaticViewer/bundle';
+import type { MkCard, MkGroup, MkOp } from './model';
+
+export type SrvState = 'queued' | 'refused' | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'reverted';
+// what the server says about one of my operations; checked = accepted and looked at by a person
+export interface Sync { sid?: string; st: SrvState; checked?: boolean; err?: string }
+export type Level = 'guest' | 'newbie' | 'probation' | 'trusted' | 'mod' | 'blocked';
+
+export interface SrvNote { by: string; guest?: boolean; v: number; text: string; at: string }
+// one action of the feed (TZ §8.3); id = the action's first row: vote / decide / withdraw use it
+export interface SrvRow {
+  id: string; game: string; op: MkOp; more?: MkOp[]; was: MkCard | null; wasG?: MkGroup;
+  state: SrvState; checked: boolean; mine: boolean; by: string; byId?: string; guest?: boolean;
+  up: number; down: number; gup: number; gdown: number; my: number | null; notes?: SrvNote[];
+  why: string; at: string; decided?: string; decidedWhy?: string; risk?: string[];
+}
+
+const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+
+// a guest is a random key of this browser; an account needs none
+export function guestKey(): string | undefined {
+  if (pb.authStore.isValid) return undefined;
+  let k = lsGet('mk.guest');
+  if (!k || !/^[A-Za-z0-9_-]{16,64}$/.test(k)) {
+    const a = new Uint8Array(24);
+    crypto.getRandomValues(a);
+    k = btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    lsSet('mk.guest', k);
+  }
+  return k;
+}
+const guestHeaders = (): Record<string, string> => { const g = guestKey(); return g ? { 'X-Markup-Guest': g } : {}; };
+
+const syncKey = (game: string) => `mk.sync.${game}`;
+export function loadSync(game: string): Record<string, Sync> {
+  try { return JSON.parse(lsGet(syncKey(game)) ?? '{}') as Record<string, Sync>; } catch { return {}; }
+}
+export function saveSync(game: string, s: Record<string, Sync>) { lsSet(syncKey(game), JSON.stringify(s)); }
+
+// PB dates come as "2026-11-14 10:00:00.000Z"
+export const srvTime = (s: string) => Date.parse(s.replace(' ', 'T')) || 0;
+
+export class Transient extends Error {}
+
+// one action (the ops of one mkEdit) → the state of each op. A refusal (bad data, protected, frozen) is final;
+// a network error, 429 or 5xx is Transient: the op stays queued.
+export async function sendAction(game: string, ops: MkOp[]): Promise<Record<string, Sync>> {
+  let res: Response;
+  try {
+    res = await authedFetch(`${bundleBase(game)}/markup/edits`, { method: 'POST', body: JSON.stringify({ ops, guest: guestKey() }) });
+  } catch {
+    throw new Transient('offline');
+  }
+  const j = await res.json().catch(() => ({})) as { items?: { id: string; sid: string; state: SrvState }[]; level?: Level; error?: string };
+  const out: Record<string, Sync> = {};
+  if (res.ok) {
+    for (const it of j.items ?? []) out[it.id] = { sid: it.sid, st: it.state, checked: it.state === 'accepted' && j.level === 'mod' };
+    return out;
+  }
+  if (res.status === 409) { for (const o of ops) out[o.id] = { st: 'proposed' }; return out; } // sent before, the answer was lost
+  if (res.status === 400 || res.status === 403) { for (const o of ops) out[o.id] = { st: 'refused', err: j.error }; return out; }
+  throw new Transient(j.error ?? String(res.status));
+}
+
+// game null = the whole site; state '' = every state
+export async function fetchFeed(game: string | null, cursor = '', state = ''): Promise<{ items: SrvRow[]; next: string } | null> {
+  const url = game ? `${bundleBase(game)}/markup/edits` : '/api/custom/markup/feed';
+  const q = new URLSearchParams();
+  if (cursor) q.set('cursor', cursor);
+  if (state) q.set('state', state);
+  try {
+    const res = await authedFetch(`${url}${q.size ? `?${q}` : ''}`, { headers: guestHeaders() });
+    if (!res.ok) return null;
+    return await res.json() as { items: SrvRow[]; next: string };
+  } catch { return null; }
+}
+
+async function post(path: string, body: object): Promise<{ state?: SrvState; error?: string }> {
+  try {
+    const res = await authedFetch(path, { method: 'POST', body: JSON.stringify({ ...body, guest: guestKey() }) });
+    const j = await res.json().catch(() => ({})) as { state?: SrvState; error?: string };
+    return res.ok ? j : { error: j.error ?? `error ${res.status}` };
+  } catch { return { error: 'no connection' }; }
+}
+
+// v: 1 / −1, 0 = take my vote back (or a comment only, with text)
+export const voteEdit = (game: string, sid: string, v: number, text = '') => post(`${bundleBase(game)}/markup/edits/${sid}/vote`, { v, text });
+export const withdrawEdit = (game: string, sid: string) => post(`${bundleBase(game)}/markup/edits/${sid}/withdraw`, {});
+export const decideEdit = (game: string, sid: string, accept: boolean, why: string) => post(`${bundleBase(game)}/markup/edits/${sid}/decide`, { accept, why });
+
+let meCache: { at: number; auth: string; level: Level } | null = null;
+export async function myLevel(): Promise<Level> {
+  const auth = pb.authStore.token;
+  if (meCache && meCache.auth === auth && Date.now() - meCache.at < 60e3) return meCache.level;
+  try {
+    const res = await authedFetch('/api/custom/markup/me', { headers: guestHeaders() });
+    const level = res.ok ? ((await res.json()) as { level: Level }).level : 'guest';
+    meCache = { at: Date.now(), auth, level };
+    return level;
+  } catch { return 'guest'; }
+}

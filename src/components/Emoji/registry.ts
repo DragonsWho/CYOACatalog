@@ -37,6 +37,11 @@ interface EmojiManifest {
 
 export const EMOJI_API = '/api/custom/chat/emoji';
 
+// Staff marks (FIXED etc.): reaction only, never in text or the regular picker; the server lets only
+// the `stamps` permission put them (chat_emoji.go chatEmojiStampPack).
+export const STAMP_PACK = 'stamp';
+export const isStamp = (e: EmojiDef): boolean => e.pack === STAMP_PACK;
+
 export const emojiUrl = (e: EmojiDef): string => `/api/files/chat_emoji/${e.id}/${e.file}`;
 
 // Inline size larger than Discord's 22px on purpose: our pack is anime faces, mush at 22px (unlike
@@ -45,6 +50,10 @@ export const EMOJI_SIZE = {
   inline: 28,
   jumbo: 56,
   reaction: 18,
+  // Reaction pill under a message: emoji fills the pill height (18px was unreadable for anime faces).
+  pill: 28,
+  // Hover card over a reaction pill.
+  card: 48,
   // Picker cell larger than Discord's for the same reason.
   picker: 40,
 };
@@ -57,6 +66,7 @@ export type ReactionMap = Record<string, string[]>;
 
 let all: EmojiDef[] = [];
 let visible: EmojiDef[] = [];
+let stamps: EmojiDef[] = [];
 let index = new Map<string, EmojiDef>();
 let quickNames: string[] = [];
 let version = 0;
@@ -71,13 +81,15 @@ export const emojiIndex = (): Map<string, EmojiDef> => index;
 export const emojiVersion = (): number => version;
 export const emojiAll = (): EmojiDef[] => visible;
 export const emojiEverything = (): EmojiDef[] => all;
+// Stamps never go to the quick row even if starred: it is shown to everyone.
 export const emojiQuick = (): EmojiDef[] => quickNames
   .map((n) => index.get(n))
-  .filter((e): e is EmojiDef => Boolean(e));
+  .filter((e): e is EmojiDef => Boolean(e) && !isStamp(e!));
 
 function apply(m: EmojiManifest): void {
   all = Array.isArray(m.emoji) ? m.emoji : [];
-  visible = all.filter((e) => !e.hidden);
+  visible = all.filter((e) => !e.hidden && !isStamp(e));
+  stamps = all.filter((e) => !e.hidden && isStamp(e));
   index = new Map(all.map((e) => [e.name, e]));
   quickNames = Array.isArray(m.quick) ? m.quick : [];
   version += 1;
@@ -119,6 +131,7 @@ export interface EmojiPack {
   failed: boolean;
   all: EmojiDef[];
   everything: EmojiDef[];
+  stamps: EmojiDef[];
   byName: Map<string, EmojiDef>;
   quick: EmojiDef[];
 }
@@ -141,6 +154,7 @@ export function useEmojiPack(): EmojiPack {
     failed: state === 'failed',
     all: visible,
     everything: all,
+    stamps,
     byName: index,
     quick: emojiQuick(),
   };

@@ -16,6 +16,12 @@ import { timeAgo } from './cards';
 import { Diff } from './diff';
 import { readable } from './text';
 import { DeskPathContext } from './lab/flags';
+import { Tab, Tabs } from '@mui/material';
+import ReleasePanel, { Tip } from './ReleasePanel';
+import NewGamesPanel from './NewGamesPanel';
+import RequestsPanel from './RequestsPanel';
+import { MembersPanel, UiToggle } from './TranslateHub';
+import { UiLang, UiLangContext, initialUiLang, storeUiLang, useT } from './i18n';
 
 const KIND: Record<string, string> = {
   minor_image: 'Picture: underage-looking character (blocks the release)',
@@ -25,7 +31,25 @@ const KIND: Record<string, string> = {
   credits: 'A comment on the credits (original creator, names)',
 };
 
+type ModTab = 'new' | 'games' | 'requests' | 'people' | 'decisions';
+const MOD_TABS: ModTab[] = ['new', 'games', 'requests', 'people', 'decisions'];
+
 export default function ModeratorPage() {
+  const [ui, setUi] = useState<UiLang>(initialUiLang);
+  return (
+    <UiLangContext.Provider value={ui}>
+      <ModeratorPageInner ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} />
+    </UiLangContext.Provider>
+  );
+}
+
+function ModeratorPageInner({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
+  const t = useT();
+  const [tab, setTab] = useState<ModTab>(() => {
+    try { const v = localStorage.getItem('tr.modTab') as ModTab; return MOD_TABS.includes(v) ? v : 'new'; } catch { return 'new'; }
+  });
+  const pickTab = (v: ModTab) => { setTab(v); try { localStorage.setItem('tr.modTab', v); } catch { /* blocked */ } };
+  const [prefill, setPrefill] = useState<{ url: string; lang: string; request?: string } | null>(null);
   const deskPath = useContext(DeskPathContext);
   const [role, setRole] = useState<Role | null>(null);
   const [rep, setRep] = useState<CoordReport | null>(null);
@@ -41,7 +65,7 @@ export default function ModeratorPage() {
     try {
       const me = await trApi.me();
       setRole(me.role);
-      if (me.role !== 'trusted' && me.role !== 'coordinator') return;
+      if (me.role !== 'trusted' && me.role !== 'moderator' && me.role !== 'coordinator') return;
       const [r, l, dg] = await Promise.all([trApi.coordReport(id), trApi.coordReports(), trApi.coordDigest()]);
       setRep(r.report); setNotes(r.notes); setBusy(r.busy); setList(l.items); setD(dg);
     } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); }
@@ -58,7 +82,7 @@ export default function ModeratorPage() {
     } catch (e) { fail(e); }
   };
 
-  if (role && role !== 'trusted' && role !== 'coordinator') {
+  if (role && role !== 'trusted' && role !== 'moderator' && role !== 'coordinator') {
     return <Container maxWidth="md" sx={{ py: 3 }}><Alert severity="info">This page is for translation moderators (trusted proofreaders).</Alert></Container>;
   }
   const title = (k: string) => d?.titles?.[k] ?? k;
@@ -67,9 +91,35 @@ export default function ModeratorPage() {
     <Container maxWidth="md" sx={{ py: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <IconButton size="small" component={RouterLink} to={deskPath}><ArrowBackIcon fontSize="small" /></IconButton>
-        <Typography variant="h5" sx={{ flex: 1 }}>Translation moderation</Typography>
-        <Button size="small" component={RouterLink} to={`${deskPath}/all`} sx={{ textTransform: 'none' }}>All suggestions</Button>
+        <Typography variant="h5" sx={{ flex: 1 }}>{t('Translation moderation', '번역 관리')}</Typography>
+        <UiToggle ui={ui} setUi={setUi} short />
+        <Button size="small" component={RouterLink} to={`${deskPath}/all`} sx={{ textTransform: 'none' }}>{t('All suggestions', '모든 제안')}</Button>
       </Stack>
+      {(role === 'moderator' || role === 'coordinator') && (
+        <Tabs value={tab} onChange={(_, v) => pickTab(v)} sx={{ mb: 2 }} variant="scrollable">
+          <Tab value="new" label={t('New games', '새 게임')} sx={{ textTransform: 'none' }} />
+          <Tab value="games" label={t('Games & releases', '게임 · 공개')} sx={{ textTransform: 'none' }} />
+          <Tab value="requests" label={t('Requests', '요청')} sx={{ textTransform: 'none' }} />
+          <Tab value="people" label={t('People', '사람')} sx={{ textTransform: 'none' }} />
+          <Tab value="decisions" label={t('Report & decisions', '보고서 · 결정')} sx={{ textTransform: 'none' }} />
+        </Tabs>
+      )}
+      {(role === 'moderator' || role === 'coordinator') && tab === 'new' && <NewGamesPanel prefill={prefill} onPrefillUsed={() => setPrefill(null)} />}
+      {(role === 'moderator' || role === 'coordinator') && tab === 'games' && <ReleasePanel deskPath={deskPath} role={role} />}
+      {(role === 'moderator' || role === 'coordinator') && tab === 'requests' && (
+        <Stack spacing={1}>
+          <Tip id="requests">{t('Players suggest games here (the public page is /translate/requests). "Add as a new game" fills the form on the New games tab; the request is marked as taken when you add it.', '플레이어가 여기에 게임을 제안합니다 (공개 페이지: /translate/requests). "새 게임으로 추가"를 누르면 새 게임 탭의 양식이 채워지고, 추가하면 요청이 "진행 중"이 됩니다.')}</Tip>
+          <Button size="small" component={RouterLink} to="/translate/requests" sx={{ alignSelf: 'flex-start', textTransform: 'none' }}>{t('Open the public page', '공개 페이지 열기')}</Button>
+          <RequestsPanel showForm={false} onAdd={(r) => { setPrefill({ url: r.url, lang: r.src_lang || 'ko', request: r.id }); pickTab('new'); }} />
+        </Stack>
+      )}
+      {(role === 'moderator' || role === 'coordinator') && tab === 'people' && (
+        <Stack spacing={3}>
+          <Tip id="people">{t('Trusted proofreaders apply and revert suggestions at once. Blocking someone shuts them out of the desk and notifies the coordinator.', '신뢰 검수자는 제안을 바로 적용/되돌릴 수 있습니다. 차단하면 코디네이터에게 알림이 갑니다.')}</Tip>
+          <MembersPanel />
+        </Stack>
+      )}
+      {(role === 'trusted' || tab === 'decisions') && (<>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Every Monday an AI agent reads the desk and writes this report: what happened, what waits for a decision and what it suggests.
         You can act on the items below, or leave a note – the agent answers it in the next report and the coordinator reads it too.
@@ -127,11 +177,16 @@ export default function ModeratorPage() {
               tag={`check: ${x.rec}`} note={x.note}
               actions={[['Apply', () => trApi.editAction(x.id, 'apply')], ['Reject', () => trApi.editAction(x.id, 'reject')]]} onDone={() => load(rep?.id)} onError={fail} />
           )} />
-          <Group title="Wishes (the coordinator decides)" help="Game-wide requests. Add a note above if you have an opinion." items={d.wishes} render={(x) => (
-            <ItemCard key={x.id} x={x} title={title(x.project)} why={why(x.id)} deskPath={deskPath} tag={`👍${x.up ?? 0} 👎${x.down ?? 0}`} actions={[]} onDone={() => load(rep?.id)} onError={fail} />
+          <Group title={role === 'trusted' ? 'Wishes (the coordinator decides)' : 'Wishes'} help={role === 'trusted' ? 'Game-wide requests. Add a note above if you have an opinion.' : 'Game-wide requests. Accept the good ones, then press "Run wishes" on the game (Games tab): the AI turns accepted wishes into a pack of suggestions you apply or reject on the Wall.'} items={d.wishes} render={(x) => (
+            <ItemCard key={x.id} x={x} title={title(x.project)} why={why(x.id)} deskPath={deskPath} tag={`👍${x.up ?? 0} 👎${x.down ?? 0}`}
+              actions={role === 'trusted' ? [] : [
+                ['Accept', () => trApi.wishDecide(x.id, 'accepted')],
+                ['Decline', () => { const why = window.prompt('Why? (the author sees it)') ?? ''; return why.trim() ? trApi.wishDecide(x.id, 'declined', why.trim()) : Promise.reject(new Error('A reason is needed to decline')); }],
+              ]} onDone={() => load(rep?.id)} onError={fail} />
           )} />
         </>
       )}
+      </>)}
     </Container>
   );
 }

@@ -13,13 +13,14 @@ import { EmojiDef, EMOJI_SIZE } from './registry';
 import { AuthContext } from '../../pocketbase/pocketbase';
 
 const PACK_TITLES: Record<string, string> = {
+  stamp: 'Staff marks',
   service: 'Reactions',
   anime: 'Anime',
 };
 
 // Utility pack first: 90% of reactions are thumbs and hearts; they mustn't be buried under anime
 // faces.
-const PACK_ORDER = ['service', 'anime'];
+const PACK_ORDER = ['stamp', 'service', 'anime'];
 const packRank = (p: string) => {
   const i = PACK_ORDER.indexOf(p);
   return i < 0 ? PACK_ORDER.length : i;

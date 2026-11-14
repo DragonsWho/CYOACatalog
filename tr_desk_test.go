@@ -93,6 +93,9 @@ func TestTrRoles(t *testing.T) {
 	if trCanSee(trRoleMember, p) || !trCanSee(trRoleCoordinator, p) {
 		t.Error("drafts are hidden from members")
 	}
+	if !trCanSee(trRoleModerator, p) || !trCanModerate(trRoleModerator) || !trIsMod(trRoleModerator) || trIsMod(trRoleTrusted) {
+		t.Error("a translation moderator is trusted+ and above trusted")
+	}
 }
 
 func TestTrUnsafeText(t *testing.T) {

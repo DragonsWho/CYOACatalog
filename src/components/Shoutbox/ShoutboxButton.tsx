@@ -215,7 +215,15 @@ export default function ShoutboxButton({ iconFontSize, padding, rating }: Shoutb
       >
         <IconButton
           color="inherit"
-          onClick={onIconClick}
+          component="a"
+          href={CHAT_THREADS_PATH}
+          onClick={(e: React.MouseEvent) => {
+            // Real link so middle/ctrl-click opens the full chat in a new tab; a plain click keeps
+            // the drawer / double-click logic.
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onIconClick();
+          }}
           sx={{ padding }}
           aria-label={hasDm ? 'Chat — someone wrote to you' : badge.count ? `Chat — ${badge.count} new` : 'Chat'}
         >

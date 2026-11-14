@@ -21,6 +21,7 @@ import {
 import { getTagColor, GOLD_ACCENT } from '../utils/tagColors';
 import { pickFeedSeed, type FeedMode, type SeedGame } from './feedSeed';
 import { ICONS } from './icons';
+import { TRANSLATE_VIEWBOX, TRANSLATE_TEXT_PATH, TRANSLATE_ARROW_PATH } from '../components/Header/translateIconPaths';
 import { webpAspect } from '../utils/webpSize';
 
 type Responsive = { xs: string; sm?: string; md?: string };
@@ -61,6 +62,8 @@ const CSS = [
   `.pp-grow{flex-grow:1}`,
   `.pp-ib{flex-shrink:0;padding:8px;display:flex;color:${TEXT}}`,
   `.pp-ib svg{width:1.4rem;height:1.4rem}`,
+  // Translate icon: height-driven (1.65rem / 1.45rem below 400), width follows the viewBox; mirrors TranslateIcon.tsx.
+  `.pp-ib svg.pp-tr{width:auto;height:1.65rem}`,
   // UserMenu: Button (p 5 / 4 below 400 / 5px 8px from sm) whose startIcon avatar has MUI's -4px
   // margin-left; the username shows from sm.
   `.pp-ub{display:flex;align-items:center;flex-shrink:0;padding:5px;color:${TEXT}}`,
@@ -74,7 +77,7 @@ const CSS = [
   `.pp-sw-l{display:none}`,
   `.pp-trk{position:relative;width:76px;height:26px;border-radius:13px;border:1px solid #616161}`,
   `.pp-th{position:absolute;top:2px;height:20px;width:34px;border-radius:10px;font-size:.55rem;font-weight:700;display:flex;align-items:center;justify-content:center;text-transform:uppercase}`,
-  `@media(max-width:399px){.pp-trk{width:70px;height:22px;border-radius:11px}.pp-th{height:16px;width:30px;border-radius:8px;font-size:.5rem}.pp-ib{padding:6px}.pp-ib svg{width:1.25rem;height:1.25rem}}`,
+  `@media(max-width:399px){.pp-ib svg.pp-tr{width:auto;height:1.45rem}.pp-trk{width:70px;height:22px;border-radius:11px}.pp-th{height:16px;width:30px;border-radius:8px;font-size:.5rem}.pp-ib{padding:6px}.pp-ib svg{width:1.25rem;height:1.25rem}}`,
   `@media(min-width:${SM}px){.pp-sw-l{display:inline}.pp-trk{width:70px;height:28px;border-radius:14px}.pp-th{top:3px;width:20px;height:20px;border-radius:50%;font-size:0;color:transparent}}`,
   // Main = App <Container main> (mt 32, gutters 16/24) › HomePage <Container> (max 2200, px 8/16/24).
   `.pp-main{margin:32px 0;padding:0 16px;flex:1}@media(min-width:${SM}px){.pp-main{padding:0 24px}}`,
@@ -220,6 +223,7 @@ function header(mode: FeedMode, user: AuthRecord | null): string {
     + `<div class="pp-th" style="${place};background:${thumb.bg};color:${thumb.fg}">${mode}</div></div>`
     + `<span class="pp-sw-l">NSFW</span></div>`
     + `<div class="pp-ib">${icon('search')}</div><div class="pp-ib">${icon('add')}</div>`
+    + `<div class="pp-ib"><svg class="pp-tr" viewBox="${TRANSLATE_VIEWBOX}" aria-hidden="true"><path fill="currentColor" d="${TRANSLATE_TEXT_PATH}"/><path fill="#b8404b" d="${TRANSLATE_ARROW_PATH}"/></svg></div>`
     + (chatOn ? `<div class="pp-ib">${icon('chat')}</div>` : '')
     + (user
       ? `<div class="pp-ib">${icon('bell')}</div><div class="pp-ub">${avatar}<span class="pp-un">${esc(user.username)}</span></div>`

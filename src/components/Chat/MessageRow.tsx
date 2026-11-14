@@ -3,7 +3,8 @@
 // ChatView, any screen state (keystroke, presence ping, hover) re-rendered the WHOLE history — the
 // "one second per letter". Handlers must arrive stable (useCallback in parent) or memo is useless.
 
-import { Fragment, memo, useRef, useState } from 'react';
+import { Fragment, memo, useContext, useRef, useState } from 'react';
+import { AuthContext } from '../../pocketbase/pocketbase';
 import { Link } from 'react-router-dom';
 import { Avatar, Box, IconButton, Stack, Typography } from '@mui/material';
 import { styled } from '@mui/material/styles';
@@ -441,6 +442,8 @@ function ReactBtn({ onPick }: { onPick: (name: string) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const pack = useEmojiPack();
+  // Stamps (FIXED etc.) only for holders of the `stamps` permission; others never see them here.
+  const canStamp = useContext(AuthContext).hasModPerm('stamps');
 
   // Pack not loaded — no button (an empty picker is worse than none).
   if (!pack.ready || pack.all.length === 0) return null;
@@ -464,7 +467,7 @@ function ReactBtn({ onPick }: { onPick: (name: string) => void }) {
         open={open}
         anchorEl={ref.current}
         onClose={() => setOpen(false)}
-        emoji={pack.all}
+        emoji={canStamp ? [...pack.stamps, ...pack.all] : pack.all}
         quick={pack.quick}
         onPick={(e) => onPick(e.name)}
       />

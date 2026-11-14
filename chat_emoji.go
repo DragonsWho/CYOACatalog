@@ -42,6 +42,10 @@ const chatEmojiMaxBytes = 512000
 // ":3" and ":D" never become images.
 var chatEmojiNameRe = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
 
+// Pack whose emoji are staff marks (FIXED etc.): reaction only, settable only with permStamps.
+// Moving an emoji in/out of this pack in /emoji-lab is the whole configuration, no schema field.
+const chatEmojiStampPack = "stamp"
+
 type chatEmoji struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -63,9 +67,17 @@ type chatEmojiCache struct {
 	body  []byte
 	etag  string
 	names map[string]bool
+	// Subset of names in chatEmojiStampPack.
+	stamps map[string]bool
 }
 
-var chatEmojiPack = &chatEmojiCache{names: map[string]bool{}}
+var chatEmojiPack = &chatEmojiCache{names: map[string]bool{}, stamps: map[string]bool{}}
+
+func (c *chatEmojiCache) isStamp(name string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.stamps[name]
+}
 
 func (c *chatEmojiCache) validNames() map[string]bool {
 	c.mu.RLock()
@@ -89,6 +101,7 @@ func (c *chatEmojiCache) refresh(app core.App) {
 	}
 	items := make([]chatEmoji, 0, len(recs))
 	names := make(map[string]bool, len(recs))
+	stamps := map[string]bool{}
 	quick := make([]string, 0, 8)
 	for _, r := range recs {
 		name := r.GetString("name")
@@ -112,7 +125,11 @@ func (c *chatEmojiCache) refresh(app core.App) {
 			H:        r.GetInt("h"),
 		}
 		names[name] = true
-		if e.Quick && !e.Hidden {
+		if e.Pack == chatEmojiStampPack {
+			stamps[name] = true
+		}
+		// Stamps stay out of quick: the quick row is shown to everyone.
+		if e.Quick && !e.Hidden && e.Pack != chatEmojiStampPack {
 			quick = append(quick, name)
 		}
 		items = append(items, e)
@@ -129,6 +146,7 @@ func (c *chatEmojiCache) refresh(app core.App) {
 	c.mu.Lock()
 	c.body, c.etag = body, `"`+hex.EncodeToString(sum[:8])+`"`
 	c.names = names
+	c.stamps = stamps
 	c.mu.Unlock()
 }
 

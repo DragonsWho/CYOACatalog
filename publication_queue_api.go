@@ -5,6 +5,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -330,38 +331,11 @@ func pqPublishItemNow(app core.App, c *core.RequestEvent) error {
 		checkedNow = true
 	}
 
-	settings, err := loadSettings(app)
-	if err != nil {
-		return c.InternalServerError("settings unavailable", err)
-	}
-
-	// Lock so the cron tick can't grab the same row concurrently.
-	now := time.Now()
 	stateBefore := modSnapshot(rec, "state", "error", "attempts")
-	rec.Set("state", "publishing")
-	rec.Set("locked_until", now.Add(pqLockMinutes*time.Minute))
-	rec.Set("locked_by", "moderator")
-	if err := app.Save(rec); err != nil {
-		return c.InternalServerError("lock failed", err)
-	}
-
-	gameID, perr := publishOne(app, rec, settings)
+	gameID, perr := pqPublishRowNow(app, rec, "moderator")
 	if perr != nil {
-		handlePublishFailure(app, rec, perr)
 		return c.InternalServerError("publish failed: "+perr.Error(), perr)
 	}
-
-	rec.Set("state", "published")
-	rec.Set("game", gameID)
-	rec.Set("error", "")
-	rec.Set("locked_until", nil)
-	rec.Set("locked_by", "")
-	clearQueueFiles(rec)
-	if err := app.Save(rec); err != nil {
-		app.Logger().Error("manual publish: failed to finalize queue record", "id", rec.Id, "error", err.Error())
-		return c.InternalServerError("published, but queue record not finalized", err)
-	}
-	app.Logger().Info("published game from queue (manual)", "queue_id", rec.Id, "game_id", gameID, "mode", rec.GetString("publish_mode"))
 
 	if checkedNow {
 		logModAction(app, c, modAction{
@@ -379,6 +353,38 @@ func pqPublishItemNow(app core.App, c *core.RequestEvent) error {
 		Note:       "card is live in the catalogue; undo = hide/delete the games record",
 	})
 	return c.JSON(http.StatusOK, map[string]any{"ok": true, "id": id, "game": gameID})
+}
+
+// pqPublishRowNow publishes one queue row synchronously (lock → games record → finalize).
+func pqPublishRowNow(app core.App, rec *core.Record, by string) (string, error) {
+	settings, err := loadSettings(app)
+	if err != nil {
+		return "", fmt.Errorf("settings unavailable: %w", err)
+	}
+	// Lock so the cron tick can't grab the same row concurrently.
+	rec.Set("state", "publishing")
+	rec.Set("locked_until", time.Now().Add(pqLockMinutes*time.Minute))
+	rec.Set("locked_by", by)
+	if err := app.Save(rec); err != nil {
+		return "", fmt.Errorf("lock failed: %w", err)
+	}
+	gameID, perr := publishOne(app, rec, settings)
+	if perr != nil {
+		handlePublishFailure(app, rec, perr)
+		return "", perr
+	}
+	rec.Set("state", "published")
+	rec.Set("game", gameID)
+	rec.Set("error", "")
+	rec.Set("locked_until", nil)
+	rec.Set("locked_by", "")
+	clearQueueFiles(rec)
+	if err := app.Save(rec); err != nil {
+		app.Logger().Error("manual publish: failed to finalize queue record", "id", rec.Id, "error", err.Error())
+		return gameID, fmt.Errorf("published, but queue record not finalized: %w", err)
+	}
+	app.Logger().Info("published game from queue (manual)", "queue_id", rec.Id, "game_id", gameID, "mode", rec.GetString("publish_mode"))
+	return gameID, nil
 }
 
 func pqSetItemState(app core.App, c *core.RequestEvent, newState string) error {

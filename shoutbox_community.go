@@ -1700,6 +1700,9 @@ func registerShoutboxCommunity(app *pocketbase.PocketBase, g *router.RouterGroup
 			}
 			return c.BadRequestError(err.Error(), nil)
 		}
+		if shoutReactStampDenied(c, name) {
+			return c.ForbiddenError("Only staff can put this mark.", nil)
+		}
 		if shoutMutedUser(c.Auth.Id) {
 			return c.ForbiddenError("You are muted.", nil)
 		}

@@ -41,6 +41,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -407,6 +408,13 @@ func (c trCtx) role(e *core.RequestEvent) string {
 		return trRoleBlocked
 	}
 	m, err := c.app.FindFirstRecordByFilter("tr_members", "user = {:u}", dbx.Params{"u": e.Auth.Id})
+	if err == nil && m.GetString("role") == trRoleCoordinator {
+		return trRoleCoordinator
+	}
+	// a site moderator with the "translations" permission (/moderator/access)
+	if e.Auth.GetBool("isModerator") && authHasPerm(e.Auth, permTranslations) {
+		return trRoleModerator
+	}
 	if err == nil {
 		return m.GetString("role")
 	}
@@ -419,7 +427,9 @@ func (c trCtx) role(e *core.RequestEvent) string {
 	return trRoleMember
 }
 
-func trCanModerate(role string) bool { return role == trRoleTrusted || role == trRoleCoordinator }
+func trCanModerate(role string) bool {
+	return role == trRoleTrusted || role == trRoleModerator || role == trRoleCoordinator
+}
 
 // Members may write while the project is active or released (published: fixes go out weekly,
 // tr_release.go); trusted/coordinators also on draft/frozen.
@@ -1073,8 +1083,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		// Coordinator: set someone's role. user = id or username; "blocked" shuts them out (they stay out
 		// until given a role again), "" drops the row (back to member on their next visit).
 		g.POST("/members", wrap(false, func(e *core.RequestEvent, role string) error {
-			if role != trRoleCoordinator {
-				return trErr(e, http.StatusForbidden, "coordinators only")
+			if !trIsMod(role) {
+				return trErr(e, http.StatusForbidden, "coordinators and translation moderators only")
 			}
 			var req struct {
 				User string `json:"user"`
@@ -1093,6 +1103,28 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if u.Id == trAuthorID(e) && req.Role != trRoleCoordinator {
 				return trErr(e, http.StatusBadRequest, "you can't change your own role")
 			}
+			prevRole := trRoleMember
+			if _, out := trLoadBlocked(store)[u.Id]; out {
+				prevRole = trRoleBlocked
+			} else if m0, err := app.FindFirstRecordByFilter("tr_members", "user = {:u}", dbx.Params{"u": u.Id}); err == nil {
+				prevRole = m0.GetString("role")
+			}
+			if role == trRoleModerator {
+				if req.Role == trRoleCoordinator {
+					return trErr(e, http.StatusForbidden, "only the coordinator makes coordinators")
+				}
+				if prevRole == trRoleCoordinator || trIsTranslationModerator(u) {
+					return trErr(e, http.StatusForbidden, "you can't change the role of a coordinator or another moderator")
+				}
+			}
+			defer func() {
+				trLog(app, e, trActRole, u.Id, map[string]any{"role": prevRole, "user": u.GetString("username")},
+					map[string]any{"role": req.Role}, true, "")
+				if req.Role == trRoleBlocked && role == trRoleModerator {
+					trNotifyCoordinator(app, "Translation desk: "+u.GetString("username")+" was blocked",
+						"by "+e.Auth.GetString("username")+" – see the moderator journal", "/translate/mod")
+				}
+			}()
 			if err := trSetBlocked(store, u.Id, req.Role == trRoleBlocked, trAuthorID(e)); err != nil {
 				log.Printf("tr_desk: blocked list: %v", err)
 				return trErr(e, http.StatusInternalServerError, "save failed")
@@ -1135,6 +1167,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					continue
 				}
 				meta := trProjectMeta(r)
+				trAddTags(app, meta, r)
 				pr, _, _ := c.progress(p)
 				meta["progress"] = pr
 				if rel := c.releaseInfo(p); rel != nil {
@@ -1177,8 +1210,10 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					mySigned = r.GetString("signed_at")
 				}
 			}
+			projMeta := trProjectMeta(p.rec)
+			trAddTags(app, projMeta, p.rec)
 			return e.JSON(http.StatusOK, map[string]any{
-				"project": trProjectMeta(p.rec), "role": role, "can_write": trCanWrite(role, p),
+				"project": projMeta, "role": role, "can_write": trCanWrite(role, p),
 				"progress": pr, "units": stats, "overrides": overrides, "glossary": glossary,
 				"my_seen": mySeen, "my_signed": mySigned, "now": trNow(),
 				"image_fixes":     trLoadImageFixes(store, p.key()),
@@ -1186,6 +1221,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				"votes_to_accept": trVotesToAccept,
 				"wish_votes":      c.wishVotes(),
 				"release":         c.releaseInfo(p),
+				// open picture reports that stop the first release (minor / text in a picture)
+				"pictures_open": c.openPictureReports(p.key(), true),
 			})
 		}))
 
@@ -1594,6 +1631,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if action != "reject" {
 				c.syncStatic(p, []string{r.GetString("unit")}, me)
 			}
+			trLog(app, e, trActEdit+action, r.Id, map[string]any{"status": st, "project": p.key(), "unit": r.GetString("unit")},
+				map[string]any{"status": r.GetString("status")}, true, "")
 			names := trCollectNames(app, []*core.Record{r}, nil)
 			return e.JSON(http.StatusOK, map[string]any{
 				"edit": trEditJSON(r, names, me), "current": c.current(p, r.GetString("unit")),
@@ -1658,6 +1697,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if action != "reject" {
 				c.syncStatic(p, units, me)
 			}
+			trLog(app, e, trActPack+action, p.key()+"/"+pack, map[string]any{"status": from},
+				map[string]any{"count": len(units)}, true, "revert: the opposite pack action")
 			return e.JSON(http.StatusOK, map[string]any{"done": len(units)})
 		}))
 
@@ -2073,8 +2114,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					return trErr(e, http.StatusInternalServerError, "save failed")
 				}
 			case "decide":
-				if role != trRoleCoordinator {
-					return trErr(e, http.StatusForbidden, "only the coordinator decides on wishes")
+				if !trIsMod(role) {
+					return trErr(e, http.StatusForbidden, "only the coordinator or a moderator decides on wishes")
 				}
 				var req struct {
 					Status string `json:"status"`
@@ -2111,14 +2152,20 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				if !own && !trCanModerate(role) {
 					return trErr(e, http.StatusForbidden, "not allowed")
 				}
+				// an underage-looking picture blocks the release: only the coordinator closes it
+				if action == "resolve" && r.GetString("kind") == "minor_image" && role != trRoleCoordinator {
+					return trErr(e, http.StatusForbidden, "picture reports are closed by the coordinator – attach a replacement and leave it open")
+				}
 				r.Set("resolved", action == "resolve")
 				if err := app.Save(r); err != nil {
 					return trErr(e, http.StatusInternalServerError, "save failed")
 				}
 			case "delete":
-				if role != trRoleCoordinator && (!own || (wish && r.GetString("status") != "")) {
+				if role != trRoleCoordinator && (!own || (wish && r.GetString("status") != "") || r.GetString("kind") == "minor_image") {
 					return trErr(e, http.StatusForbidden, "not allowed")
 				}
+				trLog(app, e, trActComment+"delete", r.Id, modSnapshot(r, "project", "unit", "kind", "text", "author", "created"), nil, false,
+					"hard-deleted; restore by re-creating the tr_comments record from `before`")
 				if err := app.Delete(r); err != nil {
 					return trErr(e, http.StatusInternalServerError, "delete failed")
 				}
@@ -2132,6 +2179,10 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusOK, map[string]any{"ok": true})
 			default:
 				return trErr(e, http.StatusNotFound, "unknown action")
+			}
+			if action != "vote" {
+				trLog(app, e, trActComment+action, r.Id, map[string]any{"project": r.GetString("project"), "kind": r.GetString("kind")},
+					modSnapshot(r, "resolved", "status", "note"), true, "")
 			}
 			names := trCollectNames(app, nil, []*core.Record{r})
 			return e.JSON(http.StatusOK, trCommentJSON(r, names, me))
@@ -2302,7 +2353,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		// ---- coordinator / automation ----
 
 		g.POST("/admin/projects", wrap(true, func(e *core.RequestEvent, role string) error {
-			if role != trRoleCoordinator {
+			if !trIsMod(role) {
 				return trErr(e, http.StatusForbidden, "coordinators only")
 			}
 			var req map[string]any
@@ -2313,7 +2364,20 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if !trKeyRe.MatchString(key) {
 				return trErr(e, http.StatusBadRequest, "key: 3..47 of a-z 0-9 -")
 			}
+			if role == trRoleModerator { // moderators: open for proofreading / freeze / hide from the desk, nothing else
+				st, _ := req["status"].(string)
+				if len(req) != 2 || !trModProjectStatus[st] {
+					return trErr(e, http.StatusForbidden, "moderators may only change the status (draft, active, frozen, archived)")
+				}
+			}
 			r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": key})
+			if err != nil && role == trRoleModerator {
+				return trErr(e, http.StatusNotFound, "no such project")
+			}
+			var before map[string]any
+			if err == nil {
+				before = modSnapshot(r, "status", "title", "game", "play_url", "notes")
+			}
 			if err != nil {
 				col, _ := app.FindCollectionByNameOrId("tr_projects")
 				r = core.NewRecord(col)
@@ -2351,6 +2415,7 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if err := app.Save(r); err != nil {
 				return trErr(e, http.StatusBadRequest, "save failed: "+err.Error())
 			}
+			trLog(app, e, trActProject, key, before, modSnapshot(r, "status", "title", "game", "play_url", "notes"), true, "")
 			return e.JSON(http.StatusOK, trProjectMeta(r))
 		}))
 
@@ -2395,8 +2460,11 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		// draft right away; a worker (tr_import) extracts the lines, machine-translates what is not
 		// translated yet and hands source/base back through workerDoneHooks below.
 		g.POST("/admin/import", wrap(true, func(e *core.RequestEvent, role string) error {
-			if role != trRoleCoordinator {
+			if !trIsMod(role) {
 				return trErr(e, http.StatusForbidden, "coordinators only")
+			}
+			if trQuotaLeft(app, e, role, trActImport) == 0 {
+				return trQuotaErr(e, trActImport)
 			}
 			if err := e.Request.ParseMultipartForm(8 << 20); err != nil {
 				return trErr(e, http.StatusBadRequest, "bad form")
@@ -2406,12 +2474,32 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			if !trLangRe.MatchString(src) || !trLangRe.MatchString(dst) || src == dst {
 				return trErr(e, http.StatusBadRequest, "pick two different languages")
 			}
-			gameID, title, playURL, err := trResolveGame(app, form("game"))
+			// translate: none (text only – AI Studio or the agent later), claude (the agent, 1/day),
+			// openrouter (old path: cheap machine translation right away, coordinator only).
+			mode := form("translate")
+			if mode == "" {
+				mode = "none"
+			}
+			switch mode {
+			case "none":
+			case "claude":
+				if trQuotaLeft(app, e, role, trActAgent) == 0 {
+					return trQuotaErr(e, trActAgent)
+				}
+			case "openrouter":
+				if role != trRoleCoordinator {
+					return trErr(e, http.StatusForbidden, "coordinators only")
+				}
+			default:
+				return trErr(e, http.StatusBadRequest, "translate: none, claude or openrouter")
+			}
+			gameID, title, playURL, ingestURL, err := trResolveIntake(app, form("game"))
 			if err != nil {
 				return trErr(e, http.StatusBadRequest, err.Error())
 			}
-			if t := form("title"); t != "" {
-				title = t
+			titleGiven := form("title") != ""
+			if titleGiven {
+				title = form("title")
 			}
 			if title == "" {
 				return trErr(e, http.StatusBadRequest, "title is empty")
@@ -2471,9 +2559,15 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 			job, err := workerEnqueue(app, "tr_import", map[string]any{
 				"key": key, "title": title, "src": src, "dst": dst, "play_url": playURL, "model": form("model"),
 				"project_file": files["project.json"] != nil, "translated_file": files["translated.json"] != nil,
+				"ingest_url": ingestURL, "translate": mode, "title_given": titleGiven,
 			}, trAuthorID(e), files)
 			if err != nil {
 				return trErr(e, http.StatusServiceUnavailable, err.Error())
+			}
+			trLog(app, e, trActImport, key, nil, map[string]any{"title": title, "src": src, "dst": dst, "game": gameID, "play_url": playURL,
+				"ingest_url": ingestURL, "translate": mode, "job": job.Id}, true, "revert: set the project to archived")
+			if mode == "claude" {
+				trLog(app, e, trActAgent, key, nil, map[string]any{"job": job.Id}, false, "")
 			}
 			return e.JSON(http.StatusOK, map[string]any{"project": trProjectMeta(r), "job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
 		})).Bind(apis.BodyLimit(2*trMaxSourceBytes + (1 << 20)))
@@ -2514,12 +2608,12 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		}))
 
 		g.GET("/admin/imports", wrap(true, func(e *core.RequestEvent, role string) error {
-			if role != trRoleCoordinator {
+			if !trIsMod(role) {
 				return trErr(e, http.StatusForbidden, "coordinators only")
 			}
 			out := []map[string]any{}
 			if workerReady(app) {
-				rows, _ := app.FindRecordsByFilter(workerCollection, "kind = 'tr_import' || kind = 'tr_publish'", "-created", 20, 0)
+				rows, _ := app.FindRecordsByFilter(workerCollection, "kind = 'tr_import' || kind = 'tr_publish' || kind = 'tr_apply'", "-created", 30, 0)
 				for _, r := range rows {
 					out = append(out, workerJobJSON(r, false))
 				}
@@ -2530,13 +2624,17 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		// Publish: a tr_publish worker job composes the translated project.json; trPublishDone
 		// hosts it next to the original and adds the language to the catalogue card.
 		g.POST("/admin/projects/{key}/publish", wrap(true, func(e *core.RequestEvent, role string) error {
-			if role != trRoleCoordinator {
+			if !trIsMod(role) {
 				return trErr(e, http.StatusForbidden, "coordinators only")
 			}
 			p, err := c.project(e.Request.PathValue("key"))
 			if err != nil {
 				return trErr(e, http.StatusNotFound, "no such project")
 			}
+			if n := trOpenMinorImages(app, p.key()); n > 0 && role != trRoleCoordinator {
+				return trErr(e, http.StatusConflict, strconv.Itoa(n)+" open picture report(s): the coordinator has to close them before the release")
+			}
+			prevStatus := p.status
 			job, err := c.enqueuePublish(p, trAuthorID(e), nil)
 			if err != nil {
 				var pe *trPublishErr
@@ -2544,6 +2642,12 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 					return trErr(e, pe.code, pe.msg)
 				}
 				return trErr(e, http.StatusInternalServerError, err.Error())
+			}
+			trLog(app, e, trActPublish, p.key(), map[string]any{"status": prevStatus}, map[string]any{"job": job.Id}, true,
+				"revert: hosting rollback of the -<lang> slot + hide the variant/card")
+			if role == trRoleModerator {
+				trNotifyCoordinator(app, "Translation released: "+p.rec.GetString("title"),
+					"by "+e.Auth.GetString("username"), "/translate/"+p.key())
 			}
 			return e.JSON(http.StatusOK, map[string]any{"job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
 		}))
@@ -2561,11 +2665,18 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 		registerTrReviewRoutes(c, g, wrapFn)
 		registerTrCoordRoutes(c, g, wrapFn)
 		registerTrCreditsRoutes(c, g, wrapFn)
+		registerTrModeratorRoutes(c, g, wrapFn)
+		registerTrCardRoutes(c, g, wrapFn)
+		registerTrIntakeRoutes(c, g, wrapFn)
+		registerTrRequestRoutes(c, g, wrapFn)
+		workerDoneHooks["tr_wishes"] = func(app core.App, job *core.Record) error { return c.trWishesDone(job) }
 
 		// The worker uploaded source.json and base.json to the job; move them into the project.
 		workerDoneHooks["tr_import"] = func(app core.App, job *core.Record) error {
 			var p struct {
-				Key string `json:"key"`
+				Key        string `json:"key"`
+				IngestURL  string `json:"ingest_url"`
+				TitleGiven bool   `json:"title_given"`
 			}
 			_ = json.Unmarshal([]byte(job.GetString("payload")), &p)
 			r, err := app.FindFirstRecordByFilter("tr_projects", "key = {:k}", dbx.Params{"k": p.Key})
@@ -2577,6 +2688,10 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				return errors.New("source.json was not uploaded")
 			}
 			base, _ := workerFileGet(job.Id, "base.json")
+			if p.IngestURL != "" {
+				c.trIntakeResult(r, job, p.TitleGiven)
+			}
+			c.trKeepAIExport(p.Key, job.Id)
 			_, err = c.putFiles(r, source, base)
 			return err
 		}

@@ -55,7 +55,7 @@ function Body({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
   const [shown, setShown] = useState(PAGE);
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
-  const mod = role === 'trusted' || role === 'coordinator';
+  const mod = role === 'trusted' || role === 'moderator' || role === 'coordinator';
 
   const load = useCallback(() => {
     setErr('');
@@ -198,7 +198,7 @@ function Row({ x, g, tab, role, me, deskPath, onChanged, onGone, onError, reload
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  const mod = role === 'trusted' || role === 'coordinator';
+  const mod = role === 'trusted' || role === 'moderator' || role === 'coordinator';
   const canVote = !!role && role !== 'guest' && role !== 'blocked' && x.status === 'open' && x.author_id !== me;
   const act = async (f: () => Promise<unknown>, after?: () => void) => {
     setBusy(true);

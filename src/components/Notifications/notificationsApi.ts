@@ -61,6 +61,7 @@ export function notificationText(n: Notification, meId?: string): string {
   const myThread = Boolean(meId && ch?.owner && ch.owner === meId);
   const messages: Record<NotificationType, string> = {
     comment_on_game: `${actor} commented on your game${game ? ` “${game}”` : ''}`,
+    build_on_game: `${actor} shared a build for your game${game ? ` “${game}”` : ''}`,
     reply: `${actor} replied to your comment${onGame}`,
     mention: `${actor} mentioned you${onGame}`,
     mod_reply: `A moderator responded${onGame}`,
@@ -71,6 +72,9 @@ export function notificationText(n: Notification, meId?: string): string {
     // In a DM "replied"/"mentioned" say nothing (only one peer). The row is per conversation, not
     // per message (shoutDMQuiet in shoutbox.go), so it reads as an invitation.
     shout_dm: `${actor} sent you a message`,
+    markup_accepted: `Your markup edit${onGame} is out`,
+    markup_rejected: `Your markup edit${onGame} was turned down`,
+    markup_changed: `${actor} changed a card after your markup edit${onGame}`,
   };
   return messages[n.type] ?? `${actor} interacted with you${onGame}`;
 }

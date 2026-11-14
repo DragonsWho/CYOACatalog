@@ -31,3 +31,13 @@ export const readSeed = (params: URLSearchParams): SeedKey => {
   if (sem.trim().length >= 2) return 'semantic';
   return params.get('seed') === 'random' ? 'random' : 'none';
 };
+
+// Period when the URL names none. "Most liked" defaults to the month: all-time top is the same
+// handful of old games forever. An explicit `period=all` keeps all-time.
+export const defaultPeriod = (params: URLSearchParams): PeriodKey =>
+  params.get('sort') === 'top' && readSeed(params) === 'none' ? 'month' : 'all';
+
+export const readPeriod = (params: URLSearchParams): PeriodKey => {
+  const p = params.get('period');
+  return p === 'all' || p === 'week' || p === 'month' || p === 'year' ? p : defaultPeriod(params);
+};

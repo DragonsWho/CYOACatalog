@@ -37,6 +37,7 @@ import { useNbRoom, useNbWide } from '../Notebook/v2/room';
 import type { GameView } from '../Notebook/v2/NotebookV2';
 import { useBeta } from '../../utils/beta';
 import { useGameLab, useInGameLab } from '../GameLab/flags';
+import MarkupCredits from '../Markup/Credits';
 import { useLabBundle } from '../GameLab/useLabBundle';
 import { useOwnZoom } from '../Notebook/v2/lab/ownZoom';
 import { useEdgeArc } from '../GameLab/edgeArc';
@@ -44,6 +45,9 @@ import { alog, useArcLog } from '../GameLab/arcLog';
 import { LangSuggest, ReadStrip } from '../GameLab/ReadPanel';
 import { usePageDims } from '../../utils/pageDims';
 const GameNotebook = lazy(() => import('../Notebook/v2/GameNotebook'));
+// game lab only: the marked cards of a static game (tap → notebook, crowd fixes)
+const CardLayer = import.meta.env.DEV ? lazy(() => import('../Markup/CardLayer')) : null;
+const MarkupRoot = import.meta.env.DEV ? lazy(() => import('../Markup/MarkupRoot')) : null;
 const NO_FLAGS: ReadonlySet<NbFlag> = new Set();
 
 // Below the fold / owner-and-moderator only: separate chunks, fetched when needed.
@@ -293,6 +297,8 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   // game lab ownZoom (phone): the whole page lives in a full-screen scroller and the game zooms itself – the page
   // never zooms, so the notebook's bar stays glued to the screen; double tap 2.5× / back (as /notebook-lab2)
   const ownOn = inLab && gl('ownZoom') && nbOn && !nbWide;
+  // cards: the bundle's markup layer over its pages; needs the bundle pages on screen and the notebook to write to
+  const cardsOn = inLab && gl('cards') && nbOn && !!reading.view && !!reading.manifest?.pages.some((p) => p.markup);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   const stageCb = useCallback((el: HTMLDivElement | null) => { stageRef.current = el; setStageEl(el); }, []);
@@ -691,6 +697,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             </Typography>
           )}
         </Box>
+        {gl('mkCredits') && <MarkupCredits game={game.id} />}
 
         <LanguageSwitcher options={langOptions} activeKey={activeLang} onSelect={handleSelectLang} />
 
@@ -816,7 +823,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
 
       <Box data-game-box="" sx={{ mb: 3, mt: 3 }}>
         {inLab && <LangSuggest r={reading} />}
-        {inLab && gl('panelTop') && <ReadStrip r={reading} chatLock={gl('chatLock')} />}
+        {inLab && gl('panelTop') && <ReadStrip r={reading} chatLock={gl('chatLock')} cards={cardsOn} />}
         <GameContent
           game={contentGame ?? game}
           holdPages={holdPages}
@@ -833,6 +840,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
           bundle={reading.view}
           ownZoom={ownOn}
           canvasRef={canvasRef}
+          cardLayer={cardsOn ? CardLayer : null}
         />
       </Box>
 
@@ -918,6 +926,9 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             onComments={onNbComments} commentsEl={commentsEl} similarEl={similarEl} barRight={nbRoom.colRight ? nbRoom.colW : 0}
             manifest={gl('ocrSugg') ? reading.manifest : null} scroller={ownOn ? stageEl : null} />
         </Suspense>
+      )}
+      {cardsOn && MarkupRoot && reading.manifest && (
+        <Suspense fallback={null}><MarkupRoot game={game.id} manifest={reading.manifest} wide={nbWide} /></Suspense>
       )}
       {ownOn && ownZoomV > 1 && (
         <ButtonBase data-lab="ownZoom" onClick={ownFit} sx={{

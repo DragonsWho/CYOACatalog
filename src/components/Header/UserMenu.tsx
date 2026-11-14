@@ -1,6 +1,6 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { Button, Divider, Menu, MenuItem, Avatar, Box, Chip, useTheme } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import Cookies from 'js-cookie';
 import { pb, User, AuthContext } from '../../pocketbase/pocketbase';
 import { openTicketCount } from '../Moderation/modRequestsApi';
@@ -87,10 +87,9 @@ const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <MenuItem onClick={() => { setAnchorEl(null); navigate('/profile'); }}>Profile</MenuItem>
-        <MenuItem onClick={() => { setAnchorEl(null); navigate('/hosting'); }}>Hosting</MenuItem>
-        <MenuItem onClick={() => { setAnchorEl(null); navigate('/roulette'); }}>🎲 Bump roulette</MenuItem>
-        <MenuItem onClick={() => { setAnchorEl(null); navigate('/translate'); }}>Translation desk</MenuItem>
+        <MenuItem component={RouterLink} to="/profile" onClick={() => setAnchorEl(null)}>Profile</MenuItem>
+        <MenuItem component={RouterLink} to="/hosting" onClick={() => setAnchorEl(null)}>Hosting</MenuItem>
+        <MenuItem component={RouterLink} to="/roulette" onClick={() => setAnchorEl(null)}>🎲 Bump roulette</MenuItem>
         {/*
           External community links: out of the header nav row; this menu is their home for
           signed-in users, guests use the header ⋮ menu.
@@ -108,42 +107,45 @@ const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px
         {isModerator && (
           <>
             {hasModPerm('comments') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/comments'); }}>Comment moderation</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/comments" onClick={() => setAnchorEl(null)}>Comment moderation</MenuItem>
             )}
             {hasModPerm('tickets') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/tickets'); }}>
+              <MenuItem component={RouterLink} to="/moderator/tickets" onClick={() => setAnchorEl(null)}>
                 Mod tickets
                 {openTickets > 0 && (
                   <Chip size="small" color="warning" label={openTickets} sx={{ ml: 1, height: 18 }} />
                 )}
               </MenuItem>
             )}
-            <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/suggestions'); }}>Suggested links</MenuItem>
-            <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/screenshots'); }}>Screenshot studio</MenuItem>
+            <MenuItem component={RouterLink} to="/moderator/suggestions" onClick={() => setAnchorEl(null)}>Suggested links</MenuItem>
+            <MenuItem component={RouterLink} to="/moderator/screenshots" onClick={() => setAnchorEl(null)}>Screenshot studio</MenuItem>
             {/*
               Items gated by permissions (mod_perms.go) are hidden when unavailable; the real
               enforcement is in Go handlers.
             */}
             {hasModPerm('review') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/review'); }}>Review queue</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/review" onClick={() => setAnchorEl(null)}>Review queue</MenuItem>
             )}
             {hasModPerm('mod_upload') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/mod-tools'); }}>Mod Tools: add games</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/mod-tools" onClick={() => setAnchorEl(null)}>Mod Tools: add games</MenuItem>
             )}
             {hasModPerm('queue') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/queue'); }}>Publication queue</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/queue" onClick={() => setAnchorEl(null)}>Publication queue</MenuItem>
+            )}
+            {hasModPerm('translations') && (
+              <MenuItem component={RouterLink} to="/translate/mod" onClick={() => setAnchorEl(null)}>Translation moderator</MenuItem>
             )}
             {hasModPerm('stats') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/stats'); }}>View stats</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/stats" onClick={() => setAnchorEl(null)}>View stats</MenuItem>
             )}
             {hasModPerm('play_stats') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/play-stats'); }}>Play stats</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/play-stats" onClick={() => setAnchorEl(null)}>Play stats</MenuItem>
             )}
             {hasModPerm('roulette') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/roulette'); }}>Bump roulette</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/roulette" onClick={() => setAnchorEl(null)}>Bump roulette</MenuItem>
             )}
             {hasModPerm('perms') && (
-              <MenuItem onClick={() => { setAnchorEl(null); navigate('/moderator/access'); }}>Moderator access</MenuItem>
+              <MenuItem component={RouterLink} to="/moderator/access" onClick={() => setAnchorEl(null)}>Moderator access</MenuItem>
             )}
           </>
         )}

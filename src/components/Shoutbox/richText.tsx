@@ -186,7 +186,8 @@ function inline(src: string, opts: Opts, depth = 0): React.ReactNode[] {
     const shortcode = rest.match(SHORTCODE);
     if (shortcode?.index !== undefined) {
       const def = emojiIndex().get(shortcode[1]);
-      if (def) {
+      // Stamps are staff marks: typed as text they would fake one, so they stay text.
+      if (def && def.pack !== 'stamp') {
         consider({
           at: shortcode.index,
           len: shortcode[0].length,

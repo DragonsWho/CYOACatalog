@@ -5,14 +5,13 @@
 // proves control of the address.
 
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, CircularProgress, Container, Paper, Stack, Typography } from '@mui/material';
 import { pb } from '../../pocketbase/pocketbase';
 import { ClientResponseError } from 'pocketbase';
 
 export default function ConfirmEmailPage() {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const token = searchParams.get('token');
 
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>(token ? 'loading' : 'error');
@@ -68,7 +67,7 @@ export default function ConfirmEmailPage() {
                 You can now sign in with this address, and use “forgot password” to set a password
                 and get back in if you ever lose access to your other login.
               </Typography>
-              <Button variant="contained" fullWidth onClick={() => navigate('/profile')}>Go to Profile</Button>
+              <Button variant="contained" fullWidth component={RouterLink} to="/profile">Go to Profile</Button>
             </Stack>
           )}
 
@@ -78,7 +77,7 @@ export default function ConfirmEmailPage() {
               <Typography variant="body2" color="text.secondary">
                 Confirmation links expire. Open your profile and send a new one.
               </Typography>
-              <Button variant="outlined" fullWidth onClick={() => navigate('/profile')}>Go to Profile</Button>
+              <Button variant="outlined" fullWidth component={RouterLink} to="/profile">Go to Profile</Button>
             </Stack>
           )}
         </Box>

@@ -4,7 +4,7 @@
 // status reads and intents via bumpRouletteApi.
 
 import { useState, useEffect, useCallback, useContext } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -34,7 +34,6 @@ interface Props {
 
 export default function BumpVoteWidget({ gameId }: Props) {
   const theme = useTheme();
-  const navigate = useNavigate();
   const { user } = useContext(AuthContext);
   const userID = user?.id;
 
@@ -192,13 +191,10 @@ export default function BumpVoteWidget({ gameId }: Props) {
 
         <Divider sx={{ my: 1.25 }} />
         <MuiLink
-          component="button"
-          type="button"
+          component={RouterLink}
+          to="/roulette"
           variant="caption"
-          onClick={() => {
-            setAnchorEl(null);
-            navigate('/roulette');
-          }}
+          onClick={() => setAnchorEl(null)}
           sx={{ color: theme.palette.primary.light }}
         >
           See standings →

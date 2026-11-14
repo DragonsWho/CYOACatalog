@@ -20,6 +20,7 @@ export interface BundlePage {
   text?: string;
   cards?: string; // auto-detected card boxes (page px), for choice marks — tools/static_bundle/cards.py
   names?: string; // card names + prices read by an LLM per card box — tools/static_bundle/card_names.py
+  markup?: string; // cards of the page (frame, name, prices, rules) from the v3 labelling — tools/static_bundle/markup_layer.py
 }
 
 // one item of a page's names file: a choice (name exactly as written, prices) or a section heading; b = page px
@@ -42,6 +43,7 @@ export interface BundleManifest {
   langs: Record<string, BundleLang>;
   edits: string | null;
   layout?: string | null; // shared card layout, baked by static_layout.go
+  patch?: string | null;  // accepted crowd markup, baked by static_markup.go
 }
 
 export interface TextLine { t: string; b: Box }

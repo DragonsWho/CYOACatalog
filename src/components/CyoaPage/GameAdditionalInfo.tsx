@@ -5,7 +5,7 @@ import { useTheme } from '@mui/material/styles';
 import { AuthContext, authedFetch, gamesCollection, usersCollection, pb, GameRelationship } from '../../pocketbase/pocketbase';
 import { analytics } from '../../utils/analytics';
 import RelatedGamesList from './RelatedGamesList';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import { MOD_KINDS } from '../Moderation/modKinds';
 
 import FilterNoneIcon from '@mui/icons-material/FilterNone';
@@ -221,10 +221,6 @@ export default function GameAdditionalInfo({
     [userID, gameId, hideLoading],
   );
 
-  const handleSimilarSearch = () => {
-      navigate(`/search?similar=${gameId}`);
-  };
-
   // "Call a moderator" category drops the user into comments with a guided @moderator template
   // (Comments.tsx ?call=mod).
   const [modAnchor, setModAnchor] = useState<null | HTMLElement>(null);
@@ -233,18 +229,8 @@ export default function GameAdditionalInfo({
     navigate({ search: `?call=mod&kind=${kind}`, hash: '#comment-form' });
   };
 
-  // Open buttons: 1) game on OUR hosting (iframe_url) in a new tab without cafe chrome; 2)
-  // original_link where the game lives "in the wild".
-  const handleOpenHosted = () => {
-    if (gameUrl) {
-      window.open(gameUrl, '_blank', 'noopener,noreferrer');
-    }
-  };
-  const handleOpenOriginal = () => {
-    if (originalLink) {
-      window.open(originalLink, '_blank', 'noopener,noreferrer');
-    }
-  };
+  // Open buttons (real <a> so middle-click works): 1) game on OUR hosting (iframe_url) in a new
+  // tab without cafe chrome; 2) original_link where the game lives "in the wild".
 
   const isInteractive = gameType === 'link' && gameUrl;
 
@@ -297,7 +283,8 @@ export default function GameAdditionalInfo({
 
         <Tooltip title="Find similar games" arrow>
             <IconButton 
-                onClick={handleSimilarSearch}
+                component={RouterLink}
+                to={`/search?similar=${gameId}`}
                 size="small"
                 sx={{
                     width: 36, 
@@ -317,7 +304,10 @@ export default function GameAdditionalInfo({
         {isInteractive && gameBadge && (
             <Tooltip title={gameBadge.tooltip} arrow>
                 <IconButton
-                    onClick={handleOpenHosted}
+                    component="a"
+                    href={gameUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     size="small"
                     sx={{
                         width: 36,
@@ -338,7 +328,10 @@ export default function GameAdditionalInfo({
         {originalLink && originalBadge && !originalDuplicatesHosted && (
             <Tooltip title={originalBadge.tooltip} arrow>
                 <IconButton
-                    onClick={handleOpenOriginal}
+                    component="a"
+                    href={originalLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     size="small"
                     sx={{
                         width: 36,

@@ -33,7 +33,7 @@ import EmojiPicker from '../Emoji/EmojiPicker';
 import ReactionBar from '../Emoji/ReactionBar';
 import { renderRichText, emojiOnlyCount } from '../Shoutbox/richText';
 import {
-  EMOJI_SIZE, EmojiDef, ReactionMap, useEmojiPack,
+  EMOJI_SIZE, EmojiDef, ReactionMap, STAMP_PACK, useEmojiPack,
 } from '../Emoji/registry';
 import {
   EMOJI_NAME_RE, createEmoji, deleteEmoji, moveEmoji, prepareEmoji,
@@ -424,13 +424,14 @@ function MockRow({
   );
 }
 
-type PackFilter = 'all' | 'service' | 'anime' | 'animated' | 'opaque' | 'heavy'
+type PackFilter = 'all' | 'service' | 'anime' | 'stamp' | 'animated' | 'opaque' | 'heavy'
   | 'ugly' | 'hidden';
 
 const FILTERS: { key: PackFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'service', label: 'Service' },
   { key: 'anime', label: 'Anime' },
+  { key: 'stamp', label: 'Stamps' },
   { key: 'animated', label: 'Animated' },
   { key: 'opaque', label: 'No transparency' },
   { key: 'heavy', label: 'Over 60 KB' },
@@ -452,6 +453,8 @@ interface Pending {
   h: number;
   error?: string;
   preview?: string;
+  // Staff mark (pack "stamp"): reaction only, settable with the `stamps` permission.
+  stamp?: boolean;
 }
 
 function PackManager({ pack }: { pack: Pack }) {
@@ -476,6 +479,7 @@ function PackManager({ pack }: { pack: Pack }) {
       switch (filter) {
         case 'service': return e.pack === 'service';
         case 'anime': return e.pack === 'anime';
+        case 'stamp': return e.pack === STAMP_PACK;
         case 'animated': return e.animated;
         case 'opaque': return e.opaque;
         case 'heavy': return e.bytes >= HEAVY_BYTES;
@@ -545,7 +549,7 @@ function PackManager({ pack }: { pack: Pack }) {
       try {
         await createEmoji({
           name: item.name,
-          pack: 'anime',
+          pack: item.stamp ? STAMP_PACK : 'anime',
           source: item.key.split(':')[0],
           w: item.w,
           h: item.h,
@@ -643,6 +647,16 @@ function PackManager({ pack }: { pack: Pack }) {
                 <Typography variant="caption" sx={{ flex: 1, color: item.error ? '#e57373' : '#888' }}>
                   {item.error ?? `${item.w}×${item.h} · ${((item.blob?.size ?? 0) / 1024).toFixed(1)} KB`}
                 </Typography>
+                <Tooltip title="Staff mark (like FIXED): reaction only, only the &quot;Chat stamps&quot; permission can put it">
+                  <Chip
+                    size="small"
+                    label="Stamp"
+                    color={item.stamp ? 'error' : 'default'}
+                    variant={item.stamp ? 'filled' : 'outlined'}
+                    onClick={() => setPending((cur) => cur.map((x, i) =>
+                      (i === idx ? { ...x, stamp: !x.stamp } : x)))}
+                  />
+                </Tooltip>
                 <Button
                   size="small"
                   onClick={() => setPending((cur) => cur.filter((_, i) => i !== idx))}

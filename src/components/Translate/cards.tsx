@@ -21,7 +21,8 @@ import { useT } from './i18n';
 import { CREDITS_UNIT } from './creditsRender';
 import { readable } from './text';
 import { KIND_ICON, LlmIcon } from './icons';
-import { MinorReportActions, MinorReportBody } from './MinorImage';
+import { MinorReportActions, MinorReportBody, ReplacePictureDialog } from './MinorImage';
+import { useLab } from './lab/flags';
 import { useCtxLabel } from './ctx';
 
 export function timeAgo(ts: string): string {
@@ -230,6 +231,8 @@ export function CommentCard({ c, showUnit, onChanged, nested, replies, onShowFix
   const { user } = useContext(AuthContext);
   const mine = !!user && c.author_id === user.id;
   const [replyOpen, setReplyOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const lab = useLab();
   if (d.st.wish_votes && c.kind === 'wish') return <WishCard c={c} nested={nested} replies={replies} onChanged={onChanged} onShowFixes={onShowFixes} />;
   const [en, ko] = c.kind === 'unmatched' ? ['quick fix: text not found', '빠른 수정: 못 찾음'] : KIND_LABEL[c.kind] ?? KIND_LABEL.comment;
   const KindIcon = KIND_ICON[c.kind] ?? KIND_ICON.comment;
@@ -258,6 +261,14 @@ export function CommentCard({ c, showUnit, onChanged, nested, replies, onShowFix
       {c.kind === 'minor_image'
         ? <><MinorReportBody text={c.text} />{!c.resolved && <MinorReportActions c={c} onChanged={onChanged} />}</>
         : <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: nested ? 0 : 0.5 }}>{c.text}</Typography>}
+      {c.kind === 'image_text' && !c.resolved && c.u && d.canModerate && lab('picFix') && (
+        <>
+          <Button size="small" variant="contained" color="success" sx={{ mt: 0.5 }} onClick={() => setReplaceOpen(true)}>
+            {t('Replace picture…', '그림 교체…')}
+          </Button>
+          <ReplacePictureDialog u={c.u} comment={c.id} open={replaceOpen} onClose={() => setReplaceOpen(false)} onDone={onChanged} />
+        </>
+      )}
       {c.kind === 'unmatched' && !c.resolved && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
           {mine || d.canModerate

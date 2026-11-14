@@ -2,7 +2,7 @@
 
 import { authedFetch } from '../../pocketbase/pocketbase';
 
-export type Role = '' | 'guest' | 'member' | 'trusted' | 'coordinator' | 'blocked';
+export type Role = '' | 'guest' | 'member' | 'trusted' | 'moderator' | 'coordinator' | 'blocked';
 
 export interface Unit {
   u: string;
@@ -43,6 +43,10 @@ export interface ProjectMeta {
   progress?: Progress;
   // published projects only (tr_release.go)
   release?: ReleaseInfo | null;
+  // tr_tags.go: catalog tags picked when the game joined the desk; nsfw = NSFW/Extreme tag, or no
+  // tags at all (unknown rating is never shown in SFW mode)
+  tags?: { id: string; name: string }[];
+  nsfw?: boolean;
 }
 
 // A released translation stays open on the desk; accepted fixes reach the published copy weekly.
@@ -100,6 +104,8 @@ export interface ProjectState {
   // tr_comments has the wish fields: wishes take support, replies and the coordinator's decision
   wish_votes?: boolean;
   image_fixes?: Record<string, ImageFix>;
+  // open "minor in picture" / "text in picture" reports: the first release waits for them
+  pictures_open?: number;
   // lines marked "keep as is" (no translation needed): u → who and when
   keep?: Record<string, { by: string; at: string }>;
   release?: ReleaseInfo | null;
@@ -223,6 +229,20 @@ export interface LeaderRow {
   votes: number;
 }
 
+export interface ReleaseCard {
+  id: string; state: string; title: string; description: string; tags: string[]; nsfw: boolean;
+  has_image: boolean; hosted_url: string; game: string; updated: string; error: string;
+}
+
+export interface ReleaseItem {
+  key: string; title: string; status: ProjectMeta['status']; src_lang: string; dst_lang: string; game: string;
+  progress: Progress;
+  release: { url?: string; at?: string; version?: number; pending?: number; blocked?: string } | null;
+  minor_open: number;
+  jobs: { card?: ImportJob | null; publish?: ImportJob | null; wishes?: ImportJob | null };
+  card?: ReleaseCard | null;
+}
+
 export interface ImportJob {
   id: string;
   kind: string;
@@ -232,9 +252,35 @@ export interface ImportJob {
   attempts: number;
   created: string;
   finished: string;
-  payload: { key?: string; title?: string; src?: string; dst?: string } | null;
-  result: { units?: number; translated?: number; leftover?: number; url?: string; version?: number; text?: string } | null;
+  payload: { key?: string; title?: string; src?: string; dst?: string; ingest_url?: string; translate?: string; preview?: boolean } | null;
+  result: {
+    units?: number; translated?: number; leftover?: number; url?: string; version?: number; text?: string;
+    // tr_import from a link (ingest) / tr_apply (outside model's answers)
+    play_url?: string; card_state?: string; needs_screenshot?: boolean; catalog_id?: string; slug?: string; translate?: string;
+    accepted?: number; rejected?: number; warnings?: number; total?: number; missing?: number;
+  } | null;
   workers_online?: number;
+}
+
+// New games in the works (tr_intake.go): draft projects + their worker jobs
+export interface IntakeItem {
+  project: ProjectMeta;
+  jobs?: ImportJob[] | null;
+  units?: number;
+  translated?: number;
+  ai_parts?: string[];
+}
+export interface ApplyReport {
+  files: { name: string; lines: number; accepted: number; note?: string; error?: string }[];
+  accepted: number; rejected: number; warnings: number; translated: number; total: number;
+  problems: { n: number; file: string; level: 'error' | 'warning'; why: string; src: string }[];
+  missing: number[];
+}
+// Players' requests to translate a game (tr_requests.go)
+export interface TrRequest {
+  id: string; url: string; comment: string; src_lang: string;
+  status: 'open' | 'taken' | 'done' | 'declined'; note: string; project: string;
+  votes: number; by: string; handled_by: string; created: string; updated: string;
 }
 
 // A home machine problem for the coordinator (worker_hub.go workerProblems)
@@ -329,6 +375,43 @@ export const trApi = {
   importGame: (form: FormData) =>
     call<{ project: ProjectMeta; job: ImportJob; workers_online: number }>('/admin/import', { method: 'POST', body: form }),
   imports: () => call<{ items: ImportJob[]; workers_online: number }>('/admin/imports'),
+  intake: () => call<{ items: IntakeItem[]; recent: ImportJob[]; quota: Record<string, { left: number; per_day: number }>; role: Role; workers_online: number }>('/admin/intake'),
+  aiFile: async (key: string, name: string): Promise<Blob> => {
+    const res = await authedFetch(`/api/tr/admin/projects/${enc(key)}/ai/${enc(name)}`);
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    return res.blob();
+  },
+  uploadTranslation: (key: string, files: File[]) => {
+    const form = new FormData();
+    files.forEach((f) => form.append('file', f));
+    return call<{ job: ImportJob; workers_online: number }>(`/admin/projects/${enc(key)}/translation`, { method: 'POST', body: form });
+  },
+  agentTranslate: (key: string, mode: 'claude' | 'openrouter' = 'claude') =>
+    post<{ job: ImportJob; workers_online: number }>(`/admin/projects/${enc(key)}/agent`, { mode }),
+  applyReport: (id: string) => call<ApplyReport>(`/admin/apply/${enc(id)}/report`),
+  requests: (status = '') => call<{ items: TrRequest[]; counts: Record<string, number> }>(`/requests${status ? `?status=${enc(status)}` : ''}`),
+  postRequest: (r: { url: string; comment: string; lang: string; website?: string }) =>
+    post<{ item?: TrRequest; dup?: boolean; voted?: boolean; ok?: boolean }>('/requests', r),
+  requestAction: (id: string, action: 'take' | 'done' | 'decline' | 'reopen' | 'delete', note = '', project = '') =>
+    post<{ item?: TrRequest; ok?: boolean }>(`/requests/${enc(id)}`, { action, note, project }),
+  // Release through the publication queue (tr_card.go) and moderator tools (tr_moderator.go)
+  release: () => call<{ items: ReleaseItem[]; quota: Record<string, { left: number; per_day: number }>; role: Role; workers_online: number }>('/release'),
+  prepareCard: (key: string) => post<{ job: ImportJob }>(`/release/${enc(key)}/prepare`),
+  saveCard: (key: string, c: { title?: string; description?: string; tags?: string[]; nsfw?: boolean }) => post<ReleaseCard>(`/release/${enc(key)}/card`, c),
+  cardCover: async (key: string): Promise<Blob> => {
+    const res = await authedFetch(`/api/tr/release/${enc(key)}/cover`);
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    return res.blob();
+  },
+  uploadCardCover: (key: string, file: Blob) => {
+    const form = new FormData();
+    form.append('file', file);
+    return call<ReleaseCard>(`/release/${enc(key)}/cover`, { method: 'POST', body: form });
+  },
+  publishCard: (key: string, mode: 'now' | 'queue') => post<{ ok: boolean; game?: string; state?: string }>(`/release/${enc(key)}/publish`, { mode }),
+  hideCard: (key: string, hidden: boolean) => post<{ ok: boolean }>(`/release/${enc(key)}/hide`, { hidden }),
+  preview: (key: string) => post<{ job: ImportJob }>(`/admin/projects/${enc(key)}/preview`),
+  runWishes: (key: string) => post<{ job: ImportJob }>(`/admin/projects/${enc(key)}/wishes`),
   publish: (key: string) => call<{ job: ImportJob; workers_online: number }>(`/admin/projects/${enc(key)}/publish`, { method: 'POST' }),
   job: async (id: string): Promise<ImportJob> => {
     const res = await authedFetch(`/api/worker/jobs/${enc(id)}`);

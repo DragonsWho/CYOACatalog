@@ -4,7 +4,7 @@
 // copy) → translation overlay → note boxes/pins → editor outlines / note-drawing surface.
 // Everything inside is positioned in % of the page and sized in cqw, so zoom modes need no relayout.
 
-import { memo, PointerEvent as RPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ComponentType, memo, PointerEvent as RPointerEvent, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Box as MuiBox } from '@mui/material';
 import {
   BundlePage, fetchBundleJson, fileUrl, OverlayPatch, PageText, PageTr,
@@ -79,6 +79,8 @@ interface Props {
   onNoteRect: (page: number, b: [number, number, number, number]) => void;
   highlight: PageHighlight | null;
   pageRef?: (el: HTMLDivElement | null) => void;
+  // the host's own layer over the page (a component, not an element: keeps memo working); may be lazy
+  layer?: ComponentType<{ page: number }>;
 }
 
 function pct(v: number, total: number) {
@@ -89,7 +91,7 @@ function StaticPage(props: Props) {
   const {
     bundleKey, page, idx, mode, sizes, lang, trFile, patchFor, patchVersion, peek, editing, onPick,
     selectedPara, onSelectPara, onDraft, notes, notesVisible, activeNote, onNoteClick, drawingNote,
-    onNoteRect, highlight, pageRef,
+    onNoteRect, highlight, pageRef, layer: Layer,
   } = props;
   const boxRef = useRef<HTMLDivElement>(null);
   const near = useNear(boxRef);
@@ -422,6 +424,8 @@ function StaticPage(props: Props) {
           )}
         </div>
       )}
+
+      {Layer && <Suspense fallback={null}><Layer page={idx} /></Suspense>}
     </MuiBox>
   );
 }

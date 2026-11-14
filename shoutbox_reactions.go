@@ -73,6 +73,12 @@ func shoutReactValidName(emoji string) (string, error) {
 	return name, nil
 }
 
+// Stamps (pack "stamp") are staff marks: without permStamps they can be neither added nor removed.
+// Shared by message and OP handlers.
+func shoutReactStampDenied(c *core.RequestEvent, name string) bool {
+	return chatEmojiPack.isStamp(name) && !hasPerm(c, permStamps)
+}
+
 // Caps checked only when adding — removing your own can't be blocked even if others overfilled the
 // map.
 func shoutReactToggle(reactions map[string][]string, name, uid string) error {
@@ -120,6 +126,9 @@ func registerShoutboxReactions(app *pocketbase.PocketBase, g *router.RouterGroup
 				return apis.NewApiError(http.StatusServiceUnavailable, err.Error(), nil)
 			}
 			return c.BadRequestError(err.Error(), nil)
+		}
+		if shoutReactStampDenied(c, name) {
+			return c.ForbiddenError("Only staff can put this mark.", nil)
 		}
 
 		shoutReactMu.Lock()

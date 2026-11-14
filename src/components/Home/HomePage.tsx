@@ -56,12 +56,11 @@ import { SEARCH_HOME_EVENT, requestSearchOpen } from '../../utils/searchTagBus';
 import FeedModeControls from './FeedModeControls';
 import { pickFeedSeed } from '../../prepaint/feedSeed';
 import AnnouncementBanner from '../Announcements/AnnouncementBanner';
-import { readSeed } from './feedParams';
+import { readPeriod, readSeed } from './feedParams';
 import type { DirKey, FormatKey, PeriodKey, SeedKey, SortKey } from './feedParams';
 import type { FilterMode } from '../../types';
 
 const ITEMS_PER_PAGE = 25;
-const LIKED_IDS_MAX = 500;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const RANDOM_PICK = 20;
 const SEMANTIC_MAX = 40;
@@ -169,7 +168,7 @@ export default function HomePage({
   // Semantic search has its own param and field; it can no longer share `q` with the title filter —
   // both are visible at once.
   const sem = searchParams.get('sem') || '';
-  const period = (searchParams.get('period') as PeriodKey) || 'all';
+  const period = readPeriod(searchParams);
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
   // Seed mode is driven by content: text in the "by meaning" field = semantic mode. No separate
@@ -291,9 +290,15 @@ export default function HomePage({
   // The feed can start once the filter has what it needs: rating ids (inline or dictionary) and,
   // only if tags are named in the URL/header, the dictionary for name → id.
   const filterReady = tagsLoaded || (inlineRating !== null && activeTags.length === 0);
-  const idByName = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const [id, t] of tagMap) m.set(t.name.toLowerCase(), id);
+  // Name → ALL ids with that name. Prod has same-name duplicate tags (custom tags, case variants);
+  // a single id (last wins) picked the empty duplicate and "Power Fantasy" found nothing.
+  const idsByName = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const [id, t] of tagMap) {
+      const k = t.name.toLowerCase();
+      const cur = m.get(k);
+      if (cur) cur.push(id); else m.set(k, [id]);
+    }
     return m;
   }, [tagMap]);
 
@@ -390,30 +395,6 @@ export default function HomePage({
   const generationRef = useRef(0);
   const observerRef = useRef<IntersectionObserver | null>(null);
 
-  // Liked list is a separate query with no tag conditions (see join trap in buildFilter). null =
-  // not loaded yet: the feed waits, otherwise the first visit would show "nothing found".
-  const [likedIds, setLikedIds] = useState<string[] | null>(null);
-  useEffect(() => {
-    if (!liked || !userId) {
-      setLikedIds(null);
-      return;
-    }
-    let cancelled = false;
-    gamesCollectionPublic
-      .getList(1, LIKED_IDS_MAX, {
-        filter: `upvotes ?~ "${userId}"`,
-        fields: 'id',
-        sort: '-created',
-        skipTotal: true,
-      })
-      .then((res) => {
-        if (!cancelled) setLikedIds(res.items.map((i) => i.id));
-      })
-      .catch(() => {
-        if (!cancelled) setLikedIds([]);
-      });
-    return () => { cancelled = true; };
-  }, [liked, userId]);
 
   // PB filter conditions shared by feed and pins.
   const buildFilter = useCallback(
@@ -439,41 +420,38 @@ export default function HomePage({
         c.push(`(${activeAuthors.map((a) => `authors.name ?~ "${esc(a)}"`).join(' || ')})`);
       }
 
-      const pos: string[] = [];
-      const neg: string[] = [];
+      const pos: string[][] = [];
+      const neg: string[][] = [];
+      let missing = false;
       activeTags.forEach((raw) => {
         const isNeg = raw.startsWith('-');
         const name = (isNeg ? raw.slice(1) : raw).trim();
         if (!name) return;
-        const id = idByName.get(name.toLowerCase());
-        if (!id) {
+        const ids = idsByName.get(name.toLowerCase());
+        if (!ids) {
           // Unknown tag: an empty result is more honest than silently dropping it.
-          if (!isNeg) pos.push('__missing__');
+          if (!isNeg) missing = true;
           return;
         }
-        (isNeg ? neg : pos).push(id);
+        (isNeg ? neg : pos).push(ids);
       });
-      if (pos.includes('__missing__')) c.push('(1=0)');
-      else pos.forEach((id) => c.push(`tags ~ "${id}"`));
-      neg.forEach((id) => c.push(`tags.id != "${id}"`));
+      if (missing) c.push('(1=0)');
+      else pos.forEach((ids) => c.push(`(${ids.map((id) => `tags ~ "${id}"`).join(' || ')})`));
+      neg.flat().forEach((id) => c.push(`tags.id != "${id}"`));
 
       const cutoff = cutoffFor(period);
       if (cutoff) c.push(`created >= "${cutoff}"`);
       if (format !== 'all') c.push(`img_or_link = "${format}"`);
-      // PocketBase TRAP: `upvotes ?~ "<user>"` must NOT be combined in one filter with conditions
-      // on another multi-relation (`tags.id != "..."`) — each adds a join and results collapse to
-      // near zero. Verified on prod: 40 likes → 1 → 0 as "not NSFW"/"not Extreme" were added. So
-      // likes are fetched separately (single join) and injected as plain ids — no join on a flat
-      // field, tag filters work again.
-      if (liked && userId) {
-        c.push(likedIds && likedIds.length ? `(${likedIds.map((id) => `id = "${id}"`).join(' || ')})` : '(1=0)');
-      }
+      // Substring match on the raw relation column: no join, no id list. The old list of
+      // `id = "..."` ORs broke past ~150 likes (PB rejects the filter with 400 → empty feed).
+      // Combining with tag conditions is fine (checked on prod: 776 likes = 16 SFW + 760 NSFW).
+      if (liked && userId) c.push(`upvotes ~ "${userId}"`);
 
       return c;
     },
     [
       filterMode, nsfwTagId, extremeTagId, blockedTags, q, activeAuthors, activeTags,
-      idByName, period, format, liked, userId, likedIds,
+      idsByName, period, format, liked, userId,
     ],
   );
 
@@ -517,11 +495,6 @@ export default function HomePage({
         setScores(new Map());
         setHasMore(false);
         setLoading(false);
-        return;
-      }
-      // Liked list still loading — wait instead of showing an empty feed.
-      if (liked && likedIds === null) {
-        setLoading(true);
         return;
       }
       const gen = ++generationRef.current;
@@ -571,7 +544,7 @@ export default function HomePage({
         if (gen === generationRef.current) setLoading(false);
       }
     },
-    [filterReady, liked, likedIds, userId, sort, dir, buildFilter, showPins],
+    [filterReady, liked, userId, sort, dir, buildFilter, showPins],
   );
 
   const fetchSemantic = useCallback(async () => {
@@ -705,14 +678,10 @@ export default function HomePage({
   }, [buildFilter, userId, blockedGameSet, blockedAuthorSet, blockedGameIds, blockedAuthorIds, period, format,
     liked, q, activeTags, activeAuthors, filterMode, nsfwTagId, extremeTagId, blockedTags]);
 
-  // One entry for all three modes: key changes → refetch from scratch. `likedReady` MUST be in the
-  // key: the liked list arrives AFTER `liked` appears in the URL; without it the first "my likes"
-  // click did nothing (request deferred, nobody woke it) and it only worked on the second click.
-  const likedReady = !liked || !userId || likedIds !== null;
+  // One entry for all three modes: key changes → refetch from scratch.
   const stateKey = JSON.stringify({
     seed, sort, dir, period, format, liked, q, sem, activeTags, activeAuthors,
     filterMode, blocked: blockedTags.map((t) => t.id), user: userId, filterReady,
-    likedReady,
     randomBlocks: seed === 'random' ? [blockedGameIds, blockedAuthorIds] : null,
   });
   const prevKeyRef = useRef('');
@@ -721,9 +690,6 @@ export default function HomePage({
     // Mode/filter change invalidates even a pending response.
     ++generationRef.current;
     if (!filterReady) return;
-    // Liked list still loading — wait, or the seed (random/semantic) runs against the placeholder
-    // filter and returns nothing.
-    if (!likedReady) { setLoading(true); return; }
     if (prevKeyRef.current === stateKey && seed !== 'random') return;
     prevKeyRef.current = stateKey;
     setPage(1);
@@ -807,7 +773,7 @@ export default function HomePage({
     if (!token) return null;
     const negated = token.startsWith('-');
     const bare = negated ? token.slice(1) : token;
-    const known = idByName.get(bare.toLowerCase());
+    const known = idsByName.get(bare.toLowerCase())?.[0];
     if (!known) return null;
     const canonical = tagMap.get(known)?.name ?? bare;
     return negated ? `-${canonical}` : canonical;

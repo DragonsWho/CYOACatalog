@@ -8,6 +8,7 @@ export type GlFlag =
   | 'bundlePages' | 'textLayer' | 'overlay' | 'peek' | 'autoLang'
   | 'panelTop'
   | 'ocrSugg' | 'screenSugg' | 'tabHint' | 'aiNames'
+  | 'cards' | 'ptsFloat' | 'cardDtap' | 'cardFixAsk' | 'fixChips' | 'frameTools' | 'frameNav' | 'grpSwap' | 'rePrice' | 'mkCredits'
   | 'ownZoom' | 'barCenter' | 'chatLock' | 'zoomCenter' | 'edgeSnap' | 'edgeArc' | 'barHold' | 'arcLog' | 'edgeSticky';
 
 export const GameLabContext = createContext<ReadonlySet<GlFlag> | null>(null);

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import type { MutableRefObject } from 'react';
+import type { ComponentType, MutableRefObject } from 'react';
 import type { UIEvent } from 'react';
 import { Box, Button, CircularProgress, ButtonGroup, Tooltip } from '@mui/material';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
@@ -99,13 +99,15 @@ interface GameContentProps {
   // own zoom (phone, notebook lab ownZoom): the pages column is the zoomed canvas – pages fill it, nothing clips it
   ownZoom?: boolean;
   canvasRef?: MutableRefObject<HTMLDivElement | null>;
+  // game lab: the marked cards of a bundle page (components/Markup), drawn inside the page box
+  cardLayer?: ComponentType<{ page: number }> | null;
 }
 
 const VIEW_OF = { fit: 'fit-container', wide: 'fit-screen', orig: 'original-size' } as const;
 const VIEW_BACK = { 'fit-container': 'fit', 'fit-screen': 'wide', 'original-size': 'orig' } as const;
 
 export default function GameContent({
-  game, cheatsActive = false, onCheatReady, loadCode, onLoadSent, holdPages = false, dims = null, dimsPending = false, view, onView, viewButtons = true, bleedInset = 0, bundle = null, ownZoom = false, canvasRef,
+  game, cheatsActive = false, onCheatReady, loadCode, onLoadSent, holdPages = false, dims = null, dimsPending = false, view, onView, viewButtons = true, bleedInset = 0, bundle = null, ownZoom = false, canvasRef, cardLayer = null,
 }: GameContentProps): JSX.Element {
   const [imageErrors, setImageErrors] = useState<Record<number, boolean>>({});
   // Which pages actually loaded. Until then reserve RESERVE_VH (see above: prevents the
@@ -836,6 +838,7 @@ export default function GameContent({
                     patchFor={noPatch} patchVersion={0} peek={bundle.peek} editing={false}
                     selectedPara={null} onSelectPara={noop} onDraft={noop}
                     notes={[]} notesVisible={false} activeNote={null} onNoteClick={noop} drawingNote={false} onNoteRect={noop} highlight={null}
+                    layer={cardLayer ?? undefined}
                   />
                 ) : <>
                 {d && !pic && !imageErrors[index] && <Box aria-hidden sx={holderSx(d)} />}

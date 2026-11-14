@@ -5,7 +5,9 @@ import { createContext, useContext } from 'react';
 
 // mKbDebug: the phone sheet's keyboard numbers.
 // relSim: the lab shows its projects as released (sandbox only).
-export type LabFlag = 'mKbDebug' | 'relSim';
+// picFix: trusted+ replace a picture by hand (line menu, "text in picture" reports); open picture reports
+// show as "not ready for release" next to Publish.
+export type LabFlag = 'mKbDebug' | 'relSim' | 'picFix';
 
 export const LabContext = createContext<ReadonlySet<LabFlag>>(new Set());
 

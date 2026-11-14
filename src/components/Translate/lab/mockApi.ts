@@ -236,6 +236,7 @@ function state(s: Store): ProjectState {
     my_signed: s.mySigned,
     now: stamp(),
     image_fixes: { ...s.imageFixes },
+    pictures_open: s.comments.filter((c) => !c.resolved && (c.kind === 'minor_image' || c.kind === 'image_text')).length,
     keep: { ...s.keep },
     wish_votes: true, // the sandbox keeps wish votes whatever the site's schema has
   };
@@ -550,6 +551,8 @@ export function installLabApi(): () => void {
       need(canModerate());
       if (f.undo) delete s.imageFixes[f.target];
       else s.imageFixes[f.target] = { img: f.src, remove: f.remove, cut: f.cut, note: f.note, comment: f.comment, by: LAB_USER_NAME, at: stamp() };
+      const rep = !f.undo && f.comment ? s.comments.find((c) => c.id === f.comment) : undefined;
+      if (rep) rep.resolved = true; // the server resolves the report it answers
       return { image_fixes: { ...s.imageFixes } };
     },
     glossarySave: async (key, g) => {

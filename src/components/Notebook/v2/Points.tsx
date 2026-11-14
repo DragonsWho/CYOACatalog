@@ -186,7 +186,7 @@ function PointRow({ st, c, pend, series, toast, area, hold, soft, mark, open, on
         </Box>
         <Stack direction="row" alignItems="center" sx={{ flexShrink: 0, gap: '2px', p: '2px', borderRadius: '8px', bgcolor: 'rgba(0,0,0,.25)' }}>
           <PmBtn soft={soft} w={soft ? 30 : 32} label={`${c.name}: minus ${step}`} {...minus}>−</PmBtn>
-          <Box sx={{ width: 50, px: '2px', py: '5px', borderRadius: '6px', '&:focus-within': { bgcolor: FIELD_BG, outline: '1px solid rgba(255,255,255,.5)' } }}>
+          <Box data-nb-cur={c.id} sx={{ width: 50, px: '2px', py: '5px', borderRadius: '6px', '&:focus-within': { bgcolor: FIELD_BG, outline: '1px solid rgba(255,255,255,.5)' } }}>
             <Field area={area} {...value} inputMode="decimal" label={`${c.name || 'New points'}: what you have now`} enterHint="done" autoFocus={fresh === 'value'}
               style={{ textAlign: 'center', fontWeight: 800, fontSize: 17, color: v < 0 && !mark ? RED : c.color, fontVariantNumeric: 'tabular-nums', ...(mark && v < 0 ? negText : {}) }} />
           </Box>

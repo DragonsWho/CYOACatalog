@@ -419,6 +419,11 @@ export default function ChatView({
   // Don't touch the header until this moment — right after self-expand, the next scroll event would
   // collapse it again (endless see-saw).
   const opCalmRef = useRef(0);
+  // scrollTop we set ourselves (image-load compensation, header swap) and the last seen scrollTop.
+  // Auto-collapse reacts only to the reader scrolling DOWN: a late OP image grew the post, the
+  // compensation fired a scroll event and the just-expanded post folded back (never readable).
+  const opProgTopRef = useRef(-1);
+  const opLastTopRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(true);
   // Feed detached from the live tail (bottom dropped out of the window): don't append realtime, or
@@ -1565,6 +1570,7 @@ export default function ChatView({
         if (saved && node) {
           const current = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
           el.scrollTop += current - saved.top;
+          opProgTopRef.current = el.scrollTop;
         }
       }
       atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
@@ -1660,10 +1666,14 @@ export default function ChatView({
     // height, swap to collapsed (same on-screen height → invisible swap). Near the top it expands
     // again like the first message of the topic.
     const op = opRef.current;
-    if (op && Date.now() > opCalmRef.current) {
+    const prog = Math.abs(el.scrollTop - opProgTopRef.current) < 1;
+    const down = el.scrollTop > opLastTopRef.current;
+    opLastTopRef.current = el.scrollTop;
+    opProgTopRef.current = -1;
+    if (op && !prog && Date.now() > opCalmRef.current) {
       if (!opCollapsedRef.current) {
         const tail = op.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
-        if (tail <= OP_TAIL_MIN) collapseOpRef.current('keep');
+        if (down && tail <= OP_TAIL_MIN) collapseOpRef.current('keep');
       } else if (el.scrollTop <= 0) {
         collapseOpRef.current('open');
       }
@@ -1844,8 +1854,10 @@ export default function ChatView({
     try {
       const reactions = await reactToMessage(m.id, emoji);
       setMessages((cur) => cur.map((x) => (x.id === m.id ? { ...x, reactions } : x)));
-    } catch {
-      setError('Could not save the reaction.');
+    } catch (e) {
+      // Show the server's reason (no permission, muted) instead of a generic line.
+      const msg = (e as { response?: { message?: string } })?.response?.message;
+      setError(msg || 'Could not save the reaction.');
     }
   }, []);
 
@@ -1951,6 +1963,8 @@ export default function ChatView({
     }
     const grew = opHRef.current > prev;
     el.scrollTop = Math.max(0, el.scrollTop - (prev - opHRef.current) - (grew ? OP_UNFOLD_NUDGE : 0));
+    opProgTopRef.current = el.scrollTop;
+    opLastTopRef.current = el.scrollTop;
     if (grew) {
       atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       setAtBottom(atBottomRef.current);

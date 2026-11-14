@@ -31,7 +31,7 @@ import TouchAppIcon from '@mui/icons-material/TouchApp';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 
 import { AuthContext } from '../../pocketbase/pocketbase';
-import { PERIOD_SHORT, SORT_TIP, readSeed } from './feedParams';
+import { PERIOD_SHORT, SORT_TIP, defaultPeriod, readPeriod, readSeed } from './feedParams';
 import type { DirKey, FormatKey, PeriodKey, SortKey } from './feedParams';
 
 interface Props {
@@ -50,7 +50,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
 
   const sort = (searchParams.get('sort') as SortKey) || 'feed';
   const dir: DirKey = searchParams.get('dir') === 'asc' ? 'asc' : 'desc';
-  const period = (searchParams.get('period') as PeriodKey) || 'all';
+  const period = readPeriod(searchParams);
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
   const seed = readSeed(searchParams);
@@ -139,8 +139,11 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
               rollRandom();
               return;
             }
+            // Entering or leaving "Most liked" resets the period: it always opens on the month,
+            // all-time is a choice made each time (author's call), never carried over.
+            const resetPeriod = (next: string): Record<string, null> => (next === 'top' || sort === 'top' ? { period: null } : {});
             if (v) {
-              patchParams({ sort: v, dir: null, seed: null });
+              patchParams({ sort: v, dir: null, seed: null, ...resetPeriod(v) });
               return;
             }
             if (seed === 'random') {
@@ -148,7 +151,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
               return;
             }
             if (dir === 'desc') patchParams({ dir: 'asc' });
-            else patchParams({ sort: null, dir: null });
+            else patchParams({ sort: null, dir: null, ...resetPeriod('feed') });
           }}
           sx={orderGroupSx}
           aria-label="Order"
@@ -190,7 +193,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
         exclusive
         size="small"
         value={period}
-        onChange={(_, v: PeriodKey | null) => v && patchParams({ period: v === 'all' ? null : v })}
+        onChange={(_, v: PeriodKey | null) => v && patchParams({ period: v === defaultPeriod(searchParams) ? null : v })}
         sx={toggleGroupSx}
         aria-label="Period"
       >

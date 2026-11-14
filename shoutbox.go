@@ -34,14 +34,9 @@ const (
 	// raise without a schema change or the DB cuts silently.
 	shoutMaxLen     = 300
 	shoutMaxLenUser = 1500
-	// RETENTION IS OFF (author decision 2026-09-18). Chat history is devlog and discussion, not a log:
-	// pruning silently ate conversations nobody meant to lose, unrecoverable. History: 2026-07-13
-	// count cap (999 total) did most damage; 2026-08-03 + age; 2026-09-15 count removed, month kept;
-	// now neither. shoutPruneOld is kept alive: re-enable only DELIBERATELY — excluding pinned
-	// messages and likely per-room terms.
-	shoutRetentionEnabled = false
-	shoutKeepDays         = 30
-	shoutMuteDuration     = 24 * time.Hour
+	// NO RETENTION: chat messages and DMs are never auto-deleted (author decision 2026-09-18, code
+	// removed 2026-11-11). Pruning silently ate conversations, unrecoverable. Do not re-add.
+	shoutMuteDuration = 24 * time.Hour
 	// "Online" = pinged within ~15 min + slack. CYOA sessions last hours without a reload. The window
 	// MUST exceed the client ping interval (PRESENCE_MIN_GAP_MS in ShoutboxButton.tsx, 15 min) or live
 	// readers blink out between pings — move the pair together. 15/20 is a compromise: 30/35 cut
@@ -798,14 +793,6 @@ func registerShoutbox(app *pocketbase.PocketBase) {
 		shoutboxSystemAnnouncement(app, e.Record.GetString("title"))
 		return e.Next()
 	})
-
-	// Retention cron not registered at all (so it can't be run by hand from PB admin). See
-	// shoutRetentionEnabled.
-	if shoutRetentionEnabled {
-		app.Cron().MustAdd("shoutbox_retention", "17 4 * * *", func() {
-			shoutPruneOld(app)
-		})
-	}
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		// The feed is read via stock PB list (/api/collections/shoutbox_messages/records), which had no

@@ -99,3 +99,14 @@ export function isFreshBump(game: { bumped_at?: string; created?: string }): boo
   if (bumpedMs - createdMs <= BUMP_VS_CREATED_SLACK_MS) return false;
   return Date.now() - bumpedMs <= BUMP_FRESH_DAYS * 24 * 60 * 60 * 1000;
 }
+
+// "Updated" = the latest bump was an owner/mod "Update Bump" (game_edits.go stamps
+// game_updated_at = bumped_at), not a roulette win. A roulette bump after the update moves bumped_at
+// past game_updated_at, and the card goes back to "Bump!".
+export function isFreshUpdate(game: { bumped_at?: string; created?: string; game_updated_at?: string }): boolean {
+  if (!game.game_updated_at || !isFreshBump(game)) return false;
+  const updatedMs = new Date(game.game_updated_at).getTime();
+  const bumpedMs = new Date(game.bumped_at!).getTime();
+  if (Number.isNaN(updatedMs)) return false;
+  return bumpedMs - updatedMs <= BUMP_VS_CREATED_SLACK_MS;
+}

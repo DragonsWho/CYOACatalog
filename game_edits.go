@@ -493,8 +493,15 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 			}
 
 			now := types.NowDateTime()
-			rev, err := newRevision(app, game, c, "bump",
-				map[string]any{"bumped_at": game.GetString("bumped_at")}, note)
+			// Owner/mod bump = "the game was updated": also stamps game_updated_at so the card says
+			// "Updated" instead of "Bump!" (roulette moves bumped_at only). No-op until the field exists
+			// (PB/add_games_updated_at.py).
+			hasUpdatedAt := game.Collection().Fields.GetByName("game_updated_at") != nil
+			revChanged := map[string]any{"bumped_at": game.GetString("bumped_at")}
+			if hasUpdatedAt {
+				revChanged["game_updated_at"] = game.GetString("game_updated_at")
+			}
+			rev, err := newRevision(app, game, c, "bump", revChanged, note)
 			if err != nil {
 				return c.InternalServerError("Failed to prepare revision", err)
 			}
@@ -508,6 +515,9 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 
 			err = app.RunInTransaction(func(txApp core.App) error {
 				game.Set("bumped_at", now)
+				if hasUpdatedAt {
+					game.Set("game_updated_at", now)
+				}
 				if err := txApp.Save(game); err != nil {
 					return fmt.Errorf("save game: %w", err)
 				}

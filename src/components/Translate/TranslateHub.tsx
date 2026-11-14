@@ -23,17 +23,17 @@ import { ApiError, HomeAlert, LeaderRow, ProjectMeta, Role, trApi } from './api'
 import HomeAlerts from './HomeAlerts';
 import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } from './i18n';
 import HowItWorks from './HowItWorks';
-import ImportPanel from './ImportPanel';
 import { badgesFor, deadlineLeft, weekStart } from './progress';
 import { BADGE_ICON, DeadlineIcon, PickIcon } from './icons';
 import { DeskPathContext } from './lab/flags';
 import { useReleaseLine } from './release';
+import { RatingProps, ratingFits } from './rating';
 
-export default function TranslateHub() {
+export default function TranslateHub(rating: RatingProps) {
   const [ui, setUi] = useState<UiLang>(initialUiLang);
   return (
     <UiLangContext.Provider value={ui}>
-      <HubBody ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} />
+      <HubBody ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} {...rating} />
     </UiLangContext.Provider>
   );
 }
@@ -55,7 +55,7 @@ export function UiToggle({ ui, setUi, short }: { ui: UiLang; setUi: (l: UiLang) 
   );
 }
 
-function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
+function HubBody({ ui, setUi, filterMode, onFilterModeChange }: { ui: UiLang; setUi: (l: UiLang) => void } & RatingProps) {
   const t = useT();
   const { signedIn } = useContext(AuthContext);
   const phone = useMediaQuery((th: Theme) => th.breakpoints.down('sm'));
@@ -84,13 +84,16 @@ function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
 
   // drafts reach only coordinators (the server filters them): a tab of their own, so the first tab is
   // exactly what players see
-  const active = useMemo(() => (projects ?? []).filter((p) => p.status === 'active'), [projects]);
-  const drafts = useMemo(() => (projects ?? []).filter((p) => p.status === 'draft'), [projects]);
+  // Drafts stay unfiltered: only coordinators see them and they must see every game.
+  const rated = useMemo(() => (projects ?? []).filter((p) => p.status === 'draft' || ratingFits(p, filterMode)), [projects, filterMode]);
+  const hiddenNsfw = filterMode === 'sfw' ? (projects ?? []).filter((p) => p.status !== 'draft' && p.status !== 'archived' && !ratingFits(p, filterMode)).length : 0;
+  const active = useMemo(() => rated.filter((p) => p.status === 'active'), [rated]);
+  const drafts = useMemo(() => rated.filter((p) => p.status === 'draft'), [rated]);
   const [gamesTab, setGamesTab] = useState<'desk' | 'drafts'>('desk');
   const showDrafts = role === 'coordinator' && gamesTab === 'drafts';
   // released games get their own section – they still take fixes
-  const released = useMemo(() => (projects ?? []).filter((p) => p.status === 'published'), [projects]);
-  const done = useMemo(() => (projects ?? []).filter((p) => p.status === 'frozen'), [projects]);
+  const released = useMemo(() => rated.filter((p) => p.status === 'published'), [rated]);
+  const done = useMemo(() => rated.filter((p) => p.status === 'frozen'), [rated]);
 
   return (
     // phone: the site's main box already adds 32px on top
@@ -138,6 +141,16 @@ function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
               {active.map((p) => <ProjectCard key={p.key} p={p} />)}
             </Box>
+            {hiddenNsfw > 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+                {t(`${hiddenNsfw} adult games are hidden by the SFW filter.`, `성인 게임 ${hiddenNsfw}개가 SFW 필터로 숨겨져 있어요.`)}
+                {onFilterModeChange && (
+                  <Button size="small" onClick={() => onFilterModeChange('all')} sx={{ ml: 1, textTransform: 'none' }}>
+                    {t('Show them', '보기')}
+                  </Button>
+                )}
+              </Typography>
+            )}
             {released.length > 0 && (
               <>
                 <Typography variant="h6" sx={{ mt: 3, mb: 0.25 }}>{t('Released – still taking fixes', '공개됨 – 계속 수정 가능')}</Typography>
@@ -166,20 +179,22 @@ function HubBody({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
           </Box>
           <Stack spacing={2}>
             {role === 'coordinator' && <HomeAlerts alerts={alerts} />}
-            {(role === 'trusted' || role === 'coordinator') && (
+            {(role === 'trusted' || role === 'moderator' || role === 'coordinator') && (
               <Button variant="outlined" component={RouterLink} to={`${deskPath}/mod`} sx={{ textTransform: 'none' }}>
-                {t('Moderation: weekly report', '검수 관리: 주간 보고서')}
+                {role === 'trusted' ? t('Moderation: weekly report', '검수 관리: 주간 보고서') : t('Moderation: new games, releases, requests', '관리: 새 게임 · 공개 · 요청')}
               </Button>
             )}
             <Button variant="outlined" component={RouterLink} to={`${deskPath}/all`} sx={{ textTransform: 'none' }}>
               {t('All suggestions across games', '모든 게임의 제안')}
             </Button>
+            <Button variant="outlined" component={RouterLink} to="/translate/requests" sx={{ textTransform: 'none' }}>
+              {t('Suggest a game to translate', '번역할 게임 제안하기')}
+            </Button>
             {role === 'coordinator' && (
               <Button variant="contained" component={RouterLink} to={`${deskPath}/coord`} sx={{ textTransform: 'none' }}>{t('Coordinator page', '코디네이터 페이지')}</Button>
             )}
-            {role === 'coordinator' && <ImportPanel onImported={reloadProjects} />}
             <Leaderboard />
-            {role === 'coordinator' && <MembersPanel />}
+            {(role === 'coordinator' || role === 'moderator') && <MembersPanel />}
           </Stack>
         </Box>
       )}
@@ -325,6 +340,11 @@ function ProjectCard({ p, onChanged }: { p: ProjectMeta; onChanged?: () => void 
               {langChip}
             </Stack>
           ) : <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>{p.title}</Typography>}
+          {!!p.tags?.length && (
+            <Typography variant="caption" color="text.secondary" component="div" noWrap title={p.tags.map((x) => x.name).join(', ')}>
+              {p.tags.map((x) => x.name).join(' · ')}
+            </Typography>
+          )}
           {pr && (
             <>
               <Tooltip title={t(`Read by someone: ${pct(pr.seen1)}% · read by two: ${pct(pr.seen2)}%`, `누군가 읽음 ${pct(pr.seen1)}% · 두 명 ${pct(pr.seen2)}%`)}>

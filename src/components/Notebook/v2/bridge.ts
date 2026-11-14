@@ -11,6 +11,7 @@ export interface NbHost {
   gameTitle: string;
   open: (toast?: string) => void; // show the notebook (un-hide it, open the sheet) with a message
   jump?: (pos: Pos) => void;      // scroll the game to a place (static pages): a build card's pick → where it is
+  toast?: (text: string, undo?: () => void) => void; // a line on the notebook's bar (a card tapped on the page)
 }
 
 let host: NbHost | null = null;
@@ -22,6 +23,7 @@ export function nbRegisterHost(h: NbHost): () => void {
   ping();
   return () => { if (host === h) { host = null; ping(); } };
 }
+export const nbHost = (): NbHost | null => host;
 export function useNbHost(): NbHost | null {
   return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => host, () => null);
 }

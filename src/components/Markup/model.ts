@@ -1,0 +1,421 @@
+// Crowd markup of a static game: cards (frame, name, prices, rules), groups of cards (how many may be taken, free
+// picks, an own pool of points), the edits a player makes to them, and what the auto layer + the edits give.
+// One edit = one operation on one card or one group.
+// The rule kinds and their logic are the CYOA Brew engine's (requirements, incompatible, max_choices with the radio
+// swap, min_choices, budget, free_first, modify_cost, modify_group_limit, force_selection, scaling cost). Brew's
+// formulas were JS strings; here a rule is data only – anyone may edit it, so nothing of it is ever run as code.
+// No React, no storage.
+
+export type Px = [number, number, number, number]; // x0, y0, x1, y1 in page px
+export type Price = [number, string | null];       // delta (minus = spend), unit as the game writes it
+
+export interface MkRef { page: number; b: Px; card?: string } // a place in the game an edit or a rule points at
+
+export type CostMode = 'add' | 'mul' | 'set';
+
+// A rule has three levels, each optional above the first: the game's words → what it is about → numbers.
+export interface MkRule {
+  id: string;
+  k: string;             // RULES[].k; an unknown kind is kept and shown as text
+  t: string;
+  cards?: string[];      // the cards it is about
+  need?: number;         // requires: how many of `cards` (absent = any one, 0 = all of them)
+  g?: string;            // a group it is about, instead of cards
+  n?: number;            // a price change (in what the player pays: −2 = two cheaper), a count, an amount of points
+  mode?: CostMode;       // how n changes a price: added (default), multiplied by, or becomes the price
+  unit?: string | null;
+  ref?: MkRef;
+}
+
+export type MkField = 'box' | 'name' | 'cost' | 'takes' | 'rules' | 'group';
+
+export interface MkCard {
+  id: string;
+  page: number;
+  b: Px;
+  n: string;
+  c: Price[];
+  takes: number;          // 1 = once, N = up to N times, 0 = any number
+  rules: MkRule[];
+  hints: string[];
+  nb?: Px;                // the name's line
+  gs: string[];           // its groups: none, one, seldom several (a group is a tag on the card)
+  from: 'auto' | 'mine';
+  edited: MkField[];      // what my layer changed
+  gone: boolean;          // "not a card" in my layer
+  shared?: boolean;       // changed by the shared (accepted) patch
+}
+
+// A group is a list of cards, not a zone: the auto layer makes one per heading, people regroup by tapping cards.
+export interface MkGroup {
+  id: string;
+  page: number;           // where its heading stands (a hand-made one: where it was made)
+  n: string;
+  b: Px | null;           // the heading's box, when it came from one
+  max: number;            // how many of its cards may be taken: 0 = any number, 1 = one of them (a new pick replaces the old)
+  min: number;            // at least this many (0 = may be skipped)
+  free: number;           // the first N picks cost nothing
+  pool: { n: number; unit: string | null } | null; // its own points: its cards are paid from here first
+  by: 'takes' | 'cards';  // what the limit counts: every take (a ×2 card fills two places) or a card once
+  t: string;              // the game's words: "Pick up to 8"
+  cards: string[];        // derived: its cards in reading order
+  col: string;            // derived: its colour on the page
+  from: 'auto' | 'mine';
+  edited: boolean;
+  gone: boolean;          // "not a group": its cards stand alone
+  shared?: boolean;       // changed by the shared (accepted) patch
+}
+export type GroupRule = Pick<MkGroup, 'n' | 'max' | 'min' | 'free' | 'pool' | 'by' | 't'>;
+
+interface OpBase {
+  id: string; at: number;
+  card: string;          // '' for an operation on a group
+  page: number;
+  why: string;           // the reason: a quick pick or the player's words
+  ref?: MkRef;
+  share: boolean;        // suggested to everyone (else only mine)
+  batch?: string;        // operations of one action (a group made of five cards) – one line in the list of edits
+}
+export type MkOp = OpBase & (
+  | { op: 'box'; b: Px }
+  | { op: 'name'; n: string }
+  | { op: 'cost'; c: Price[] }
+  | { op: 'takes'; takes: number }
+  | { op: 'rule'; rule: MkRule }          // add, or replace the rule with this id
+  | { op: 'unrule'; rid: string }
+  | { op: 'add'; b: Px; n: string; c: Price[] }
+  | { op: 'del' }
+  | { op: 'undel' }
+  | { op: 'group'; g: string; on: boolean } // the card joins the group / leaves it
+  | ({ op: 'sec'; g: string } & GroupRule) // a group: a new one, or its name and rule
+  | { op: 'unsec'; g: string }            // not a group
+  | { op: 'ask'; text: string }           // in words, for a moderator or an agent to turn into a rule
+  | { op: 'mech'; text: string }          // "the game needs a mechanic the list lacks" – goes to the site's author
+);
+// Omit over the union's members (a plain Omit would collapse it)
+export type NewOp = MkOp extends infer T ? (T extends MkOp ? Omit<T, 'id' | 'at'> : never) : never;
+
+export type About = 'cards' | 'group' | 'points';
+export interface RuleDef {
+  k: string; label: string; hint: string;
+  common: boolean;         // on the sheet; the rest sit in a "More" menu
+  about: About[];          // what it can point at; none = words only
+  need?: boolean;          // cards: one of / all / N of
+  num?: 'cost' | 'count';  // a price change (mode, number, unit) or a plain number
+  old?: boolean;           // written by the auto layer or older edits; shown, not offered (it lives on the group now)
+}
+export const RULES: RuleDef[] = [
+  { k: 'requires', label: 'Requires', hint: 'needs other cards, picks from a group, or points', common: true, about: ['cards', 'group', 'points'], need: true },
+  { k: 'excludes', label: 'Not with', hint: 'cannot go together with these cards or with a group', common: true, about: ['cards', 'group'] },
+  { k: 'cost_mod', label: 'Discount', hint: 'its price changes when these are taken', common: true, about: ['cards', 'group'], num: 'cost' },
+  { k: 'cost_give', label: 'Changes prices', hint: 'taking it changes the price of other cards', common: false, about: ['cards', 'group'], num: 'cost' },
+  { k: 'limit_mod', label: 'Changes a limit', hint: 'taking it gives a group more or fewer picks', common: false, about: ['group'], num: 'count' },
+  { k: 'force', label: 'Takes another card', hint: 'taking it takes these cards too', common: false, about: ['cards'] },
+  { k: 'scale', label: 'Price grows', hint: 'every next take costs this much more', common: false, about: [], num: 'cost' },
+  { k: 'grants', label: 'Gives points', hint: 'words only – what it gives goes into the price as “+ gives”', common: false, about: [] },
+  { k: 'roll', label: 'Dice roll', hint: 'the outcome is rolled – words only', common: false, about: [] },
+  { k: 'note', label: 'Just a note', hint: 'words only – shown as a hint', common: false, about: [] },
+  { k: 'limit', label: 'Limit', hint: 'words – the number is set on the card’s group', common: false, about: [], old: true },
+  { k: 'free_first', label: 'First N free', hint: 'words – set on the card’s group', common: false, about: [], old: true },
+  { k: 'budget', label: 'Own budget', hint: 'words – set on the card’s group', common: false, about: [], old: true },
+];
+export const ruleDef = (k: string): RuleDef => RULES.find((r) => r.k === k) ?? { k, label: k, hint: '', common: false, about: [] };
+
+// one tap instead of typing why
+export const REASONS = {
+  name: ['Read wrong', 'Not the name'],
+  cost: ['Read wrong', 'Price is elsewhere on the card', 'Free'],
+  box: ['Frame is off'],
+  takes: ['Says so on the card'],
+  rule: ['Says so on the card', 'Says so elsewhere'],
+  group: ['Wrong group'],
+  sec: ['Says so in the heading', 'Says so in the text', 'Grouped wrong'],
+  del: ['Not a choice', 'Duplicate', 'Just text'],
+  add: ['Missing card'],
+} as const;
+
+let seq = 0;
+export const mkId = (): string => `${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export const samePx = (a: Px, b: Px) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+export const samePrice = (a: Price[], b: Price[]) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && (p[1] ?? '') === (b[i][1] ?? ''));
+const unitKey = (u: string | null | undefined) => (u ?? '').trim().toLowerCase();
+
+// the group a place on a page stands in: the nearest heading above it (this page, else the last one before)
+export function groupAt(groups: Iterable<MkGroup>, page: number, y: number): string | null {
+  let best: MkGroup | null = null;
+  for (const g of groups) {
+    if (!g.b || g.gone) continue;
+    if (g.page > page || (g.page === page && g.b[1] > y)) continue;
+    if (!best || g.page > best.page || (g.page === best.page && g.b[1] > best.b![1])) best = g;
+  }
+  return best?.id ?? null;
+}
+
+export const GROUP_COLORS = ['#4fc3f7', '#ffb74d', '#ba68c8', '#81c784', '#f06292', '#fff176', '#4db6ac', '#ff8a65', '#9575cd', '#aed581'];
+
+// the auto layer with a player's operations on top (in order, later wins)
+export function applyOps(auto: MkCard[], autoGroups: MkGroup[], ops: MkOp[]): { cards: MkCard[]; groups: MkGroup[] } {
+  const out = new Map<string, MkCard>();
+  // the base keeps its own "gone": a base folded from auto + shared patch may already hide a card or a group
+  for (const c of auto) out.set(c.id, { ...c, rules: [...c.rules], gs: [...c.gs], edited: [] });
+  const gs = new Map<string, MkGroup>();
+  for (const g of autoGroups) gs.set(g.id, { ...g, cards: [], edited: false });
+  const mark = (c: MkCard, f: MkField) => { if (!c.edited.includes(f)) c.edited.push(f); };
+  for (const o of ops) {
+    if (o.op === 'sec') {
+      const rule: GroupRule = { n: o.n, max: o.max, min: o.min, free: o.free, pool: o.pool, by: o.by, t: o.t };
+      const g = gs.get(o.g);
+      if (g) Object.assign(g, rule, { edited: true, gone: false });
+      else gs.set(o.g, { id: o.g, page: o.page, b: null, ...rule, cards: [], col: '', from: 'mine', edited: false, gone: false });
+      continue;
+    }
+    if (o.op === 'unsec') { const g = gs.get(o.g); if (g) g.gone = true; continue; }
+    if (o.op === 'add') {
+      const g = groupAt(gs.values(), o.page, o.b[1]);
+      out.set(o.card, { id: o.card, page: o.page, b: o.b, n: o.n, c: o.c, takes: 1, rules: [], hints: [], gs: g ? [g] : [], from: 'mine', edited: [], gone: false });
+      continue;
+    }
+    const c = out.get(o.card);
+    if (!c) continue;
+    switch (o.op) {
+      case 'box': c.b = o.b; mark(c, 'box'); break;
+      case 'name': c.n = o.n; mark(c, 'name'); break;
+      case 'cost': c.c = o.c; mark(c, 'cost'); break;
+      case 'takes': c.takes = o.takes; mark(c, 'takes'); break;
+      case 'rule': {
+        const i = c.rules.findIndex((r) => r.id === o.rule.id);
+        if (i >= 0) c.rules[i] = o.rule; else c.rules.push(o.rule);
+        mark(c, 'rules');
+        break;
+      }
+      case 'unrule': c.rules = c.rules.filter((r) => r.id !== o.rid); mark(c, 'rules'); break;
+      case 'group': c.gs = o.on ? [...c.gs.filter((x) => x !== o.g), o.g] : c.gs.filter((x) => x !== o.g); mark(c, 'group'); break;
+      case 'del': c.gone = true; break;
+      case 'undel': c.gone = false; break;
+      default: break; // ask / mech: words for people, the card itself is unchanged
+    }
+  }
+  const cards = [...out.values()];
+  const order = [...cards].sort((a, b) => a.page - b.page || (Math.abs(a.b[1] - b.b[1]) > 24 ? a.b[1] - b.b[1] : a.b[0] - b.b[0]));
+  for (const c of order) {
+    c.gs = c.gs.filter((id) => { const g = gs.get(id); return !!g && !g.gone; });
+    if (!c.gone) for (const id of c.gs) gs.get(id)!.cards.push(c.id);
+  }
+  const groups = [...gs.values()];
+  groups.forEach((g, i) => { g.col = GROUP_COLORS[i % GROUP_COLORS.length]; });
+  return { cards, groups };
+}
+
+// ---------------------------------------------------------------- what the build says about the cards
+
+interface Give { by: string; mode: CostMode; n: number; unit: string | null }
+
+// everything the rules look at, counted once per change of the build or of the markup
+export interface MkCtx {
+  byId: ReadonlyMap<string, MkCard>;
+  groups: ReadonlyMap<string, MkGroup>;                 // the live ones
+  times: ReadonlyMap<string, number>;                   // card → its takes in the build
+  cur: ReadonlyMap<string, number>;                     // unit (lower case; '' = the main one) → points left
+  inGroup: ReadonlyMap<string, number>;                 // group → takes of its cards
+  spent: ReadonlyMap<string, Map<string, number>>;      // group → unit → what its taken cards cost
+  max: ReadonlyMap<string, number>;                     // group → its limit with the taken cards' changes
+  gives: ReadonlyMap<string, Give[]>;                   // card id or 'g:<group>' → price changes from taken cards
+}
+
+// what k takes of one card count for in its group
+const countIn = (g: MkGroup, k: number) => (g.by === 'cards' ? Math.min(1, k) : k);
+
+export function mkCtx(cards: MkCard[], groups: MkGroup[], times: ReadonlyMap<string, number>, cur: ReadonlyMap<string, number>): MkCtx {
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const gs = new Map(groups.filter((g) => !g.gone).map((g) => [g.id, g]));
+  const inGroup = new Map<string, number>();
+  const spent = new Map<string, Map<string, number>>();
+  const max = new Map<string, number>();
+  const gives = new Map<string, Give[]>();
+  for (const g of gs.values()) max.set(g.id, g.max);
+  for (const [id, k] of times) {
+    const c = byId.get(id);
+    if (!c || c.gone || k <= 0) continue;
+    for (const id of c.gs) {
+      const g = gs.get(id);
+      if (!g) continue;
+      inGroup.set(id, (inGroup.get(id) ?? 0) + countIn(g, k));
+      const m = spent.get(id) ?? new Map<string, number>();
+      spent.set(id, m);
+      for (const [d, u] of c.c) if (d < 0) m.set(unitKey(u), (m.get(unitKey(u)) ?? 0) - d * k);
+    }
+    for (const r of c.rules) {
+      // a group without a limit stays without one
+      if (r.k === 'limit_mod' && r.g && r.n && max.get(r.g)) max.set(r.g, Math.max(1, max.get(r.g)! + r.n * k));
+      if (r.k === 'cost_give' && r.n != null) {
+        const give: Give = { by: c.id, mode: r.mode ?? 'add', n: r.n, unit: r.unit ?? null };
+        for (const key of r.g ? [`g:${r.g}`] : r.cards ?? []) gives.set(key, [...(gives.get(key) ?? []), give]);
+      }
+    }
+  }
+  return { byId, groups: gs, times, cur, inGroup, spent, max, gives };
+}
+
+export type RuleState = 'ok' | 'unmet' | 'clash';
+export interface GrpView { g: MkGroup; taken: number; max: number; full: boolean; over: boolean }
+export interface CardView {
+  state: RuleState;
+  why: string[];          // what is unmet / what it clashes with
+  hard: boolean;          // more stands in the way than a full "one of" group (that one a new pick simply replaces)
+  price: Price[];         // the price of a take: discounts, free picks, the group's pool
+  mods: string[];         // "−2 Staff"
+  grps: GrpView[];        // its groups
+}
+
+const modText = (mode: CostMode, n: number) => (mode === 'mul' ? `×${n}` : mode === 'set' ? `=${n}` : `${n > 0 ? '+' : '−'}${Math.abs(n)}`);
+// n is in what the player pays; a price is a delta (minus = spend), hence the signs. A discount never turns a cost into a gain.
+function modPrice(price: Price[], unit: string | null | undefined, mode: CostMode, n: number) {
+  const at = Math.max(0, price.findIndex((p) => !unit || unitKey(p[1]) === unitKey(unit)));
+  const p = price[at];
+  if (!p) { if (mode !== 'mul') price.push([-n, unit ?? null]); return; }
+  const d = p[0];
+  price[at] = [mode === 'mul' ? Math.round(d * n) : mode === 'set' ? -Math.abs(n) : d < 0 ? Math.min(0, d - n) : d - n, p[1]];
+}
+
+// What the build says about this card. Only rules that point at something can tell; the rest stay hints.
+// x = the whole build: requirements, limits and discounts look at all of it, whatever the order of taking.
+// before = the takes made earlier than the one being priced: free picks, a group's pool and a growing price go by
+// the order (the first picks are the free ones). Absent = the next take, after everything in the build.
+export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
+  const why: string[] = [];
+  let state: RuleState = 'ok';
+  let hard = false;
+  const price: Price[] = card.c.map((p) => [p[0], p[1]]);
+  const mods: string[] = [];
+  const name = (i: string) => x.byId.get(i)?.n || '?';
+  const names = (ids: string[]) => ids.map(name).join(', ');
+  const gname = (g: string) => `“${x.groups.get(g)?.n || 'group'}”`;
+  const has = (i: string) => (x.times.get(i) ?? 0) > 0;
+  const mine = x.times.get(card.id) ?? 0;
+  const earlier = before.times.get(card.id) ?? 0;
+  const unmet = (w: string, soft = false) => { if (state === 'ok') state = 'unmet'; if (!soft) hard = true; why.push(w); };
+  const clash = (w: string) => { state = 'clash'; hard = true; why.push(w); };
+  const mod = (mode: CostMode, n: number, unit: string | null | undefined, by: string) => { modPrice(price, unit, mode, n); mods.push(`${modText(mode, n)} ${by}`); };
+
+  for (const r of card.rules) {
+    const ids = (r.cards ?? []).filter((i) => i !== card.id && x.byId.has(i) && !x.byId.get(i)!.gone);
+    const got = ids.filter(has);
+    const grp = r.g ? x.groups.get(r.g) : undefined;
+    const inG = grp ? (x.inGroup.get(grp.id) ?? 0) - (card.gs.includes(grp.id) ? countIn(grp, mine) : 0) : 0; // the other cards' takes there
+    if (r.k === 'requires') {
+      if (ids.length) {
+        const want = r.need == null ? 1 : r.need === 0 ? ids.length : Math.min(r.need, ids.length);
+        if (got.length < want) unmet(`Requires ${ids.length === 1 ? '' : want === ids.length ? 'all of ' : `${want === 1 ? 'one' : want} of `}${names(ids)}`);
+      } else if (grp) {
+        if (inG < (r.n ?? 1)) unmet(`Requires ${r.n ?? 1} from ${gname(grp.id)}`);
+      } else if (r.n != null) {
+        const v = x.cur.get(unitKey(r.unit));
+        if (v != null && v < r.n) unmet(`Requires ${r.n} ${r.unit || 'points'}`);
+      }
+    } else if (r.k === 'excludes') {
+      if (got.length) clash(`Not with ${names(got)}`);
+      else if (grp && inG > 0) clash(`Not with ${gname(grp.id)}`);
+    } else if (r.k === 'cost_mod' && r.n != null) {
+      if (ids.length ? got.length > 0 : !!grp && inG > 0) mod(r.mode ?? 'add', r.n, r.unit, ids.length ? names(got) : gname(grp!.id));
+    } else if (r.k === 'scale' && r.n && earlier) {
+      mod('add', r.n * earlier, r.unit, `take ${earlier + 1}`);
+    }
+  }
+  // the other side: taken cards that exclude this one, or change its price
+  for (const [id, k] of x.times) {
+    const t = k > 0 ? x.byId.get(id) : undefined;
+    if (!t || t.id === card.id) continue;
+    if (t.rules.some((r) => r.k === 'excludes' && (r.cards?.includes(card.id) || (!!r.g && card.gs.includes(r.g))))) clash(`${t.n} is not with this`);
+  }
+  for (const gv of [...(x.gives.get(card.id) ?? []), ...card.gs.flatMap((g) => x.gives.get(`g:${g}`) ?? [])]) if (gv.by !== card.id) mod(gv.mode, gv.n, gv.unit, name(gv.by));
+
+  // its groups: the limit, then what the take costs there
+  const grps: GrpView[] = [];
+  const again = !mine || card.takes !== 1; // one more take of it is possible at all
+  for (const id of card.gs) {
+    const g = x.groups.get(id);
+    if (!g) continue;
+    const n = x.inGroup.get(id) ?? 0;
+    const max = x.max.get(id) ?? 0;
+    const gv: GrpView = { g, taken: n, max, full: max > 0 && n >= max, over: max > 0 && n > max };
+    grps.push(gv);
+    const step = g.by === 'cards' && mine ? 0 : 1; // what one more take of this card adds to the group
+    if (gv.over && mine) clash(`${gname(id)}: ${n} taken, the limit is ${max}`);
+    else if (again && max > 0 && n + step > max) {
+      if (max === 1 && !mine) unmet(`Only one of ${gname(id)} – ${names(g.cards.filter(has))} is taken`, true);
+      else unmet(`${gname(id)}: ${n} of ${max} taken`);
+    }
+    const was = before.inGroup.get(id) ?? 0;
+    if (g.free > 0 && was < g.free) {
+      if (price.some((p) => p[0] < 0)) mods.push(`free pick ${was + 1} of ${g.free}`);
+      price.forEach((p, i) => { if (p[0] < 0) price[i] = [0, p[1]]; });
+    } else if (g.pool && g.pool.n > 0) {
+      const key = unitKey(g.pool.unit);
+      const left = g.pool.n - (before.spent.get(id)?.get(key) ?? 0);
+      const at = price.findIndex((p) => p[0] < 0 && unitKey(p[1]) === key);
+      if (left > 0 && at >= 0) {
+        const cover = Math.min(left, -price[at][0]);
+        price[at] = [price[at][0] + cover, price[at][1]];
+        mods.push(`−${cover} from the pool of ${gname(id)}`);
+      }
+    }
+  }
+  return { state, why, hard, price: price.filter((p) => p[0] !== 0), mods, grps };
+}
+
+// ---------------------------------------------------------------- words
+
+export const priceText = (c: Price[]): string => (c.length ? c.map(([d, u]) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}${u ? ` ${u}` : ''}`).join(' ') : 'free');
+
+// a group's rule in a few words: "one of them", "up to 3, at least 1", "any number · first 2 free"
+export function pickText(g: Pick<MkGroup, 'max' | 'min' | 'free' | 'pool' | 'by'>, max = g.max): string {
+  const parts = [max === 1 ? (g.min >= 1 ? 'exactly one' : 'one of them') : max ? (g.min === max ? `exactly ${max}` : `up to ${max}`) : 'any number'];
+  if (g.min > 0 && g.min !== max) parts[0] += `, at least ${g.min}`;
+  if (g.free > 0) parts.push(`first ${g.free} free`);
+  if (g.pool && g.pool.n > 0) parts.push(`own ${g.pool.n}${g.pool.unit ? ` ${g.pool.unit}` : ' points'}`);
+  if (g.by === 'cards') parts.push('a repeat counts once');
+  return parts.join(' · ');
+}
+
+// a rule as one line; cn / gn give a card's and a group's name
+export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string) => string): string {
+  const ids = r.cards ?? [];
+  const what = ids.length ? ids.map(cn).join(', ') : r.g ? `“${gn(r.g)}”` : '';
+  const num = r.n == null ? '' : modText(r.mode ?? 'add', r.n);
+  const u = r.unit ? ` ${r.unit}` : '';
+  if (r.k === 'requires') {
+    if (ids.length) return `Requires ${ids.length === 1 ? '' : r.need === 0 ? 'all of ' : r.need && r.need > 1 ? `${r.need} of ` : 'one of '}${what}`;
+    if (r.g) return `Requires ${r.n ?? 1} from ${what}`;
+    if (r.n != null) return `Requires ${r.n}${u || ' points'}`;
+  }
+  if (r.k === 'excludes' && what) return `Not with ${what}`;
+  if (r.k === 'cost_mod' && r.n != null) return `${num}${u}${what ? ` with ${what}` : ''}`;
+  if (r.k === 'cost_give' && r.n != null && what) return `${what}: ${num}${u}`;
+  if (r.k === 'limit_mod' && r.n != null && r.g) return `${what}: ${num} picks`;
+  if (r.k === 'force' && what) return `Takes ${what}`;
+  if (r.k === 'scale' && r.n != null) return `Each next take ${num}${u}`;
+  return `${ruleDef(r.k).label}${r.t ? `: ${r.t}` : ''}`;
+}
+// does the rule point at something (else it is words: a hint only)
+export const ruleLinked = (r: MkRule): boolean => !!r.cards?.length || !!r.g || (r.n != null && (r.k === 'requires' || r.k === 'scale'));
+
+export function opText(o: MkOp): string {
+  switch (o.op) {
+    case 'box': return 'frame moved';
+    case 'name': return `name → “${o.n}”`;
+    case 'cost': return `price → ${priceText(o.c)}`;
+    case 'takes': return o.takes === 1 ? 'once only' : o.takes ? `up to ×${o.takes}` : 'any number of times';
+    case 'rule': return `rule: ${ruleDef(o.rule.k).label}${o.rule.t ? ` – ${o.rule.t}` : ''}`;
+    case 'unrule': return 'rule removed';
+    case 'add': return `new card “${o.n || 'unnamed'}”`;
+    case 'del': return 'not a card';
+    case 'undel': return 'card restored';
+    case 'group': return o.on ? 'added to a group' : 'out of a group';
+    case 'sec': return pickText(o);
+    case 'unsec': return 'not a group';
+    case 'ask': return `in words: ${o.text}`;
+    case 'mech': return `new mechanic asked: ${o.text}`;
+    default: return '';
+  }
+}

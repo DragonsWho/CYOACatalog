@@ -1,0 +1,197 @@
+// A card tapped on the page → the same pick the notebook's line makes (src: 'tap'), and back: what the open build
+// holds of the page's cards. The notebook stays the judge: every such line can be edited or removed there.
+
+import { Cost, Cur, autoShort, nameForUnit, resolveUnit } from '../Notebook/v2/format';
+import { Line, NewEv, State, activeRun, addCurrency, addPick, derive, dropIds, ensureRun, livePicks, push, snapshot } from '../Notebook/v2/store';
+import { nbHost } from '../Notebook/v2/bridge';
+import { PointDelta, floatPoints } from './floats';
+import { CardView, MkCard, Price, mkCtx, priceText, viewCard } from './model';
+import { Taken, mkState, secOf } from './store';
+
+const GREEN = '#81c784';
+
+export function stateOf(game: string): State | null {
+  const d = snapshot();
+  const run = activeRun(d, game);
+  return run ? derive(d, run) : null;
+}
+
+// card id → its takes in the open build
+export function takenOf(st: State | null): Map<string, Taken> {
+  const out = new Map<string, Taken>();
+  if (!st) return out;
+  for (const g of st.groups) for (const l of g.lines) {
+    const key = l.card?.key;
+    if (!key || l.note || l.roll || l.adjust) continue;
+    const color = st.curs.find((c) => c.id === l.costs[0]?.cur)?.color ?? GREEN;
+    const was = out.get(key);
+    out.set(key, was ? { times: was.times + l.times, ids: [...was.ids, ...l.ids], color: was.color } : { times: l.times, ids: [...l.ids], color });
+  }
+  return out;
+}
+
+// the build's points by unit, as the rules ask for them: every name of a currency, '' = the main one
+export function cursOf(st: State | null): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const c of st?.curs ?? []) {
+    if (!out.size) out.set('', c.value);
+    for (const k of [c.name, ...c.short]) if (k && !out.has(k.toLowerCase())) out.set(k.toLowerCase(), c.value);
+  }
+  return out;
+}
+
+// a price as the game writes it → the build's currencies; a unit the build lacks becomes a currency (start 0) –
+// or, with make off, there is no answer (null)
+function costsFor(run: string, price: Price[], make = true): Cost[] | null {
+  const out: Cost[] = [];
+  for (const [delta, unit] of price) {
+    if (!delta) continue;
+    const st = derive(snapshot(), run);
+    const curs: Cur[] = st?.curs ?? [];
+    let ids = unit ? resolveUnit(curs, unit) : curs.length ? [curs[0].id] : [];
+    if (!ids.length) {
+      if (!make) return null;
+      const name = unit ? nameForUnit(unit) : 'Points';
+      const short = unit && unit.length <= 3 ? unit.toLowerCase() : autoShort(name, curs);
+      ids = [curs.find((c) => c.name.toLowerCase() === name.toLowerCase())?.id ?? addCurrency(run, st, name, short, 0)];
+    }
+    const same = out.find((c) => c.cur === ids[0]);
+    if (same) same.delta += delta; else out.push({ cur: ids[0], delta });
+  }
+  return out;
+}
+
+// is the build's list on screen (the notebook's window or its sheet, open on the build)
+function listShown(): boolean {
+  const r = document.querySelector('[data-nb-build]')?.getBoundingClientRect();
+  return !!r && r.height > 40 && r.width > 0 && r.bottom > 0 && r.top < window.innerHeight;
+}
+// How an action reports. The numbers over the points – where the player asked for them: by default while the list
+// is out of sight (the phone's bar, a folded window); with the list on screen its new line says it all. No numbers
+// and no list in sight – a line on the notebook's bar with Undo.
+function report(o: TapOpts, before: State | null, game: string, text: string, undo: () => void) {
+  const shown = listShown();
+  const { flBar, flOpen } = mkState().prefs;
+  if (o.floats && (shown ? flOpen : flBar)) showDiff(before, game, o.at);
+  else if (!shown) nbHost()?.toast?.(text, undo);
+}
+
+// what an action did to the points, as floats over them
+function showDiff(before: State | null, game: string, at?: { x: number; y: number }) {
+  const was = new Map((before?.curs ?? []).map((c) => [c.id, c.value]));
+  const out: PointDelta[] = [];
+  for (const c of stateOf(game)?.curs ?? []) {
+    const d = c.value - (was.get(c.id) ?? c.start);
+    if (d) out.push({ cur: c.id, delta: d, unit: c.short[0] ?? c.name });
+  }
+  floatPoints(out, at);
+}
+
+// floats: the numbers over the points may say what happened (see report)
+// swap: the card is one of a "pick one" group and another of them is in the build – that one goes back (Brew's radio)
+export interface TapOpts { at?: { x: number; y: number }; floats?: boolean; swap?: boolean }
+
+function addLine(run: string, card: MkCard, view: CardView): string[] {
+  const p = mkState().manifest?.pages[card.page];
+  if (!p) return [];
+  const box: [number, number, number, number] = [card.b[0] / p.w, card.b[1] / p.h, card.b[2] / p.w, card.b[3] / p.h];
+  return addPick(run, {
+    label: card.n, costs: costsFor(run, view.price) ?? [], times: 1, memo: view.mods.join(', '), sec: secOf(card), src: 'tap',
+    pos: { page: card.page, y: Math.round(box[1] * 1000) / 1000 }, card: { key: card.id, page: card.page, box },
+  });
+}
+
+export function takeCard(game: string, card: MkCard, view: CardView, o: TapOpts = {}): string[] {
+  const mk = mkState();
+  if (!mk.manifest?.pages[card.page]) return [];
+  const before = stateOf(game);
+  const run = ensureRun(game);
+  let v = view;
+  let back: string[] = [];
+  const out = o.swap ? [...new Set(view.grps.filter((x) => x.max === 1 && x.full).flatMap((x) => x.g.cards))].filter((i) => i !== card.id && mk.taken.has(i)) : [];
+  if (out.length) {
+    back = dropIds(run, out.flatMap((i) => mk.taken.get(i)!.ids));
+    const times = new Map(mk.ctx.times);
+    out.forEach((i) => times.delete(i));
+    v = viewCard(card, mkCtx(mk.cards, mk.groups, times, mk.cur)); // its price without the one that left
+  }
+  const ids = addLine(run, card, v);
+  // "takes another card" (Brew's force_selection): those come along
+  for (const r of card.rules) {
+    if (r.k !== 'force') continue;
+    for (const i of r.cards ?? []) {
+      const c = mk.byId.get(i);
+      if (c && !c.gone && c.id !== card.id && !mk.taken.has(i)) ids.push(...addLine(run, c, viewCard(c, mk.ctx)));
+    }
+  }
+  report(o, before, game, `✓ ${card.n} ${priceText(v.price)}`, () => dropIds(run, [...ids, ...back]));
+  try { navigator.vibrate?.(8); } catch { /* no haptics */ }
+  return ids;
+}
+
+// all = the card leaves the build (a second tap); otherwise its last take goes (a ×3 card loses one)
+export function dropTake(game: string, card: MkCard, t: Taken, o: TapOpts & { all?: boolean } = {}) {
+  const before = stateOf(game);
+  const run = ensureRun(game);
+  const ids = o.all ? t.ids : t.ids.slice(-1);
+  if (!ids.length) return;
+  const made = dropIds(run, ids);
+  report(o, before, game, `Removed ${card.n}`, () => dropIds(run, made));
+}
+
+// The build's tapped lines priced again by the markup and the build as they are now: a discount that came with a
+// later card, a fixed price, a regrouped card, a free pick that moved up when an earlier one left. Only what a tap
+// priced and the player has not touched by hand; typed lines and hand-edited ones stay as they are. Takes are
+// priced in their order (the first picks of a group are the free ones). Returns the number of lines changed.
+let streak = 0;
+export function reprice(game: string, o: TapOpts = {}): number {
+  const mk = mkState();
+  const d = snapshot();
+  const run = activeRun(d, game);
+  if (!run || !mk.ready || mk.game !== game) return 0;
+  const before = derive(d, run);
+  const seen = new Map<string, number>();
+  const evs: NewEv[] = [];
+  const same = (a: Cost[], b: Cost[]) => a.length === b.length && a.every((c) => b.some((x) => x.cur === c.cur && x.delta === c.delta));
+  for (const { pick, hand } of livePicks(d, run)) {
+    const card = pick.card ? mk.byId.get(pick.card.key) : undefined;
+    if (!card || card.gone) continue;
+    if (pick.src === 'tap' && !hand) {
+      const v = viewCard(card, mk.ctx, mkCtx(mk.cards, mk.groups, seen, mk.cur));
+      const costs = costsFor(run, v.price, false); // a unit the build has no currency for: leave the line alone
+      const memo = v.mods.join(', ');
+      if (costs && (!same(costs, pick.costs) || memo !== (pick.memo ?? ''))) evs.push({ k: 'edit', target: pick.id, costs, memo, x: { auto: 1 } });
+    }
+    seen.set(card.id, (seen.get(card.id) ?? 0) + 1);
+  }
+  if (!evs.length) { streak = 0; return 0; }
+  if (++streak > 3) return 0; // prices that never settle would be a loop: stop until they do
+  push(run, ...evs);
+  if (o.floats && (listShown() ? mk.prefs.flOpen : mk.prefs.flBar)) showDiff(before, game, o.at);
+  return evs.length;
+}
+
+export function lineOf(st: State | null, cardId: string): Line | null {
+  if (!st) return null;
+  for (const g of st.groups) for (const l of g.lines) if (l.card?.key === cardId) return l;
+  return null;
+}
+
+// the build's costs back into the game's words, to offer them as the card's price
+export function priceOf(st: State, costs: Cost[]): Price[] {
+  return costs.map((c): Price => {
+    const cur = st.curs.find((x) => x.id === c.cur);
+    return [c.delta, cur ? (cur.short[0] ?? cur.name.toLowerCase()) : null];
+  });
+}
+export function sameCosts(st: State, a: Cost[], card: Price[]): boolean {
+  const want = new Map<string, number>();
+  for (const [d, u] of card) {
+    if (!d) continue;
+    const ids = u ? resolveUnit(st.curs, u) : st.curs.length ? [st.curs[0].id] : [];
+    if (!ids.length) return false;
+    want.set(ids[0], (want.get(ids[0]) ?? 0) + d);
+  }
+  const have = a.filter((c) => c.delta);
+  return have.length === want.size && have.every((c) => want.get(c.cur) === c.delta);
+}

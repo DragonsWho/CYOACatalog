@@ -209,7 +209,7 @@ func registerTrCreditsRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 	}))
 	// Where the row goes: after a row id, or "" = the end of the game (coordinator).
 	g.POST("/admin/projects/{key}/credits", wrap(true, func(e *core.RequestEvent, role string) error {
-		if role != trRoleCoordinator {
+		if !trIsMod(role) {
 			return trErr(e, http.StatusForbidden, "coordinators only")
 		}
 		p, err := c.project(e.Request.PathValue("key"))
@@ -227,6 +227,11 @@ func registerTrCreditsRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		if err := trDecode(e, 2048, &req); err != nil {
 			return trErr(e, http.StatusBadRequest, "bad json")
 		}
+		// moderators fill in the original creator; where the row stands stays with the coordinator
+		if role == trRoleModerator && (req.After != nil || req.Announced != nil) {
+			return trErr(e, http.StatusForbidden, "moderators set the original creator only")
+		}
+		before := set
 		if req.After != nil {
 			if *req.After != "" && !trRowIDRe.MatchString(*req.After) {
 				return trErr(e, http.StatusBadRequest, "after: a row id or empty")
@@ -257,6 +262,7 @@ func registerTrCreditsRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		if err := c.store.put(p.key()+"/credits.json", data); err != nil {
 			return trErr(e, http.StatusInternalServerError, "store failed")
 		}
+		trLog(c.app, e, trActCredits, p.key(), before, set, true, "")
 		return e.JSON(http.StatusOK, c.creditsRow(p))
 	}))
 }

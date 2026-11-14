@@ -519,6 +519,9 @@ func registerTrCoordRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		if c.reportBusy() {
 			return trErr(e, http.StatusConflict, "a report is already being written")
 		}
+		if role == trRoleModerator && trQuotaLeft(app, e, role, trActReport) == 0 {
+			return trQuotaErr(e, trActReport)
+		}
 		if idx := c.reportIndex(); len(idx) > 0 && role != trRoleCoordinator {
 			if at, err := time.Parse(trPBTime, idx[len(idx)-1].At); err == nil && time.Since(at) < trReportMinGap {
 				return trErr(e, http.StatusTooManyRequests, "the last report is fresh – add a note and ask again in half an hour")
@@ -528,13 +531,14 @@ func registerTrCoordRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		if err != nil {
 			return trErr(e, http.StatusServiceUnavailable, err.Error())
 		}
+		trLog(app, e, trActReport, "", nil, map[string]any{"job": job.Id}, false, "")
 		return e.JSON(http.StatusOK, map[string]any{"job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
 	}))
 
 	// The release build (credits row included) into <slot>-preview: not in the catalogue, not a
 	// release; the coordinator plays it before pressing Publish.
 	g.POST("/admin/projects/{key}/preview", wrap(true, func(e *core.RequestEvent, role string) error {
-		if role != trRoleCoordinator {
+		if !trIsMod(role) {
 			return trErr(e, http.StatusForbidden, "coordinators only")
 		}
 		p, err := c.project(e.Request.PathValue("key"))

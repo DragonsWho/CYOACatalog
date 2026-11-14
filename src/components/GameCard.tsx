@@ -3,7 +3,7 @@ import { Card, CardContent, Typography, Chip, Box, Tooltip } from '@mui/material
 import { Link } from 'react-router-dom';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import CommentIcon from '@mui/icons-material/Comment';
-import { Game, MyBuiltGamesContext, TagCategoryContext, isFreshOriginal, isFreshBump, gameCanonicalKey } from '../pocketbase/pocketbase';
+import { Game, MyBuiltGamesContext, TagCategoryContext, isFreshOriginal, isFreshBump, isFreshUpdate, gameCanonicalKey } from '../pocketbase/pocketbase';
 import DOMPurify from 'dompurify';
 import { useTheme } from '@mui/material/styles';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
@@ -123,9 +123,11 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
   // window as the front-page pin.
   const isOriginal = useMemo(() => isFreshOriginal(game), [game.original_release, game.created]);
 
-  // "Bump!" — recently won the bump roulette (or manual bump). Same time-boxed pattern keyed off
+  // "Bump!" — recently bumped (roulette or owner/mod). Same time-boxed pattern keyed off
   // bumped_at.
   const isBumped = useMemo(() => isFreshBump(game), [game.bumped_at, game.created]);
+  // "Updated" — the bump came from the owner/mod after updating the game, not from the roulette.
+  const isUpdated = useMemo(() => isFreshUpdate(game), [game.bumped_at, game.created, game.game_updated_at]);
 
   const gameUpvoteCount = game.upvotes_count ?? 0;
   const gameCommentCount = game.comments_count ?? 0;
@@ -302,12 +304,13 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
           {isBumped && !isOriginal && relevanceScore === undefined && (
             <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
               <Chip
-                label="Bump!"
+                label={isUpdated ? 'Updated' : 'Bump!'}
                 size="small"
                 sx={{
                   // Same neutral black as an uncolored tag chip (tagColors.ts default): a bump
                   // isn't a new game, don't draw the eye like Fresh.
-                  backgroundColor: 'rgba(0, 0, 0, 0.4)',
+                  // Updated: muted blue so an actual update reads differently from a roulette bump.
+                  backgroundColor: isUpdated ? 'rgba(25, 103, 178, 0.9)' : 'rgba(0, 0, 0, 0.4)',
                   color: '#ffffff',
                   textShadow: '0px 1px 2px rgba(0,0,0,0.8)',
                   fontWeight: 'bold',

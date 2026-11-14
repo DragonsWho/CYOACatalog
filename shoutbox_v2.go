@@ -33,7 +33,7 @@ const (
 	// first image stays in `image` (old tabs, push preview, edit/empty checks read only it), the rest
 	// go to `images` (maxSelect = shoutImagesMax-1, PB/add_shoutbox_message_images.py). Everyone
 	// else: one image, extra parts ignored exactly as before.
-	shoutImagesMax = 10
+	shoutImagesMax     = 10
 	shoutDelPassMinLen = 3
 	shoutDelPassMaxLen = 64
 )
@@ -912,48 +912,4 @@ func shoutReadPostInput(c *core.RequestEvent, isUser bool) (shoutPostInput, erro
 		}
 	}
 	return in, nil
-}
-
-const (
-	shoutPruneBatch = 500
-	// Per-run cap for the night's sake: deleting a million spam rows at once = hours of locked SQLite
-	// writes. Unfinished today → continued tomorrow.
-	shoutPruneMaxPerRun = 20000
-)
-
-// Batches until done, not "first 500 till tomorrow": one batch/day is less than daily inflow on a
-// live chat; retention that lags inflow isn't retention.
-func shoutPruneOld(app core.App) {
-	cutoff := time.Now().UTC().Add(-time.Duration(shoutKeepDays) * 24 * time.Hour)
-	cut := cutoff.Format("2006-01-02 15:04:05.000Z")
-	total := 0
-	for total < shoutPruneMaxPerRun {
-		old, err := app.FindRecordsByFilter(shoutboxCol, "created < {:cut}", "created",
-			shoutPruneBatch, 0, dbx.Params{"cut": cut})
-		if err != nil {
-			app.Logger().Warn("shoutbox: age retention query failed", "error", err.Error())
-			return
-		}
-		if len(old) == 0 {
-			break
-		}
-		// Offset always 0: deleted rows leave the cursor; paginating during deletion would skip every
-		// other batch.
-		failed := 0
-		for _, r := range old {
-			if err := app.Delete(r); err != nil {
-				failed++
-				app.Logger().Warn("shoutbox: age retention delete failed", "id", r.Id, "error", err.Error())
-			}
-		}
-		total += len(old) - failed
-		// A batch that didn't delete (permissions, broken link) comes back identical next loop — bail
-		// instead of spinning.
-		if failed == len(old) {
-			break
-		}
-	}
-	if total > 0 {
-		app.Logger().Info("shoutbox: pruned old messages", "count", total, "older_than_days", shoutKeepDays)
-	}
 }

@@ -22,7 +22,7 @@ import (
 var gameDetailFields = []string{
 	"id", "collectionId", "slug", "title", "description", "image", "image_base64", "aliases",
 	"img_or_link", "iframe_url", "cyoa_pages", "cyoa_pages_preview", "language", "upvotes_count", "comments_count",
-	"uploader", "created", "bumped_at", "original_link", "release_date", "original_release",
+	"uploader", "created", "bumped_at", "game_updated_at", "original_link", "release_date", "original_release",
 	"cyoa_pages_meta", // page sizes + chapters (beta exact pages); null until the field exists
 }
 

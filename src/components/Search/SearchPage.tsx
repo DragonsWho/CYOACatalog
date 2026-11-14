@@ -26,7 +26,7 @@ import {
   Theme,
   AutocompleteRenderGetTagProps
 } from '@mui/material';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams, Link as RouterLink } from 'react-router-dom';
 
 import SearchIcon from '@mui/icons-material/Search';
 import PsychologyIcon from '@mui/icons-material/Psychology';
@@ -93,7 +93,6 @@ export default function SearchPage({
 }: SearchPageProps) {
   const theme = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
   
   const { user, blockedGameIds, blockedAuthorIds } = useContext(AuthContext);
   // Personal game blocklist filtered on the CLIENT (not in the PB filter) so catalog queries stay
@@ -605,9 +604,12 @@ const extremeTagId = useMemo(() => {
                 if (ids.length > 0) filterConditions.push(...ids.map(id => `tags.id != "${id}"`));
             }
             if (positiveSelectedTags.length > 0) {
-                const ids = Array.from(tagMap.entries()).filter(([,t]) => positiveSelectedTags.includes(t.name)).map(([id]) => id);
-                if (ids.length === positiveSelectedTags.length) filterConditions.push(...ids.map(id => `tags ~ "${id}"`));
-                else filterConditions.push('(1=0)');
+                // Per name ALL ids: prod has same-name duplicate tags, any of them counts.
+                const groups = positiveSelectedTags.map(name =>
+                    Array.from(tagMap.entries()).filter(([,t]) => t.name === name).map(([id]) => id));
+                if (groups.every(g => g.length > 0)) {
+                    filterConditions.push(...groups.map(g => `(${g.map(id => `tags ~ "${id}"`).join(' || ')})`));
+                } else filterConditions.push('(1=0)');
             }
 
             if (currentTab === 'top' && topTimeFrame === 'month') {
@@ -1060,7 +1062,7 @@ useEffect(() => {
                     <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
                         Login to see the games you've liked.
                     </Typography>
-                    <Button variant="contained" color="primary" onClick={() => navigate('/login')}>
+                    <Button variant="contained" color="primary" component={RouterLink} to="/login">
                         Login / Sign Up
                     </Button>
                 </Box>

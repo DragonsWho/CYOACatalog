@@ -55,10 +55,18 @@ const TranslateHub = lazy(() => import('./components/Translate/TranslateHub'));
 const TranslateDesk = lazy(() => import('./components/Translate/TranslateDesk'));
 const CoordinatorPage = lazy(() => import('./components/Translate/CoordinatorPage'));
 const SuggestionsPage = lazy(() => import('./components/Translate/SuggestionsPage'));
+const TrRequestsPage = lazy(() => import('./components/Translate/RequestsPanel').then((m) => ({ default: m.RequestsPage })));
 const TrModeratorPage = lazy(() => import('./components/Translate/ModeratorPage'));
+// UI lab of the desk: dev server only (the branch folds away in production builds, no chunk).
+const TranslateLab = import.meta.env.DEV ? lazy(() => import('./components/Translate/lab/TranslateLab')) : null;
 const StaticLab5 = lazy(() => import('./components/StaticLab5/StaticLab5'));
 const StaticLab6 = lazy(() => import('./components/StaticLab6/StaticLab6'));
 const NotebookLab = lazy(() => import('./components/Notebook/NotebookLab'));
+// Notebook v2 (build line format): dev server only, folds away in production builds.
+const NotebookLab2 = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/NotebookLab2')) : null;
+// Game page lab (notebook + static viewer v2 bundle + card suggestions): dev server only.
+const GameLab = import.meta.env.DEV ? lazy(() => import('./components/GameLab/GameLab')) : null;
+const MarkupDesk = import.meta.env.DEV ? lazy(() => import('./components/Markup/Desk')) : null;
 
 import {
   AuthContext,
@@ -633,12 +641,19 @@ export default function App() {
                 <Route path="/static-lab6" element={<StaticLab6 />} />
                 <Route path="/static-lab6/:key" element={<StaticLab6 />} />
                 <Route path="/notebook-lab" element={<NotebookLab />} />
+                {NotebookLab2 && <Route path="/notebook-lab2" element={<NotebookLab2 />} />}
+                {GameLab && <Route path="/game-lab" element={<GameLab filterMode={filterMode} />} />}
+                {GameLab && <Route path="/game-lab/:id" element={<GameLab filterMode={filterMode} />} />}
+                {MarkupDesk && <Route path="/markup-lab" element={<MarkupDesk />} />}
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
-                <Route path="/translate" element={<TranslateHub />} />
+                <Route path="/translate" element={<TranslateHub filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />
                 <Route path="/translate/coord" element={<CoordinatorPage />} />
                 <Route path="/translate/all" element={<SuggestionsPage />} />
                 <Route path="/translate/mod" element={<TrModeratorPage />} />
-                <Route path="/translate/:key" element={<TranslateDesk />} />
+                <Route path="/translate/requests" element={<TrRequestsPage />} />
+                <Route path="/translate/:key" element={<TranslateDesk filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />
+                {TranslateLab && <Route path="/translate-lab" element={<TranslateLab />} />}
+                {TranslateLab && <Route path="/translate-lab/:key" element={<TranslateLab />} />}
                 <Route path="/chat-lab" element={<Navigate to="/chat" replace />} />
                 <Route path="/chat-swipe-lab" element={<Navigate to="/chat" replace />} />
 

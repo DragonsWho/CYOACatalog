@@ -71,6 +71,7 @@ import { getUsedTagIds } from '../../utils/tagUsage';
 import { getRatingTagIds } from '../../utils/ratingTags';
 import { inlineRatingTagIds } from '../../utils/tagDictionary';
 import { FORUM_URL } from './externalLinks';
+import TranslateIcon from './TranslateIcon';
 import { thinScrollbar } from '../../styles/scrollbar';
 
 // Site mini-chat (Shoutbox), lazy so the drawer stays out of the main bundle; renders null while
@@ -636,6 +637,19 @@ const Header: React.FC<HeaderProps> = ({
             </IconButton>
           </Tooltip>
 
+          {/* Translation desk: public (guests browse projects; actions gate login inside). */}
+          <Tooltip title="Translations" arrow>
+            <IconButton
+              color="inherit"
+              component={Link}
+              to="/translate"
+              aria-label="Translations"
+              sx={{ p: btnPad, borderRadius: '20px' }}
+            >
+              <TranslateIcon height={isBelow400px ? '1.45rem' : '1.65rem'} />
+            </IconButton>
+          </Tooltip>
+
           {/*
             Fallback: an inert copy of the chat button while its chunk loads, when the cached feature
             flag says it will show — otherwise the icon popped out and back in after the pre-paint.
@@ -683,7 +697,7 @@ const Header: React.FC<HeaderProps> = ({
                 anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
                 transformOrigin={{ vertical: 'top', horizontal: 'right' }}
               >
-                <MenuItem onClick={() => { setGuestMenuEl(null); navigate('/roulette'); }}>
+                <MenuItem component={Link} to="/roulette" onClick={() => setGuestMenuEl(null)}>
                   🎲 Bump roulette
                 </MenuItem>
                 <MenuItem

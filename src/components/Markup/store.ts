@@ -1,0 +1,291 @@
+// The markup of the game on screen: the auto layer from the bundle, the player's own edits (this browser), what
+// both give, the player's look settings and what is open. One game at a time, module state – the card layers sit
+// deep inside the page's own tree.
+
+import { useSyncExternalStore } from 'react';
+import { BundleManifest, fetchBundleJson } from '../StaticViewer/bundle';
+import { MkCard, MkCtx, MkGroup, MkOp, MkRule, NewOp, Price, Px, applyOps, groupAt, mkCtx, mkId } from './model';
+import { SrvRow, Sync, Transient, loadSync, saveSync, sendAction, withdrawEdit } from './sync';
+
+export interface MkPrefs {
+  frames: 'off' | 'touch' | 'always';     // the cards' outlines
+  picked: 'outline' | 'tint' | 'check';   // how a picked card looks
+  rules: 'off' | 'badge' | 'dim';         // marks of the rules on the cards (a look for the curious: off unless asked for)
+  byTrust: boolean;                       // experimental: rules only badge until the markup is checked by people
+  unmet: 'take' | 'ask' | 'lock';         // a tap on a card whose requirement is unmet / whose group is full
+  flBar: boolean;                         // numbers rise over the points while the build's list is out of sight
+  flOpen: boolean;                        // …and while it is on screen (there the new line shows itself)
+  v: number;
+}
+const PREFS_V = 2; // 2: rule marks became opt-in – an older save's 'badge' was the default, not a choice
+const PREFS_DEF: MkPrefs = { frames: 'touch', picked: 'tint', rules: 'off', byTrust: false, unmet: 'ask', flBar: true, flOpen: false, v: PREFS_V };
+
+export interface MkUi {
+  mode: 'play' | 'markup';
+  pop: { id: string; x: number; y: number; ask?: boolean } | null; // a card's popover; ask = "Take?" first
+  fix: string | null;                                              // the card on the "Fix this card" sheet
+  frame: { page: number; id: string | null; draw?: boolean } | null; // the frame editor
+  panel: 'prefs' | 'edits' | null;
+  grp: { id: string; fresh?: boolean; cards: string[] } | null;    // the group on its sheet, with the cards as the sheet has them now
+  point: { ids: string[]; one?: boolean } | null;                  // the sheet asks to tap cards on the page (one = a single card)
+  flash: { id: string; n: number } | null;                         // a card to blink (a rule's link)
+}
+const UI_DEF: MkUi = { mode: 'play', pop: null, fix: null, frame: null, panel: null, grp: null, point: null, flash: null };
+
+export interface Taken { times: number; ids: string[]; color: string }
+
+export interface MkState {
+  game: string | null;
+  manifest: BundleManifest | null;
+  ready: boolean;
+  ops: MkOp[];
+  cards: MkCard[];
+  byId: Map<string, MkCard>;
+  byPage: MkCard[][];
+  groups: MkGroup[];              // all of them, the "not a group" ones too
+  ctx: MkCtx;                     // what the rules look at: the build's takes and points against the markup
+  prefs: MkPrefs;
+  ui: MkUi;
+  taken: Map<string, Taken>;
+  takenSet: Set<string>;
+  cur: Map<string, number>;       // the build's points by unit
+  sync: Record<string, Sync>;     // my shared ops on the server, by op id (this browser)
+  checked: boolean;               // the game's shared markup is all checked by people (the patch says so)
+}
+
+const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+const opsKey = (game: string) => `mk.ops.${game}`;
+
+function loadPrefs(): MkPrefs {
+  try {
+    const had = JSON.parse(lsGet('mk.prefs') ?? '{}') as Partial<MkPrefs>;
+    if ((had.v ?? 1) < 2 && had.rules === 'badge') delete had.rules;
+    return { ...PREFS_DEF, ...had, v: PREFS_V };
+  } catch { return PREFS_DEF; }
+}
+
+let auto: MkCard[] = [];
+let autoGroups: MkGroup[] = [];
+const NONE = { ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
+let state: MkState = {
+  sync: {}, checked: false,
+  game: null, manifest: null, ready: false, ...NONE, prefs: loadPrefs(), ui: UI_DEF,
+  taken: new Map(), takenSet: new Set(), cur: new Map(),
+};
+const subs = new Set<() => void>();
+function set(p: Partial<MkState>) { state = { ...state, ...p }; subs.forEach((f) => f()); }
+
+export function useMk(): MkState {
+  return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state, () => state);
+}
+export const mkState = () => state;
+
+const timesOf = (taken: Map<string, Taken>) => new Map([...taken].map(([id, t]) => [id, t.times]));
+
+function rebuild(ops: MkOp[]): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx'> {
+  const { cards, groups } = applyOps(auto, autoGroups, ops);
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const n = state.manifest?.pages.length ?? 0;
+  const byPage: MkCard[][] = Array.from({ length: n }, () => []);
+  for (const c of cards) byPage[c.page]?.push(c);
+  return { ops, cards, byId, byPage, groups, ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
+}
+
+// same as the notebook's suggestions: a card's key is its page + its name without punctuation
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const MANY = /multiple times|more than once|any number of times|as many times|repeatedly/i;
+
+interface RawCard { id?: string; n: string; b: Px; c?: Price[]; r?: { k: string; t: string; c?: string[]; b?: Px }[]; h?: string[]; nb?: Px }
+interface RawPage { v: number; cards: RawCard[]; secs: { id?: string; n: string; b: Px | null }[] }
+// the shared patch: accepted operations folded server-side, without id / at / why
+interface RawPatch { v: number; rev: number; ops: (Omit<MkOp, 'id' | 'at' | 'why' | 'share'> & Partial<MkOp>)[]; checked?: number; unchecked?: number }
+
+// Stand-in until the labelling itself says it: a heading like "Pick a Character" / "Choose up to 3" gives the limit.
+const NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+const PICK = /\b(?:pick|choose|select|take)\s+(?:only\s+|just\s+|exactly\s+|up\s+to\s+)?(an?|one|two|three|four|five|six|\d+)\b/i;
+const pickOf = (name: string): number => { const m = PICK.exec(name); return m ? (NUM[m[1].toLowerCase()] ?? Number(m[1])) || 0 : 0; };
+
+async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: MkGroup[]; checked: boolean }> {
+  const cards: MkCard[] = [];
+  const groups: MkGroup[] = [];
+  const pages = await Promise.all(m.pages.map((p) => (p.markup ? fetchBundleJson<RawPage>(m.key, p.markup).catch(() => null) : null)));
+  pages.forEach((raw, pi) => {
+    if (!raw) return;
+    const seen = new Map<string, number>();
+    const idOf = new Map<string, string>(); // name → id, for the page's rules
+    const made: { card: MkCard; raw: RawCard }[] = [];
+    for (const rc of raw.cards) {
+      const base = `${pi}:${norm(rc.n)}`;
+      const k = (seen.get(base) ?? 0) + 1;
+      seen.set(base, k);
+      const id = rc.id || (k === 1 ? base : `${base}~${k}`); // A1: the layer's id; the formula is a fallback
+      if (k === 1) idOf.set(norm(rc.n), id);
+      const card: MkCard = { id, page: pi, b: rc.b, n: rc.n, c: rc.c ?? [], takes: 1, rules: [], hints: rc.h ?? [], nb: rc.nb, gs: [], from: 'auto', edited: [], gone: false };
+      made.push({ card, raw: rc });
+    }
+    for (const { card, raw: rc } of made) {
+      card.rules = (rc.r ?? []).map((r, i): MkRule => {
+        const ids = (r.c ?? []).map((n) => idOf.get(norm(n))).filter((x): x is string => !!x);
+        return { id: `a${i}`, k: r.k, t: r.t, ...(ids.length ? { cards: ids } : {}), ...(r.b ? { ref: { page: pi, b: r.b } } : {}) };
+      });
+      if ([...card.rules.map((r) => r.t), ...card.hints].some((t) => MANY.test(t))) card.takes = 0;
+      cards.push(card);
+    }
+    // a heading = a group; its cards are the ones under it (below)
+    const gseen = new Map<string, number>();
+    for (const s of raw.secs ?? []) {
+      const base = `${pi}:§${norm(s.n)}`;
+      const k = (gseen.get(base) ?? 0) + 1;
+      gseen.set(base, k);
+      const max = pickOf(s.n);
+      groups.push({ id: s.id || (k === 1 ? base : `${base}~${k}`), page: pi, n: s.n, b: s.b, max, min: 0, free: 0, pool: null, by: 'takes', t: max ? s.n : '', cards: [], col: '', from: 'auto', edited: false, gone: false });
+    }
+  });
+  for (const c of cards) { const g = groupAt(groups, c.page, c.b[1]); c.gs = g ? [g] : []; }
+  const patch = m.patch ? await fetchBundleJson<RawPatch>(m.key, m.patch).catch(() => null) : null;
+  if (!patch?.ops?.length) return { cards, groups, checked: false };
+  const checked = !!patch.checked && !patch.unchecked;
+  // auto + shared patch = the base my own layer lays over
+  const ops = patch.ops.map((o, i) => ({ why: '', share: false, ...o, id: `p${i}`, at: 0 }) as MkOp);
+  const r = applyOps(cards, groups, ops);
+  for (const c of r.cards) if (c.from === 'mine' || c.edited.length || c.gone) { c.shared = true; c.from = 'auto'; c.edited = []; }
+  for (const g of r.groups) if (g.from === 'mine' || g.edited || g.gone) { g.shared = true; g.from = 'auto'; g.edited = false; }
+  return { ...r, checked };
+}
+
+// Edits saved by an earlier build of this demo, where a card had one group ("its group is g") and a group's limit
+// always counted takes: the same edits in today's words.
+function upgrade(ops: MkOp[]): MkOp[] {
+  type Old = { on?: boolean; g: string | null; by?: string };
+  if (!ops.some((o) => (o.op === 'group' && (o as Old).on == null) || (o.op === 'sec' && !(o as Old).by))) return ops;
+  const out: MkOp[] = [];
+  for (const o of ops) {
+    if (o.op === 'sec' && !(o as Old).by) { out.push({ ...o, by: 'takes' }); continue; }
+    if (o.op !== 'group' || (o as Old).on != null) { out.push(o); continue; }
+    const g = (o as Old).g;
+    const was = applyOps(auto, autoGroups, out).cards.find((c) => c.id === o.card)?.gs ?? [];
+    const batch = o.batch ?? o.id;
+    for (const x of was) if (x !== g) out.push({ ...o, id: mkId(), batch, g: x, on: false });
+    if (g && !was.includes(g)) out.push({ ...o, batch, g, on: true });
+  }
+  return out;
+}
+
+export function mkOpen(game: string, manifest: BundleManifest) {
+  if (state.game === game && state.manifest === manifest) return;
+  auto = []; autoGroups = [];
+  let ops: MkOp[] = [];
+  try { ops = JSON.parse(lsGet(opsKey(game)) ?? '[]') as MkOp[]; } catch { /* a broken save: start clean */ }
+  set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), checked: false });
+  loadAuto(manifest).then((a) => {
+    if (state.game !== game || state.manifest !== manifest) return;
+    auto = a.cards; autoGroups = a.groups;
+    const ops = upgrade(state.ops);
+    if (ops !== state.ops) lsSet(opsKey(game), JSON.stringify(ops));
+    set({ ready: true, checked: a.checked, ...rebuild(ops) });
+    // edits suggested to everyone before there was a server to take them
+    const old = ops.filter((o) => o.share && !state.sync[o.id]);
+    if (old.length) setSync(Object.fromEntries(old.map((o) => [o.id, { st: 'queued' } as Sync])));
+    void mkFlush();
+  }).catch(() => {});
+}
+export function mkClose() {
+  auto = []; autoGroups = [];
+  set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, checked: false });
+}
+
+export function mkEdit(...ops: NewOp[]): MkOp[] {
+  if (!state.game || !ops.length) return [];
+  const at = Date.now();
+  const batch = ops.length > 1 ? mkId() : undefined; // one action = one line in the list of edits
+  const made = ops.map((o) => ({ ...(batch ? { batch } : {}), ...o, id: mkId(), at }) as MkOp);
+  const all = [...state.ops, ...made];
+  lsSet(opsKey(state.game), JSON.stringify(all));
+  set(rebuild(all));
+  const shared = made.filter((o) => o.share);
+  if (shared.length) {
+    setSync(Object.fromEntries(shared.map((o) => [o.id, { st: 'queued' } as Sync])));
+    void mkFlush();
+  }
+  return made;
+}
+// my layer is mine: an edit taken back is simply gone; on the server it is withdrawn while it still can be
+export function mkUndo(ids: string[]) {
+  if (!state.game) return;
+  const game = state.game;
+  const all = state.ops.filter((o) => !ids.includes(o.id));
+  lsSet(opsKey(game), JSON.stringify(all));
+  set(rebuild(all));
+  const sids = new Set(ids.map((id) => state.sync[id]).filter((x) => x?.sid && (x.st === 'proposed' || (x.st === 'accepted' && !x.checked))).map((x) => x!.sid!));
+  for (const sid of sids) void withdrawEdit(game, sid);
+  const sync = { ...state.sync };
+  for (const id of ids) delete sync[id];
+  saveSync(game, sync);
+  set({ sync });
+}
+
+function setSync(p: Record<string, Sync>) {
+  if (!state.game) return;
+  const sync = { ...state.sync, ...p };
+  saveSync(state.game, sync);
+  set({ sync });
+}
+
+// send the queued actions, oldest first; stop at the first network trouble (the next edit, reopening the game or
+// coming back online tries again)
+let flushing = false;
+export async function mkFlush() {
+  if (flushing || !state.game || !state.ready) return;
+  flushing = true;
+  const game = state.game;
+  try {
+    for (;;) {
+      if (state.game !== game) return;
+      const q = state.ops.filter((o) => o.share && state.sync[o.id]?.st === 'queued');
+      if (!q.length) return;
+      const key = q[0].batch ?? q[0].id;
+      const action = q.filter((o) => (o.batch ?? o.id) === key);
+      try {
+        setSync(await sendAction(game, action));
+      } catch (e) {
+        if (e instanceof Transient) return;
+        throw e;
+      }
+    }
+  } finally { flushing = false; }
+}
+if (typeof window !== 'undefined') window.addEventListener('online', () => { void mkFlush(); });
+
+// the feed knows the newest state of my edits (a vote let them out, a moderator turned them down)
+export function mkSyncFrom(rows: SrvRow[]) {
+  const p: Record<string, Sync> = {};
+  for (const r of rows) {
+    if (!r.mine) continue;
+    for (const o of [r.op, ...(r.more ?? [])]) if (state.sync[o.id]) p[o.id] = { sid: r.id, st: r.state, checked: r.checked };
+  }
+  if (Object.keys(p).length) setSync(p);
+}
+// the card and the group as they stood right before one of my edits (for "was → now" in the list of edits)
+export function mkBefore(opId: string): { card?: MkCard; group?: MkGroup } {
+  const i = state.ops.findIndex((o) => o.id === opId);
+  if (i < 0) return {};
+  const o = state.ops[i];
+  const was = applyOps(auto, autoGroups, state.ops.slice(0, i));
+  const card = was.cards.find((c) => c.id === o.card);
+  const gid = o.op === 'sec' || o.op === 'unsec' ? o.g : null;
+  return { card, group: gid ? was.groups.find((g) => g.id === gid) : undefined };
+}
+export function mkUi(p: Partial<MkUi>) { set({ ui: { ...state.ui, ...p } }); }
+export function mkSetPrefs(p: Partial<MkPrefs>) {
+  const prefs = { ...state.prefs, ...p };
+  lsSet('mk.prefs', JSON.stringify(prefs));
+  set({ prefs });
+}
+// what the open build holds: the cards taken and the points left
+export function mkSetBuild(taken: Map<string, Taken>, cur: Map<string, number>) {
+  set({ taken, takenSet: new Set(taken.keys()), cur, ctx: mkCtx(state.cards, state.groups, timesOf(taken), cur) });
+}
+
+// the build's section for a card's line: its (first named) group
+export const secOf = (card: MkCard): string | null => card.gs.map((g) => state.ctx.groups.get(g)?.n).find((n) => !!n) ?? null;

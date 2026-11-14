@@ -1,0 +1,657 @@
+{
+ "auto": {
+  "cards": [
+   {
+    "b": [
+     0,
+     100,
+     100,
+     200
+    ],
+    "c": [
+     [
+      -1,
+      null
+     ]
+    ],
+    "edited": [],
+    "from": "auto",
+    "gone": false,
+    "gs": [
+     "0:§s1"
+    ],
+    "hints": [],
+    "id": "0:a",
+    "n": "A",
+    "page": 0,
+    "rules": [
+     {
+      "cards": [
+       "0:b"
+      ],
+      "id": "a0",
+      "k": "requires",
+      "t": "needs B"
+     },
+     {
+      "id": "a1",
+      "k": "note",
+      "t": "x"
+     }
+    ],
+    "takes": 1
+   },
+   {
+    "b": [
+     0,
+     300,
+     100,
+     400
+    ],
+    "c": [],
+    "edited": [],
+    "from": "auto",
+    "gone": false,
+    "gs": [
+     "0:§s1"
+    ],
+    "hints": [],
+    "id": "0:b",
+    "n": "B",
+    "page": 0,
+    "rules": [],
+    "takes": 1
+   },
+   {
+    "b": [
+     0,
+     600,
+     100,
+     700
+    ],
+    "c": [
+     [
+      -2,
+      null
+     ]
+    ],
+    "edited": [],
+    "from": "auto",
+    "gone": false,
+    "gs": [
+     "0:§s2"
+    ],
+    "hints": [],
+    "id": "0:c",
+    "n": "C",
+    "page": 0,
+    "rules": [],
+    "takes": 1
+   }
+  ],
+  "groups": [
+   {
+    "b": [
+     0,
+     50,
+     500,
+     90
+    ],
+    "by": "takes",
+    "cards": [],
+    "col": "",
+    "edited": false,
+    "free": 0,
+    "from": "auto",
+    "gone": false,
+    "id": "0:§s1",
+    "max": 1,
+    "min": 0,
+    "n": "Pick one",
+    "page": 0,
+    "pool": null,
+    "t": "Pick one"
+   },
+   {
+    "b": [
+     0,
+     550,
+     500,
+     590
+    ],
+    "by": "takes",
+    "cards": [],
+    "col": "",
+    "edited": false,
+    "free": 0,
+    "from": "auto",
+    "gone": false,
+    "id": "0:§s2",
+    "max": 0,
+    "min": 0,
+    "n": "Perks",
+    "page": 0,
+    "pool": null,
+    "t": ""
+   }
+  ]
+ },
+ "folded": [
+  {
+   "c": [
+    [
+     -4,
+     "gold"
+    ]
+   ],
+   "card": "0:a",
+   "op": "cost",
+   "page": 0
+  },
+  {
+   "card": "0:a",
+   "op": "unrule",
+   "page": 0,
+   "rid": "a1"
+  },
+  {
+   "card": "0:a",
+   "op": "rule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:c"
+    ],
+    "id": "r1",
+    "k": "cost_mod",
+    "n": -2,
+    "t": "-2 if C"
+   }
+  },
+  {
+   "card": "0:a",
+   "op": "rule",
+   "page": 0,
+   "rule": {
+    "id": "a1",
+    "k": "note",
+    "t": "x again"
+   }
+  },
+  {
+   "by": "cards",
+   "card": "",
+   "free": 0,
+   "g": "g:new",
+   "max": 3,
+   "min": 1,
+   "n": "Mine renamed",
+   "op": "sec",
+   "page": 0,
+   "pool": null,
+   "t": "up to 3"
+  },
+  {
+   "card": "0:b",
+   "g": "g:new",
+   "on": true,
+   "op": "group",
+   "page": 0
+  },
+  {
+   "card": "0:c",
+   "g": "g:new",
+   "on": true,
+   "op": "group",
+   "page": 0
+  },
+  {
+   "card": "0:b",
+   "g": "0:§s1",
+   "on": true,
+   "op": "group",
+   "page": 0
+  },
+  {
+   "by": "takes",
+   "card": "",
+   "free": 1,
+   "g": "g:two",
+   "max": 0,
+   "min": 0,
+   "n": "Two",
+   "op": "sec",
+   "page": 0,
+   "pool": {
+    "n": 5,
+    "unit": null
+   },
+   "t": "free one"
+  },
+  {
+   "card": "",
+   "g": "0:§s2",
+   "op": "unsec",
+   "page": 0
+  },
+  {
+   "b": [
+    0,
+    620,
+    90,
+    690
+   ],
+   "c": [],
+   "card": "0:n1",
+   "n": "New",
+   "op": "add",
+   "page": 0
+  },
+  {
+   "by": "takes",
+   "card": "",
+   "free": 0,
+   "g": "0:§s2",
+   "max": 0,
+   "min": 0,
+   "n": "Perks",
+   "op": "sec",
+   "page": 0,
+   "pool": null,
+   "t": ""
+  },
+  {
+   "card": "0:n1",
+   "n": "New card",
+   "op": "name",
+   "page": 0
+  },
+  {
+   "card": "0:c",
+   "op": "undel",
+   "page": 0
+  },
+  {
+   "card": "0:b",
+   "op": "del",
+   "page": 0
+  },
+  {
+   "b": [
+    0,
+    98,
+    100,
+    210
+   ],
+   "card": "0:a",
+   "op": "box",
+   "page": 0
+  },
+  {
+   "card": "",
+   "g": "g:two",
+   "op": "unsec",
+   "page": 0
+  },
+  {
+   "card": "0:a",
+   "op": "takes",
+   "page": 0,
+   "takes": 2
+  },
+  {
+   "card": "0:a",
+   "op": "unrule",
+   "page": 0,
+   "rid": "a0"
+  }
+ ],
+ "ops": [
+  {
+   "at": 1,
+   "c": [
+    [
+     -3,
+     null
+    ]
+   ],
+   "card": "0:a",
+   "id": "o1",
+   "op": "cost",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 2,
+   "c": [
+    [
+     -4,
+     "gold"
+    ]
+   ],
+   "card": "0:a",
+   "id": "o2",
+   "op": "cost",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 3,
+   "card": "0:a",
+   "id": "o3",
+   "op": "rule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:b",
+     "0:c"
+    ],
+    "id": "a0",
+    "k": "requires",
+    "need": 1,
+    "t": "needs B or C"
+   },
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 4,
+   "card": "0:a",
+   "id": "o4",
+   "op": "unrule",
+   "page": 0,
+   "rid": "a1",
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 5,
+   "card": "0:a",
+   "id": "o5",
+   "op": "rule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:c"
+    ],
+    "id": "r1",
+    "k": "cost_mod",
+    "n": -1,
+    "t": "-1 if C"
+   },
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 6,
+   "card": "0:a",
+   "id": "o6",
+   "op": "rule",
+   "page": 0,
+   "rule": {
+    "id": "a1",
+    "k": "note",
+    "t": "x again"
+   },
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 7,
+   "card": "0:a",
+   "id": "o7",
+   "op": "rule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:c"
+    ],
+    "id": "r1",
+    "k": "cost_mod",
+    "n": -2,
+    "t": "-2 if C"
+   },
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 8,
+   "batch": "b1",
+   "by": "cards",
+   "card": "",
+   "free": 0,
+   "g": "g:new",
+   "id": "o8",
+   "max": 2,
+   "min": 0,
+   "n": "Mine",
+   "op": "sec",
+   "page": 0,
+   "pool": null,
+   "share": true,
+   "t": "",
+   "why": "w"
+  },
+  {
+   "at": 8,
+   "batch": "b1",
+   "card": "0:b",
+   "g": "g:new",
+   "id": "o9",
+   "on": true,
+   "op": "group",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 8,
+   "batch": "b1",
+   "card": "0:c",
+   "g": "g:new",
+   "id": "o10",
+   "on": true,
+   "op": "group",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 9,
+   "card": "0:b",
+   "g": "0:§s1",
+   "id": "o11",
+   "on": false,
+   "op": "group",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 10,
+   "card": "0:b",
+   "g": "0:§s1",
+   "id": "o12",
+   "on": true,
+   "op": "group",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 11,
+   "by": "takes",
+   "card": "",
+   "free": 1,
+   "g": "g:two",
+   "id": "o13",
+   "max": 0,
+   "min": 0,
+   "n": "Two",
+   "op": "sec",
+   "page": 0,
+   "pool": {
+    "n": 5,
+    "unit": null
+   },
+   "share": true,
+   "t": "free one",
+   "why": "w"
+  },
+  {
+   "at": 12,
+   "by": "cards",
+   "card": "",
+   "free": 0,
+   "g": "g:new",
+   "id": "o14",
+   "max": 3,
+   "min": 1,
+   "n": "Mine renamed",
+   "op": "sec",
+   "page": 0,
+   "pool": null,
+   "share": true,
+   "t": "up to 3",
+   "why": "w"
+  },
+  {
+   "at": 13,
+   "card": "",
+   "g": "0:§s2",
+   "id": "o15",
+   "op": "unsec",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 14,
+   "b": [
+    0,
+    620,
+    90,
+    690
+   ],
+   "c": [],
+   "card": "0:n1",
+   "id": "o16",
+   "n": "New",
+   "op": "add",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 15,
+   "by": "takes",
+   "card": "",
+   "free": 0,
+   "g": "0:§s2",
+   "id": "o17",
+   "max": 0,
+   "min": 0,
+   "n": "Perks",
+   "op": "sec",
+   "page": 0,
+   "pool": null,
+   "share": true,
+   "t": "",
+   "why": "w"
+  },
+  {
+   "at": 16,
+   "card": "0:n1",
+   "id": "o18",
+   "n": "New card",
+   "op": "name",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 17,
+   "card": "0:c",
+   "id": "o19",
+   "op": "del",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 18,
+   "card": "0:c",
+   "id": "o20",
+   "op": "undel",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 19,
+   "card": "0:b",
+   "id": "o21",
+   "op": "del",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 20,
+   "card": "0:a",
+   "id": "o22",
+   "op": "ask",
+   "page": 0,
+   "share": true,
+   "text": "what is this?",
+   "why": "w"
+  },
+  {
+   "at": 21,
+   "b": [
+    0,
+    98,
+    100,
+    210
+   ],
+   "card": "0:a",
+   "id": "o23",
+   "op": "box",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 22,
+   "card": "",
+   "g": "g:two",
+   "id": "o24",
+   "op": "unsec",
+   "page": 0,
+   "share": true,
+   "why": "w"
+  },
+  {
+   "at": 23,
+   "card": "0:a",
+   "id": "o25",
+   "op": "takes",
+   "page": 0,
+   "share": true,
+   "takes": 2,
+   "why": "w"
+  },
+  {
+   "at": 24,
+   "card": "0:a",
+   "id": "o26",
+   "op": "unrule",
+   "page": 0,
+   "rid": "a0",
+   "share": true,
+   "why": "w"
+  }
+ ]
+}

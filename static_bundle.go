@@ -164,6 +164,7 @@ func registerStaticBundles(app *pocketbase.PocketBase) {
 			return se.Next()
 		}
 		ensureStaticEditsCollection(app)
+		registerStaticMarkupRoutes(app, se, store)
 
 		se.Router.GET("/api/static/{key}/manifest.json", func(e *core.RequestEvent) error {
 			key := e.Request.PathValue("key")
@@ -249,6 +250,7 @@ func registerStaticBundles(app *pocketbase.PocketBase) {
 				var om map[string]any
 				if json.Unmarshal(old, &om) == nil {
 					m["edits"] = om["edits"]
+					m["patch"] = om["patch"] // crowd markup, baked by static_markup.go
 				}
 			}
 			out, _ := json.Marshal(m)

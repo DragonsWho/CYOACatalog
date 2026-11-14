@@ -4,7 +4,7 @@
 //   picture: <url of the picked game image>
 //   replacement: tr-img:<uploaded name> | <url>
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ClipboardEvent } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField, Typography,
 } from '@mui/material';
@@ -72,16 +72,14 @@ export function MinorReportBody({ text }: { text: string }) {
   );
 }
 
-export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
-  u: string; picked: string; open: boolean; onClose: () => void; onDone: () => void;
-}) {
+// Replacement picture input shared by the report and replace dialogs: file / paste (Ctrl+V) / link.
+// resolve() uploads a file to the desk and gives the src for image-fixes ('' = nothing chosen).
+function usePictureInput() {
   const t = useT();
   const d = useDesk();
-  const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [link, setLink] = useState('');
   const [preview, setPreview] = useState('');
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!file) { setPreview(''); return; }
@@ -89,7 +87,6 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
     setPreview(p);
     return () => URL.revokeObjectURL(p);
   }, [file]);
-  useEffect(() => { if (!open) { setNote(''); setFile(null); setLink(''); } }, [open]);
 
   const takeFile = (f: File | null | undefined) => {
     if (!f) return;
@@ -98,14 +95,58 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
     setFile(f);
     setLink('');
   };
+  const reset = () => { setFile(null); setLink(''); };
+  const onPaste = (e: ClipboardEvent) => takeFile(Array.from(e.clipboardData.files)[0]);
+  const empty = !file && !link.trim();
+  // throws on a bad link; the caller toasts it
+  const resolve = async (): Promise<string> => {
+    const url = link.trim();
+    if (url && !isHttp(url)) throw new Error(t('The link must start with https://', '링크는 https:// 로 시작해야 해요.'));
+    if (file) return OWN + (await trApi.uploadImage(d.key, file)).name;
+    return url;
+  };
+
+  const node = (
+    <>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+        <Button size="small" variant="outlined" component="label">
+          {t('Choose file', '파일 선택')}
+          <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => takeFile(e.target.files?.[0])} />
+        </Button>
+        <Typography variant="caption" color="text.secondary">{t('or paste (Ctrl+V)', '또는 붙여넣기 (Ctrl+V)')}</Typography>
+      </Stack>
+      {preview && (
+        <Stack direction="row" spacing={1} alignItems="flex-end" sx={{ mt: 1 }}>
+          <img src={preview} alt="" style={thumb} />
+          <Button size="small" color="inherit" onClick={() => setFile(null)}>{t('Remove', '빼기')}</Button>
+        </Stack>
+      )}
+      {!file && (
+        <TextField
+          label={t('…or a link to a picture', '…또는 그림 링크')} fullWidth size="small" sx={{ mt: 1 }}
+          value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://"
+        />
+      )}
+    </>
+  );
+  return { node, onPaste, reset, resolve, empty };
+}
+
+export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
+  u: string; picked: string; open: boolean; onClose: () => void; onDone: () => void;
+}) {
+  const t = useT();
+  const d = useDesk();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pic = usePictureInput();
+
+  useEffect(() => { if (!open) { setNote(''); pic.reset(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async () => {
-    const url = link.trim();
-    if (url && !isHttp(url)) { d.toast(t('The link must start with https://', '링크는 https:// 로 시작해야 해요.'), 'error'); return; }
     setBusy(true);
     try {
-      let replacement = url;
-      if (file) replacement = OWN + (await trApi.uploadImage(d.key, file)).name;
+      const replacement = await pic.resolve();
       const lines = [note.trim() || t('This picture shows a minor.', '이 그림에 미성년자가 나와요.')];
       if (picked) lines.push(PIC + picked);
       if (replacement) lines.push(REPL + replacement);
@@ -113,7 +154,7 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
       d.toast(t('Reported, thanks! We will replace it before publishing.', '알려 주셔서 고마워요! 게시 전에 교체할게요.'), 'success');
       onDone();
     } catch (e) {
-      d.toast(e instanceof ApiError ? e.message : String(e), 'error');
+      d.toast(e instanceof ApiError ? e.message : String((e as Error).message ?? e), 'error');
     } finally {
       setBusy(false);
     }
@@ -122,7 +163,7 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
       <DialogTitle>{t('Minor in this picture', '이 그림에 미성년자가 있어요')}</DialogTitle>
-      <DialogContent onPaste={(e) => takeFile(Array.from(e.clipboardData.files)[0])}>
+      <DialogContent onPaste={pic.onPaste}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
           {t('The picture of this option shows a child or someone who looks underage. We replace such pictures before the game is published. A replacement suggestion helps a lot.',
             '이 선택지의 그림에 아이나 미성년자로 보이는 인물이 나와요. 이런 그림은 게시 전에 교체합니다. 교체할 그림을 제안해 주시면 큰 도움이 돼요.')}
@@ -139,25 +180,7 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
           value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 1500 }}
         />
         <Typography variant="subtitle2" sx={{ mt: 1.5 }}>{t('Replacement (optional)', '교체할 그림 (선택)')}</Typography>
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
-          <Button size="small" variant="outlined" component="label">
-            {t('Choose file', '파일 선택')}
-            <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => takeFile(e.target.files?.[0])} />
-          </Button>
-          <Typography variant="caption" color="text.secondary">{t('or paste (Ctrl+V)', '또는 붙여넣기 (Ctrl+V)')}</Typography>
-        </Stack>
-        {preview && (
-          <Stack direction="row" spacing={1} alignItems="flex-end" sx={{ mt: 1 }}>
-            <img src={preview} alt="" style={thumb} />
-            <Button size="small" color="inherit" onClick={() => setFile(null)}>{t('Remove', '빼기')}</Button>
-          </Stack>
-        )}
-        {!file && (
-          <TextField
-            label={t('…or a link to a picture', '…또는 그림 링크')} fullWidth size="small" sx={{ mt: 1 }}
-            value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://"
-          />
-        )}
+        {pic.node}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} color="inherit">{t('Cancel', '취소')}</Button>
@@ -167,8 +190,71 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
   );
 }
 
+// Trusted+ (lab flag picFix): put a picture of the game in place of another one by hand – a redrawn or
+// translated picture. With `comment` it answers that report (the server resolves it).
+export function ReplacePictureDialog({ u, comment, open, onClose, onDone }: {
+  u: string; comment?: string; open: boolean; onClose: () => void; onDone?: () => void;
+}) {
+  const t = useT();
+  const d = useDesk();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pic = usePictureInput();
+  const target = lineTarget(u);
+  const now = d.imageFixes[target];
+  const picked = d.pickedImage(u);
+
+  useEffect(() => { if (!open) { setNote(''); pic.reset(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      const src = await pic.resolve();
+      if (!src) throw new Error(t('Choose a picture first.', '먼저 그림을 고르세요.'));
+      await d.setImageFix({ target, src, note: note.trim(), comment });
+      d.toast(t('Picture replaced', '그림을 교체했어요'), 'success');
+      onDone?.();
+      onClose();
+    } catch (e) {
+      d.toast(e instanceof ApiError ? e.message : String((e as Error).message ?? e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>{t('Replace the picture', '그림 교체')}</DialogTitle>
+      <DialogContent onPaste={pic.onPaste}>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          {t('The new picture shows in the game on the desk at once and goes into the published game. Keep the same proportions as the old one.',
+            '새 그림은 바로 게임에 보이고 게시되는 게임에도 들어가요. 원래 그림과 같은 비율로 맞춰 주세요.')}
+        </Typography>
+        <Stack direction="row" spacing={1.5} sx={{ mb: 1 }} flexWrap="wrap" useFlexGap>
+          {picked && <ReportImage src={picked} label={t('In the game', '게임 속 그림')} />}
+          {now?.img && !now.cut && !now.remove && <ReportImage src={now.img} label={t('Current replacement', '지금 교체된 그림')} />}
+        </Stack>
+        {!picked && (
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1 }}>
+            {t(`Picture of ${target}`, `${target}의 그림`)}
+          </Typography>
+        )}
+        {pic.node}
+        <TextField
+          label={t('Note (optional)', '메모 (선택)')} fullWidth size="small" sx={{ mt: 1.5 }}
+          value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 500 }}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} color="inherit">{t('Cancel', '취소')}</Button>
+        <Button variant="contained" disabled={busy || pic.empty} onClick={send}>{t('Replace', '교체')}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 // Container of a line: r.X/o.Y#text → r.X/o.Y (the picture belongs to the row / option / addon).
-function lineTarget(u: string): string {
+export function lineTarget(u: string): string {
   return u.split('#')[0].replace(/\/[qs]\d+$/, '');
 }
 

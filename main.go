@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -687,7 +688,9 @@ func buildCatalogItemsJSON(app core.App, filter string, params dbx.Params, sort 
 			"original_release": r.GetBool("original_release"),
 			// bumped_at: "Bump!" badge; gold_tags: gold chips. Keep in sync with CATALOG_GAME_FIELDS.
 			"bumped_at": r.GetString("bumped_at"),
-			"gold_tags": r.Get("gold_tags"),
+			// game_updated_at: "Updated" badge (owner/mod bump); "" until the field exists.
+			"game_updated_at": r.GetString("game_updated_at"),
+			"gold_tags":       r.Get("gold_tags"),
 		}
 		expand := map[string]any{}
 		if authors := r.ExpandedAll("authors"); len(authors) > 0 {
@@ -829,10 +832,21 @@ func createCommentNotifications(app core.App, comment *core.Record, actorID, gam
 	// Skip reserved/system uploaders: catalog imports are attributed to a reserved account
 	// ("Archive"); notifying it is noise, and a person later claiming a same-named account would get
 	// pings for games they never touched.
+	// A build gets its own type so the bell says so, and the uploader can mute builds
+	// (users.mute_build_notifications). Builds are always top-level, so only this branch cares.
 	if game, gerr := app.FindRecordById("games", gameID); gerr == nil {
 		if up := game.GetString("uploader"); up != "" {
 			if uploader, uerr := app.FindRecordById("users", up); uerr == nil && !uploader.GetBool("is_reserved") {
-				add(up, "comment_on_game")
+				if !isBuildComment(content) {
+					add(up, "comment_on_game")
+				} else if !uploader.GetBool("mute_build_notifications") {
+					add(up, buildNotificationType(coll))
+				} else if up != actorID {
+					// Muted: reserve the slot so a mention inside the build doesn't ping anyway.
+					if _, exists := recipients[up]; !exists {
+						recipients[up] = ""
+					}
+				}
 			}
 		}
 	}
@@ -846,6 +860,9 @@ func createCommentNotifications(app core.App, comment *core.Record, actorID, gam
 	}
 
 	for userID, ntype := range recipients {
+		if ntype == "" {
+			continue
+		}
 		n := core.NewRecord(coll)
 		n.Set("recipient", userID)
 		n.Set("type", ntype)
@@ -857,6 +874,21 @@ func createCommentNotifications(app core.App, comment *core.Record, actorID, gam
 			log.Printf("notifications: failed to create %s for %s: %v", ntype, userID, serr)
 		}
 	}
+}
+
+// Engine builds (cyoaBuild JSON, cheat bridge) and notebook builds (```cyoa-notebook fence). Same test as the
+// thread's "Builds" filter (commentsApi.ts).
+func isBuildComment(content string) bool {
+	return strings.Contains(content, "cyoaBuild") || strings.Contains(content, "cyoa-notebook")
+}
+
+// "build_on_game" until PB/add_build_notifications.py adds it to the select, plain "comment_on_game" (a value the
+// select rejects would drop the notification).
+func buildNotificationType(coll *core.Collection) string {
+	if f, ok := coll.Fields.GetByName("type").(*core.SelectField); ok && slices.Contains(f.Values, "build_on_game") {
+		return "build_on_game"
+	}
+	return "comment_on_game"
 }
 
 var moderatorMentionRE = regexp.MustCompile(`(?i)(^|[^\w@])@moderators?\b`)
@@ -2111,6 +2143,7 @@ func main() {
 
 	registerCatalogSnapshotRefresh(app)
 	registerTagDictionary(app)
+	registerTagNameGuard(app)
 
 	registerSitemapInvalidation(app)
 

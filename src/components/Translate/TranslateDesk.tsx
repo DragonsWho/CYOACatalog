@@ -18,6 +18,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import PublishIcon from '@mui/icons-material/Publish';
+import ImageNotReadyIcon from '@mui/icons-material/HideImageOutlined';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import MoveDownIcon from '@mui/icons-material/MoveDown';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
@@ -48,6 +49,7 @@ import UnitPanel from './UnitPanel';
 import WallPanel from './WallPanel';
 import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } from './i18n';
 import { UiToggle } from './TranslateHub';
+import { RatingProps, ratingFits } from './rating';
 import { deadlineLeft } from './progress';
 import { inGameOrder, keyToUnit } from './text';
 import { DeadlineIcon, PickIcon, ReadIcon, SignoffIcon } from './icons';
@@ -107,17 +109,17 @@ function headerBottom(): number {
   return el ? Math.max(0, Math.round(el.getBoundingClientRect().bottom)) : 56;
 }
 
-export default function TranslateDesk() {
+export default function TranslateDesk(rating: RatingProps) {
   const { key = '' } = useParams();
   const [ui, setUi] = useState<UiLang>(initialUiLang);
   return (
     <UiLangContext.Provider value={ui}>
-      <DeskBody key={key} projectKey={key} ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} />
+      <DeskBody key={key} projectKey={key} ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} {...rating} />
     </UiLangContext.Provider>
   );
 }
 
-function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; setUi: (l: UiLang) => void }) {
+function DeskBody({ projectKey, ui, setUi, filterMode, onFilterModeChange }: { projectKey: string; ui: UiLang; setUi: (l: UiLang) => void } & RatingProps) {
   const t = useT();
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
@@ -562,7 +564,7 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     return {
       key: projectKey, st, units, unitById,
       role: st.role, canWrite: st.can_write,
-      canModerate: st.role === 'trusted' || st.role === 'coordinator',
+      canModerate: st.role === 'trusted' || st.role === 'moderator' || st.role === 'coordinator',
       srcLang: st.project.src_lang, dstLang: st.project.dst_lang,
       current, isEdited: (u) => u in overrides, stat: (u) => st.units[u] ?? {},
       seen: seen.current, glossary: st.glossary,
@@ -614,6 +616,22 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
         <Stack spacing={1.5} alignItems="center" sx={{ maxWidth: 420, textAlign: 'center' }}>
           <ErrorOutlineIcon color="error" sx={{ fontSize: 40 }} />
           <Typography>{err}</Typography>
+          <Button variant="outlined" component={RouterLink} to={deskPath} sx={{ textTransform: 'none' }}>{t('All games', '모든 게임')}</Button>
+        </Stack>
+      </Box>
+    );
+  }
+  // An adult game in SFW mode: the same gate as the catalogue – nothing of the game loads until the
+  // visitor switches the filter (which asks for age once).
+  if (st && !ratingFits(st.project, filterMode === 'nsfw' ? 'all' : filterMode)) {
+    return (
+      <Box sx={{ position: 'fixed', top: `${top}px`, left: 0, right: 0, bottom: 0, zIndex: 3, display: 'grid', placeItems: 'center', p: 2 }}>
+        <Stack spacing={1.5} alignItems="center" sx={{ maxWidth: 420, textAlign: 'center' }}>
+          <Typography variant="h6">{st.project.title}</Typography>
+          <Typography color="text.secondary">{t('This game is for adults (NSFW). The SFW filter is on.', '성인용(NSFW) 게임이에요. SFW 필터가 켜져 있어요.')}</Typography>
+          {onFilterModeChange && (
+            <Button variant="contained" onClick={() => onFilterModeChange('all')} sx={{ textTransform: 'none' }}>{t('Show adult games', '성인 게임 보기')}</Button>
+          )}
           <Button variant="outlined" component={RouterLink} to={deskPath} sx={{ textTransform: 'none' }}>{t('All games', '모든 게임')}</Button>
         </Stack>
       </Box>
@@ -795,11 +813,22 @@ function DeskBody({ projectKey, ui, setUi }: { projectKey: string; ui: UiLang; s
     </Box>
   ) : gameView;
 
+  // lab picFix: open picture reports (minor / text in a picture) = the first release waits, say so loudly
+  const picsOpen = lab('picFix') && p.status !== 'published' && (st.role === 'trusted' || st.role === 'moderator' || st.role === 'coordinator') ? st.pictures_open ?? 0 : 0;
   const signChip = (
-    <Tooltip title={t('Proofreaders who finished the game. Three and no disputes = ready to publish.', '끝까지 플레이한 검수자. 3명 + 논쟁 없음 = 게시 준비 완료.')}>
-      <Chip size="small" variant="outlined" color={signs >= need ? 'success' : 'default'} icon={<SignoffIcon sx={{ fontSize: 16 }} />}
-        label={t(`${signs} of ${need} sign-offs`, `서명 ${signs}/${need}`)} onClick={() => { setUnit(null); setTab('progress'); }} />
-    </Tooltip>
+    <>
+      <Tooltip title={t('Proofreaders who finished the game. Three and no disputes = ready to publish.', '끝까지 플레이한 검수자. 3명 + 논쟁 없음 = 게시 준비 완료.')}>
+        <Chip size="small" variant="outlined" color={signs >= need ? 'success' : 'default'} icon={<SignoffIcon sx={{ fontSize: 16 }} />}
+          label={t(`${signs} of ${need} sign-offs`, `서명 ${signs}/${need}`)} onClick={() => { setUnit(null); setTab('progress'); }} />
+      </Tooltip>
+      {picsOpen > 0 && (
+        <Tooltip title={t('Pictures still to replace (a minor, or untranslated text in a picture). Publish waits for them – see Discussion → Problems.',
+          '아직 교체할 그림이 있어요 (미성년자 또는 번역 안 된 그림 속 글자). 게시는 이것을 기다려요 – 토론 → 문제.')}>
+          <Chip size="small" color="error" icon={<ImageNotReadyIcon sx={{ fontSize: 16 }} />}
+            label={t(`Not ready: ${picsOpen} picture${picsOpen === 1 ? '' : 's'}`, `준비 안 됨: 그림 ${picsOpen}개`)} />
+        </Tooltip>
+      )}
+    </>
   );
   // On laptop widths the title row holds the game controls too, so the right side gets short labels
   // (full ones in the tooltips) and never wraps onto a second line.
@@ -1183,6 +1212,7 @@ function CoordinatorBox() {
 function PublishBox() {
   const t = useT();
   const d = useDesk();
+  const lab = useLab();
   const p = d.st.project;
   const storeKey = `tr-publish-job:${d.key}`;
   const [job, setJob] = useState<ImportJob | null>(null);
@@ -1215,8 +1245,15 @@ function PublishBox() {
     setBusy(false);
   };
 
+  const picsOpen = lab('picFix') && p.status !== 'published' ? d.st.pictures_open ?? 0 : 0;
   return (
     <Box sx={{ mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+      {picsOpen > 0 && (
+        <Alert severity="error" sx={{ mb: 1, py: 0 }}>
+          {t(`Not ready for release: ${picsOpen} picture${picsOpen === 1 ? '' : 's'} still to replace (a minor, or untranslated text in a picture). Publish refuses until each report has a replacement or is marked done.`,
+            `아직 게시할 수 없어요: 교체할 그림 ${picsOpen}개 (미성년자 또는 번역 안 된 그림 속 글자). 모든 신고에 교체 그림이 있거나 처리됨이 되어야 게시돼요.`)}
+        </Alert>
+      )}
       <Stack direction="row" spacing={1} alignItems="center">
         <Button size="small" variant="contained" startIcon={<PublishIcon />} disabled={busy || active} onClick={publish}>
           {p.status === 'published' ? t('Publish again', '다시 게시') : t('Publish', '게시')}

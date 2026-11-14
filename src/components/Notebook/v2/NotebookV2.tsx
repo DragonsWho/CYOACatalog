@@ -43,6 +43,8 @@ import ZoomOutMap from '@mui/icons-material/ZoomOutMap';
 import ContentPaste from '@mui/icons-material/ContentPaste';
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
 import Logout from '@mui/icons-material/Logout';
+import StyleOutlined from '@mui/icons-material/StyleOutlined';
+import { mkAsk, useMkSignal } from '../../Markup/ask';
 import { isBeta, setBeta } from '../../../utils/beta';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import type { BundleManifest } from '../../StaticViewer/bundle';
@@ -230,7 +232,7 @@ export default function NotebookV2({ game, manifest, wide, getPos, onJump, view,
   openRef.current = (t) => { series.flush(); setNbPrefs({ off: false }); setCurMode(null); setSheetMode('log'); setQuick(false); setOpen(true); if (t) toast(t); };
   const jumpRef = useRef(onJump);
   jumpRef.current = onJump;
-  useEffect(() => nbRegisterHost({ game: game.id, gameTitle: game.title, open: (t) => openRef.current(t), jump: (p) => jumpRef.current(p) }), [game.id, game.title]);
+  useEffect(() => nbRegisterHost({ game: game.id, gameTitle: game.title, open: (t) => openRef.current(t), jump: (p) => jumpRef.current(p), toast }), [game.id, game.title, toast]);
   // quickAdd: the line written from a ✎ tap closes the sheet – back to the game, Undo on the bar
   const onAdded = (said: string, ids: string[]) => {
     if (!quick) return false;
@@ -403,6 +405,7 @@ function SlimBar({ st, series, panel, above, onCur, onOpen, onHide, toast, numOp
   rollLabel: string;
 }) {
   const lab = useNbLab();
+  const mkSig = useMkSignal();
   const [pinRef, pin] = usePin(lab('zoomPin'), { kb: true, hideFast: lab('fastHide') });
   const hold = lab('holdRepeat');
   const curs = st?.curs ?? [];
@@ -508,6 +511,10 @@ function SlimBar({ st, series, panel, above, onCur, onOpen, onHide, toast, numOp
           </Box>
         )}
         {!six && <SqBtn label="Take back the last entry" onClick={undo} disabled={!canUndo} sx={{ opacity: canUndo ? 1 : 0.35 }}><Undo /></SqBtn>}
+        {mkSig.live && (
+          <SqBtn data-lab="cards" label={mkSig.mode === 'markup' ? 'Back to playing' : 'Fix the cards'} aria-pressed={mkSig.mode === 'markup'} onClick={() => mkAsk('toggle')}
+            sx={mkSig.mode === 'markup' ? { bgcolor: '#fff', color: '#111', borderColor: '#fff' } : undefined}><StyleOutlined /></SqBtn>
+        )}
         {onHide && <SqBtn label="Hide the points bar" onClick={onHide}><KeyboardArrowDown /></SqBtn>}
       </Box>
     </Box>
@@ -535,7 +542,7 @@ function CurCtl({ c, pend, hold, tight, soft, onStep, onNum }: {
       ...(soft ? { bgcolor: 'rgba(255,255,255,.05)', borderRadius: '10px' } : {}),
     }}>
       <PmBtn soft={soft} w={pmW} label={`${c.name}: minus ${step}`} {...minus}>−</PmBtn>
-      <ButtonBase component={onNum ? 'button' : 'span'} disabled={!onNum} onClick={onNum} aria-label={`${c.name} ${fmt(v)}${onNum ? ': type an amount, edit or add points' : ''}`} sx={{
+      <ButtonBase data-nb-cur={c.id} component={onNum ? 'button' : 'span'} disabled={!onNum} onClick={onNum} aria-label={`${c.name} ${fmt(v)}${onNum ? ': type an amount, edit or add points' : ''}`} sx={{
         ...num, ...(onNum ? { '&:active': { bgcolor: BTN_BG } } : { cursor: 'default', '&.Mui-disabled': { pointerEvents: 'none' } }),
       }}>
         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'baseline', ...(mark && v < 0 ? negLine : {}) }}>
@@ -660,6 +667,7 @@ function Panel({
   nav?: NbNav;                  // lab goTo: "Go to" – the game's pages and chapters
 }) {
   const lab = useNbLab();
+  const mkSig = useMkSignal();
   const w = win ?? null;
   // the window is the PC design: always the head, the receipt rows, points rows and dice; the build takes the room left
   const head = lab('sheetHead') || !!w;
@@ -788,7 +796,7 @@ function Panel({
               (The window shows its folded totals on a line of their own, under the head.) */}
           <Stack direction="row" spacing={0.25} sx={{ overflowX: 'auto', minWidth: 0, flex: 1, scrollbarWidth: 'none' }}>
             {!w && !(pts && tools) && curs.map((c) => (
-              <ButtonBase key={c.id} onClick={() => (ptsM ? onMode('points') : pts ? blurAll() : onCur({ k: 'cur', id: c.id }))}
+              <ButtonBase key={c.id} data-nb-cur={c.id} onClick={() => (ptsM ? onMode('points') : pts ? blurAll() : onCur({ k: 'cur', id: c.id }))}
                 aria-label={`${c.name} ${fmt(c.value)}: ${ptsM ? 'set up the points' : pts ? 'show the points' : 'edit'}`}
                 sx={{ px: 0.75, height: 32, borderRadius: '7px', flexShrink: 0, '@media (hover: hover)': { '&:hover': { bgcolor: BTN_BG } } }}>
                 <Box component="span" sx={{ display: 'inline-flex', alignItems: 'baseline', ...(mark && c.value < 0 ? negLine : {}) }}>
@@ -829,6 +837,14 @@ function Panel({
             </Tooltip>
           )}
           {lab('saveIcon') && <SaveIcon onLogin={share?.login} />}
+          {mkSig.live && (
+            <Tooltip title={mkSig.mode === 'markup' ? 'Back to playing' : 'Fix the cards: frames, names, prices, rules'}>
+              <IconButton data-lab="cards" size="small" onClick={() => mkAsk('toggle')} aria-label="Fix the cards" aria-pressed={mkSig.mode === 'markup'}
+                sx={{ flexShrink: 0, ...(mkSig.mode === 'markup' ? { color: '#111', bgcolor: '#fff', '&:hover': { bgcolor: '#e8e8e8' } } : { color: 'text.secondary' }) }}>
+                <StyleOutlined fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
           {gear && (
             <IconButton data-lab="calcMenu" data-nb-runmenu size="small" onClick={() => { onBrowse(); setRunOpen(false); setSetOpen((o) => !o); }} aria-label="Calculator settings" sx={{ color: setOpen ? '#fff' : 'text.secondary' }}>
               <Settings fontSize="small" />
@@ -902,7 +918,7 @@ function Panel({
   const foldedRow = folded ? (
     <Stack data-lab="ptsFold" direction="row" spacing={0.25} useFlexGap sx={{ px: 1, py: 0.5, flexWrap: 'wrap', rowGap: '2px', borderBottom: `1px solid ${PANEL_BD}`, flexShrink: 0 }}>
       {curs.map((c) => (
-        <ButtonBase key={c.id} onClick={unfold} aria-label={`${c.name} ${fmt(c.value)}: show − / + for the points`} title="Show − / +"
+        <ButtonBase key={c.id} data-nb-cur={c.id} onClick={unfold} aria-label={`${c.name} ${fmt(c.value)}: show − / + for the points`} title="Show − / +"
           sx={{ px: 0.5, height: 28, borderRadius: '7px', flexShrink: 0, '@media (hover: hover)': { '&:hover': { bgcolor: BTN_BG } } }}>
           <Box component="span" sx={{ display: 'inline-flex', alignItems: 'baseline', ...(mark && c.value < 0 ? negLine : {}) }}>
             <Num v={c.value} color={c.color} mark={mark} size={16} />
@@ -924,7 +940,7 @@ function Panel({
   ) : null;
   const curPanelEl = curPanel ? <Box sx={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>{curPanel}</Box> : null;
   const logEl = (
-      <Box ref={listCb} data-nb-nograb={w ? '' : undefined} sx={{
+      <Box ref={listCb} data-nb-build="" data-nb-nograb={w ? '' : undefined} sx={{
         overflowY: 'auto', px: 1,
         ...(w ? { flex: 1, minHeight: w.tier === 'L' && !split && !folded ? 88 : 0, borderTop: w.tier === 'L' || split || folded ? 0 : `1px solid ${PANEL_BD}`, transition: 'opacity .15s' }
           : fit ? { flex: '0 1 auto', minHeight: 0 } : { flex: 1, borderTop: 1, borderColor: 'divider' }),
@@ -1107,6 +1123,7 @@ function SettingsMenu({ up, pc, win, onHide, onClose }: { up: boolean; pc: boole
   const close = useRef(onClose);
   close.current = onClose;
   const prefs = useNbPrefs();
+  const mkSig = useMkSignal();
   useEffect(() => {
     const away = (e: PointerEvent) => { if (!(e.target as Element | null)?.closest?.('[data-nb-runmenu]')) close.current(); };
     document.addEventListener('pointerdown', away, true);
@@ -1147,6 +1164,22 @@ function SettingsMenu({ up, pc, win, onHide, onClose }: { up: boolean; pc: boole
             <span>Fold into a bar<Box component="span" sx={sub}>points and the input line at the bottom</Box></span>
           </ButtonBase>
         </>
+      )}
+      {mkSig.live && (
+        <Box data-lab="cards">
+          <ButtonBase onClick={() => { onClose(); mkAsk('toggle'); }} sx={item}>
+            <EditOutlined sx={{ fontSize: 18 }} />
+            <span>{mkSig.mode === 'markup' ? 'Back to playing' : 'Fix the cards'}<Box component="span" sx={sub}>{mkSig.mode === 'markup' ? 'taps take cards again' : 'a wrong frame, name, price or rule'}</Box></span>
+          </ButtonBase>
+          <ButtonBase onClick={() => { onClose(); mkAsk('prefs'); }} sx={item}>
+            <StyleOutlined sx={{ fontSize: 18 }} />
+            <span>Cards look<Box component="span" sx={sub}>outlines, picked cards, requirements</Box></span>
+          </ButtonBase>
+          <ButtonBase onClick={() => { onClose(); mkAsk('edits'); }} sx={item}>
+            <History sx={{ fontSize: 18 }} />
+            <span>Edits in this game<Box component="span" sx={sub}>everyone’s and yours</Box></span>
+          </ButtonBase>
+        </Box>
       )}
       {isBeta() && (
         <ButtonBase onClick={() => { setBeta(false); window.location.reload(); }} sx={item}>

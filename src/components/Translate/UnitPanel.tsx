@@ -23,12 +23,14 @@ import OutlinedFlagIcon from '@mui/icons-material/OutlinedFlag';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
+import ImageReplaceIcon from '@mui/icons-material/Collections';
 import { KIND_ICON } from './icons';
 import { useCtxLabel } from './ctx';
 import { Diff } from './diff';
 import { ApiError, Comment, Edit, WallItem, trApi } from './api';
 import { CommentBox, CommentCard, EditCard } from './cards';
-import { MinorImageDialog, PictureFixStatus } from './MinorImage';
+import { useLab } from './lab/flags';
+import { MinorImageDialog, PictureFixStatus, ReplacePictureDialog } from './MinorImage';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { checkText, isLeftover, lostTags, readable, restoreSpacing, richSafe, textColors } from './text';
@@ -61,6 +63,8 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [minorOpen, setMinorOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const lab = useLab();
   const [reportAt, setReportAt] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [talk, setTalk] = useState(false);
@@ -265,13 +269,21 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
       <MenuItem onClick={() => { setReportAt(null); setMinorOpen(true); }} sx={{ color: 'error.light' }}>
         <ListItemIcon><KIND_ICON.minor_image fontSize="small" color="error" /></ListItemIcon>{t('A picture shows a minor…', '그림에 미성년자가 있어요…')}
       </MenuItem>
+      {d.canModerate && lab('picFix') && (
+        <MenuItem onClick={() => { setReportAt(null); setReplaceOpen(true); }}>
+          <ListItemIcon><ImageReplaceIcon fontSize="small" /></ListItemIcon>{t('Replace the picture…', '그림 교체…')}
+        </MenuItem>
+      )}
     </Menu>
   );
   const minorDialog = (
-    <MinorImageDialog
-      u={u} picked={d.pickedImage(u)} open={minorOpen} onClose={() => setMinorOpen(false)}
-      onDone={() => { setMinorOpen(false); load(); d.refresh(); }}
-    />
+    <>
+      <MinorImageDialog
+        u={u} picked={d.pickedImage(u)} open={minorOpen} onClose={() => setMinorOpen(false)}
+        onDone={() => { setMinorOpen(false); load(); d.refresh(); }}
+      />
+      {replaceOpen && <ReplacePictureDialog u={u} open onClose={() => setReplaceOpen(false)} onDone={() => { load(); d.refresh(); }} />}
+    </>
   );
   const rawToggle = (
     <Tooltip title={t('Show raw HTML', 'HTML 보기')}>

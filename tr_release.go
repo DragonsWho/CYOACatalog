@@ -139,11 +139,23 @@ func (c trCtx) releaseInfo(p *trProject) map[string]any {
 	if trRepublishOn() {
 		out["next"] = trNextRepublish(time.Now()).Format(trPBTime)
 	}
-	if n, _ := c.app.CountRecords("tr_comments", dbx.NewExp("project = {:p} AND kind = 'minor_image' AND resolved = false",
-		dbx.Params{"p": p.key()})); n > 0 {
+	if n := c.openPictureReports(p.key(), false); n > 0 {
 		out["blocked"] = fmt.Sprintf("%d picture report(s) open", n)
 	}
 	return out
+}
+
+// openPictureReports: unresolved reports that stop a publish. A minor in a picture always does; untranslated
+// text in a picture (withText) only stops the first release – the weekly update of a released game should
+// not stall on it, the old picture is already out.
+func (c trCtx) openPictureReports(key string, withText bool) int {
+	kinds := "kind = 'minor_image'"
+	if withText {
+		kinds = "(kind = 'minor_image' OR kind = 'image_text')"
+	}
+	n, _ := c.app.CountRecords("tr_comments", dbx.NewExp("project = {:p} AND "+kinds+" AND resolved = false",
+		dbx.Params{"p": key}))
+	return int(n)
 }
 
 // trPublishErr carries the HTTP status for the Publish button.
@@ -163,9 +175,8 @@ func (c trCtx) enqueuePublish(p *trProject, by string, extra map[string]any) (*c
 	if err != nil {
 		return nil, &trPublishErr{http.StatusBadRequest, err.Error()}
 	}
-	if open, _ := c.app.CountRecords("tr_comments", dbx.NewExp("project = {:p} AND kind = 'minor_image' AND resolved = false",
-		dbx.Params{"p": p.key()})); open > 0 {
-		return nil, &trPublishErr{http.StatusConflict, fmt.Sprintf("%d picture report(s) still open: accept a replacement or mark them done first", open)}
+	if open := c.openPictureReports(p.key(), p.status != "published"); open > 0 {
+		return nil, &trPublishErr{http.StatusConflict, fmt.Sprintf("%d picture report(s) still open: replace the picture or mark them done first", open)}
 	}
 	source, err := c.store.get(p.key() + "/" + p.rec.GetString("source_file"))
 	if err != nil {

@@ -8,10 +8,14 @@ package main
 // the project.json and upserts hosted_games + game_variants. Re-publishing bumps the slot version.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"io"
+	"log"
 	"net/url"
 	"regexp"
 	"strings"
@@ -172,6 +176,16 @@ func trPublishDone(c trCtx, job *core.Record) error {
 		files++
 		size += int64(len(body))
 	}
+	// Browser tab: the entry page keeps the original <title>; put the desk title there.
+	if t := strings.TrimSpace(proj.GetString("title")); t != "" {
+		entry := src.GetString("entry_point")
+		if entry == "" {
+			entry = "index.html"
+		}
+		if err := trRetitleEntry(srcPrefix+entry, dstPrefix+entry, t); err != nil {
+			log.Printf("tr_publish: tab title of %s: %v", p.Key, err) // the original title stays; not fatal
+		}
+	}
 	// Accepted picture replacements from the desk (the worker pointed them at tr-img/<name>).
 	nImg, sImg, err := trCopyFixImages(c.store, p.Key, dstPrefix)
 	if err != nil {
@@ -234,7 +248,15 @@ func trPublishDone(c trCtx, job *core.Record) error {
 		job.Set("result", string(b))
 		return nil
 	}
-	if gameID := proj.GetString("game"); gameID != "" {
+	// A card made from the translation itself (desk.py card) already plays this copy: no variant for it.
+	gameID := proj.GetString("game")
+	if gameID != "" {
+		if g, err := app.FindRecordById("games", gameID); err == nil && trSameGameURL(g.GetString("iframe_url"), playURL) {
+			gameID = ""
+			purgeGamePage(app, g.Id) // new version of the same URL: the card page caches it
+		}
+	}
+	if gameID != "" {
 		v, err := app.FindFirstRecordByFilter("game_variants", "game = {:g} && language = {:l} && version_label = ''",
 			dbx.Params{"g": gameID, "l": p.Dst})
 		if err != nil {
@@ -260,6 +282,12 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	}
 	trPruneSlot(app, dst, p.HostingSlug)
 
+	// No catalogue card yet: the worker builds one in the publication queue (tr_card.go).
+	if proj.GetString("game") == "" {
+		if j, err := c.enqueueCard(p.Key, ""); err == nil {
+			result["card_job"] = j.Id
+		}
+	}
 	proj.Set("status", "published")
 	if tp, err := c.project(p.Key); err == nil {
 		proj.Set("credits", c.credits(tp))
@@ -292,4 +320,42 @@ func trEscapeKey(k string) string {
 		parts[i] = url.PathEscape(p)
 	}
 	return strings.Join(parts, "/")
+}
+
+var trTitleRe = regexp.MustCompile(`(?is)<title[^>]*>.*?</title>`)
+
+// trRetitleEntry: the entry HTML of the copy with <title> set to title (no <title> = left as is).
+func trRetitleEntry(srcKey, dstKey, title string) error {
+	obj, err := hostingR2.GetObject(context.TODO(), &s3.GetObjectInput{Bucket: aws.String(hostingBucket), Key: aws.String(srcKey)})
+	if err != nil {
+		return err
+	}
+	defer obj.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(obj.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	if !trTitleRe.Match(raw) {
+		return nil
+	}
+	tag := "<title>" + html.EscapeString(title) + "</title>"
+	out := trTitleRe.ReplaceAllLiteral(raw, []byte(tag))
+	ctype := "text/html; charset=utf-8"
+	if obj.ContentType != nil && *obj.ContentType != "" {
+		ctype = *obj.ContentType
+	}
+	_, err = hostingR2.PutObject(context.TODO(), &s3.PutObjectInput{
+		Bucket: aws.String(hostingBucket), Key: aws.String(dstKey),
+		Body: bytes.NewReader(out), ContentType: aws.String(ctype),
+	})
+	return err
+}
+
+// trSameGameURL: one hosted copy, whatever the entry path (…/dom-en/ vs …/dom-en/index.html).
+func trSameGameURL(a, b string) bool {
+	norm := func(u string) string {
+		u = strings.TrimSuffix(strings.TrimSpace(u), "index.html")
+		return strings.TrimSuffix(u, "/")
+	}
+	return a != "" && norm(a) == norm(b)
 }

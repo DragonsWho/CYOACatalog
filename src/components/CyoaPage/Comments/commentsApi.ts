@@ -21,11 +21,17 @@ export type SortMode = 'new' | 'old' | 'top';
 export type ThreadFilter = 'all' | 'comments' | 'builds';
 
 // Notebook builds (```cyoa-notebook, Notebook/v2/share.ts) count as builds too; the cheat gate still looks only at
-// BUILD_MARKER (engine builds).
-const FILTER_EXPR: Record<ThreadFilter, string> = {
-  all: '',
-  comments: ` && content !~ "${BUILD_MARKER}" && content !~ "${POST_FENCE}"`,
-  builds: ` && (content ~ "${BUILD_MARKER}" || content ~ "${POST_FENCE}")`,
+// BUILD_MARKER (engine builds). Same test as isBuildComment in main.go.
+const IS_BUILD = `(content ~ "${BUILD_MARKER}" || content ~ "${POST_FENCE}")`;
+const NOT_BUILD = `content !~ "${BUILD_MARKER}" && content !~ "${POST_FENCE}"`;
+
+// Root query of a tab as ordered streams, each paginated on its own; the thread shows a stream only once the one
+// before it is fully loaded. "All" puts comments above builds (a long build wall buried the talk); a pinned build
+// stays on top with the comments.
+export const ROOT_STREAMS: Record<ThreadFilter, string[]> = {
+  all: [`(${NOT_BUILD} || pinned = true)`, `${IS_BUILD} && pinned = false`],
+  comments: [NOT_BUILD],
+  builds: [IS_BUILD],
 };
 
 // Field whitelist: keeps the `likes`/`children` arrays (potentially huge) and unused author fields
@@ -43,9 +49,10 @@ export async function fetchTopLevel(
   page: number,
   perPage: number,
   filter: ThreadFilter = 'all',
+  stream = 0,
 ): Promise<ListResult<Comment>> {
   return commentsCollection.getList(page, perPage, {
-    filter: `game = "${gameId}" && parent = ""${FILTER_EXPR[filter]}`,
+    filter: `game = "${gameId}" && parent = "" && ${ROOT_STREAMS[filter][stream]}`,
     expand: 'author',
     fields: COMMENT_FIELDS,
     // Pinned comments always first regardless of order.
@@ -62,7 +69,7 @@ export async function fetchRootCounts(
     commentsCollection.getList(1, 1, { ...opts, filter: `game = "${gameId}" && parent = ""` }),
     commentsCollection.getList(1, 1, {
       ...opts,
-      filter: `game = "${gameId}" && parent = ""${FILTER_EXPR.builds}`,
+      filter: `game = "${gameId}" && parent = "" && ${IS_BUILD}`,
     }),
   ]);
   return { roots: all.totalItems, buildRoots: builds.totalItems };

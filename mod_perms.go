@@ -41,6 +41,9 @@ const (
 	permPerms        = "perms"
 	permModUpload    = "mod_upload"
 	permPlayStats    = "play_stats"
+	permTranslations = "translations"
+	permStamps       = "stamps"
+	permMarkup       = "markup"
 )
 
 type modCapability struct {
@@ -64,6 +67,9 @@ var modCapabilities = []modCapability{
 	{permPerms, "Moderator access", "Hand out the permissions on this page"},
 	{permModUpload, "Mod uploads", "Helper app: download games, create reserved author accounts, upload to hosting, submit new cards to the publication queue"},
 	{permPlayStats, "Play stats", "Anonymous per-session play stats of hosted games and the test lab with cheats"},
+	{permTranslations, "Translations", "Translation desk moderator: release translations, run wishes and reports, manage proofreaders and the desk queue"},
+	{permMarkup, "Game markup", "Crowd markup of static games: decide edits, roll back a participant, protect a game, freeze a field"},
+	{permStamps, "Chat stamps", "Put stamp reactions (pack \"stamp\", e.g. FIXED) on chat messages; nobody else can"},
 }
 
 var modPermApp core.App

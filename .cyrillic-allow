@@ -7,3 +7,4 @@
 ^mod_comments_test\.go$
 ^tr_desk_test\.go$
 ^tr_translit\.go$
+^tag_name_guard_test\.go$

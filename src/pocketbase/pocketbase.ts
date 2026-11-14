@@ -179,6 +179,12 @@ export type User = RecordModel & {
   // Author blacklist: relation → authors. Filtered PB-side like blocked_tags. Bare id array; names
   // are fetched only in profile settings.
   blocked_authors?: string[];
+  // Uploader opt-out: no bell row when someone posts a build on their game (main.go createCommentNotifications).
+  // Missing key = field not in the schema yet (PB/add_build_notifications.py) – the toggle hides.
+  mute_build_notifications?: boolean;
+  // Kinds of notifications switched off in the bell's settings ("markup": crowd markup of static games).
+  // Missing key = field not in the schema yet (pb_scripts/2026-11-14_users_notify_off.py) – the switch hides.
+  notify_off?: string[] | null;
 } & {
   expand?: {
     blocked_tags?: Tag[];
@@ -263,6 +269,8 @@ export type Game = RecordModel & {
   // Catalog sort key ("new" = -bumped_at,-created): seeded = created, moved forward by owner/mod
   // bump (game_edits.go).
   bumped_at?: string;
+  // Last owner/mod "Update Bump" (game_edits.go); roulette doesn't touch it. Drives "Updated" badge.
+  game_updated_at?: string;
   hidden?: boolean;
   // "Fresh author release" (the "I'm the author" checkbox on /create). Home pin and "New" badge =
   // original_release && created within PINNED_ORIGINAL_DAYS — both expire on their own. Formerly
@@ -292,7 +300,7 @@ export const pinnedSeenCollection = pb.collection('pinned_seen') as RecordServic
 // placeholder). Per-user "did I upvote" lives on the detail page.
 // Fresh-release pin and "New" badge live N days from created — single source for GameCard (badge)
 // and SearchPage (pin query).
-export { PINNED_ORIGINAL_DAYS, isFreshOriginal, BUMP_FRESH_DAYS, isFreshBump } from '../components/cardGeometry';
+export { PINNED_ORIGINAL_DAYS, isFreshOriginal, BUMP_FRESH_DAYS, isFreshBump, isFreshUpdate } from '../components/cardGeometry';
 
 // --- Per-user pin dismiss --- Anon stores seen ids locally; only fresh pins matter, but trim
 // anyway so it doesn't grow.
@@ -350,7 +358,7 @@ export const CATALOG_GAME_FIELDS = [
   'upvotes_count', 'comments_count', 'gold_tags',
   // created + original_release: home pin and "New" badge. bumped_at: "Bump!" badge (isFreshBump).
   // Cheap scalars replacing an expand.tags scan for the Original tag.
-  'created', 'original_release', 'bumped_at',
+  'created', 'original_release', 'bumped_at', 'game_updated_at',
   'expand.authors.id', 'expand.authors.name',
   'expand.tags.id', 'expand.tags.name',
 ].join(',');
@@ -375,7 +383,7 @@ export const GAME_DETAIL_FIELDS = [
   'cyoa_pages_meta',
   // Card management (owner/mod): owner, self-delete window (created), bump cooldown, edit-form
   // prefill. All light scalars.
-  'uploader', 'created', 'bumped_at', 'original_link', 'release_date',
+  'uploader', 'created', 'bumped_at', 'game_updated_at', 'original_link', 'release_date',
   // original_release: lets the detail page mark the release seen (markPinnedSeen) and hide "New"
   // after expiry.
   'original_release',
@@ -533,8 +541,10 @@ export type Build = RecordModel & {
 export const buildsCollection = pb.collection('builds') as RecordService<Build>;
 
 export type NotificationType =
-  | 'comment_on_game' | 'reply' | 'mention' | 'mod_reply'
-  | 'shout_mention' | 'shout_reply' | 'shout_dm';
+  | 'comment_on_game' | 'build_on_game' | 'reply' | 'mention' | 'mod_reply'
+  | 'shout_mention' | 'shout_reply' | 'shout_dm'
+  // crowd markup of static games (static_markup.go): my edit went out / was turned down / was overridden
+  | 'markup_accepted' | 'markup_rejected' | 'markup_changed';
 
 export type Notification = RecordModel & {
   recipient: string;

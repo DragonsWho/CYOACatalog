@@ -262,6 +262,9 @@ func publishOne(app core.App, q *core.Record, settings *core.Record) (string, er
 	if err := app.Save(rec); err != nil {
 		return "", fmt.Errorf("save games record: %w", err)
 	}
+	for _, h := range pqAfterPublish {
+		h(app, q, rec)
+	}
 	return rec.Id, nil
 }
 

@@ -2,7 +2,7 @@
 // moment, the original files for download, fast (bundle) pages vs the original files – a strip above the pages.
 
 import { useState } from 'react';
-import { Alert, Button, Chip, Paper, Stack, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
+import { Alert, Button, Chip, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
 import TranslateIcon from '@mui/icons-material/Translate';
 import DownloadIcon from '@mui/icons-material/Download';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -11,6 +11,10 @@ import { DownloadDialog } from '../StaticViewer/StaticViewer';
 import { setChatPref, useChatPrefs } from '../Chat/chatPrefs';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import TouchAppOutlinedIcon from '@mui/icons-material/TouchAppOutlined';
+import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
+import { mkAsk, useMkSignal } from '../Markup/ask';
 import type { LabReading } from './useLabBundle';
 
 const langName = (l: string | null) => (l ? LANG_NAMES[l] ?? l : 'Original');
@@ -72,13 +76,25 @@ export function ChatLock() {
 
 const touch = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 
-export function ReadStrip({ r, chatLock }: { r: LabReading; chatLock?: boolean }) {
+export function ReadStrip({ r, chatLock, cards }: { r: LabReading; chatLock?: boolean; cards?: boolean }) {
   const lock = chatLock && touch();
+  const mk = useMkSignal();
   if (!r.manifest && !lock) return null;
   return (
     <Paper data-lab="panelTop" variant="outlined" sx={{ px: 1.5, py: 1, mb: 1.5, borderRadius: 2 }}>
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
         {r.manifest && <Controls r={r} />}
+        {cards && (
+          <>
+            <ToggleButtonGroup data-lab="cards" size="small" exclusive value={mk.mode} onChange={(_, v) => v && mkAsk(v)}>
+              <Tooltip title="Tap a card to take it into your build, tap again to put it back"><ToggleButton value="play" sx={{ textTransform: 'none', px: 1.25, gap: 0.5 }}><TouchAppOutlinedIcon sx={{ fontSize: 18 }} />Play</ToggleButton></Tooltip>
+              <Tooltip title="Fix what was read wrong: a card's frame, name, price or rules"><ToggleButton value="markup" sx={{ textTransform: 'none', px: 1.25, gap: 0.5 }}><EditOutlinedIcon sx={{ fontSize: 18 }} />Fix cards</ToggleButton></Tooltip>
+            </ToggleButtonGroup>
+            <Tooltip title="How the marked cards look">
+              <IconButton data-lab="cards" size="small" color="inherit" aria-label="Cards look" onClick={() => mkAsk('prefs')}><TuneOutlinedIcon fontSize="small" /></IconButton>
+            </Tooltip>
+          </>
+        )}
         {lock && <ChatLock />}
       </Stack>
     </Paper>

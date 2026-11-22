@@ -397,6 +397,7 @@ export const trApi = {
   // Release through the publication queue (tr_card.go) and moderator tools (tr_moderator.go)
   release: () => call<{ items: ReleaseItem[]; quota: Record<string, { left: number; per_day: number }>; role: Role; workers_online: number }>('/release'),
   prepareCard: (key: string) => post<{ job: ImportJob }>(`/release/${enc(key)}/prepare`),
+  manualCard: (key: string) => post<ReleaseCard>(`/release/${enc(key)}/manual`),
   saveCard: (key: string, c: { title?: string; description?: string; tags?: string[]; nsfw?: boolean }) => post<ReleaseCard>(`/release/${enc(key)}/card`, c),
   cardCover: async (key: string): Promise<Blob> => {
     const res = await authedFetch(`/api/tr/release/${enc(key)}/cover`);

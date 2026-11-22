@@ -213,6 +213,94 @@ func registerTrCardRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		return e.JSON(http.StatusOK, map[string]any{"job": workerJobJSON(job, false), "workers_online": len(workersOnline())})
 	}))
 
+	// No worker: turn the original's queue row into the translation's card right here. Keeps the
+	// original's description and screenshot (same game, already English); takes the desk title,
+	// the released copy and the desk tags. The moderator then edits it like a worker-made card.
+	g.POST("/release/{key}/manual", wrap(true, func(e *core.RequestEvent, role string) error {
+		if err := modOnly(e, role); err != nil {
+			return err
+		}
+		p, row, err := project(e)
+		if p == nil {
+			return err
+		}
+		if p.status != "published" {
+			return trErr(e, http.StatusConflict, "publish the translation on the desk first")
+		}
+		if row != nil {
+			return trErr(e, http.StatusConflict, "the card already exists – edit it below")
+		}
+		rel := trLoadRelease(c.store, p.key())
+		if rel == nil || rel.URL == "" {
+			return trErr(e, http.StatusConflict, "no released copy yet: publish on the desk first")
+		}
+		orig := p.rec.GetString("play_url")
+		var src *core.Record
+		if orig != "" {
+			base := strings.TrimSuffix(strings.TrimSuffix(orig, "index.html"), "/")
+			rows, _ := app.FindRecordsByFilter(pqQueueCol, "hosted_url ~ {:u}", "-updated", 10, 0, dbx.Params{"u": base})
+			for _, r := range rows {
+				st := r.GetString("state")
+				if trSameGameURL(r.GetString("hosted_url"), orig) && (st == "awaiting_review" || st == "uploaded") {
+					src = r
+					break
+				}
+			}
+		}
+		if src == nil {
+			return trErr(e, http.StatusConflict, "the original game has no card waiting in review – ask the coordinator")
+		}
+		before := modSnapshot(src, "title", "hosted_url", "tags")
+		srcLang := map[string]string{"ko": "korean", "ja": "japanese", "zh": "chinese", "ru": "russian"}[p.rec.GetString("src_lang")]
+		ids := p.rec.GetStringSlice("tags")
+		if len(ids) == 0 {
+			ids = src.GetStringSlice("tags")
+		}
+		tags := []string{}
+		if recs, err := app.FindRecordsByIds("tags", ids); err == nil {
+			byID := map[string]*core.Record{}
+			for _, t := range recs {
+				byID[t.Id] = t
+			}
+			for _, id := range ids {
+				t := byID[id]
+				if t == nil {
+					continue
+				}
+				n := strings.ToLower(t.GetString("name"))
+				if n == "non-english" || (srcLang != "" && n == srcLang) || n == "translated" {
+					continue
+				}
+				tags = append(tags, id)
+			}
+		}
+		if tr, err := app.FindFirstRecordByFilter("tags", "name = 'Translated'"); err == nil {
+			tags = append(tags, tr.Id)
+		}
+		title := strings.TrimSpace(p.rec.GetString("title"))
+		if title == "" {
+			title = src.GetString("title")
+		}
+		src.Set("title", title)
+		src.Set("hosted_url", rel.URL)
+		src.Set("tags", tags)
+		src.Set("error", "")
+		// the worker's state blob mirrors these; keep it in step so a later worker run sees the release
+		var data map[string]any
+		if raw := src.GetString("data"); raw != "" && json.Unmarshal([]byte(raw), &data) == nil {
+			data["title"] = title
+			data["hosted_url"] = rel.URL
+			data["original"] = true
+			src.Set("data", data)
+		}
+		if err := app.Save(src); err != nil {
+			return trErr(e, http.StatusInternalServerError, "save failed: "+err.Error())
+		}
+		trLog(app, e, trActCard, pqQueueCol+":"+src.Id, before, modSnapshot(src, "title", "hosted_url", "tags"), true,
+			"revert: put the old title / hosted_url / tags back on the queue row")
+		return e.JSON(http.StatusOK, trCardJSON(app, src))
+	}))
+
 	g.GET("/release/{key}/cover", wrap(true, func(e *core.RequestEvent, role string) error {
 		if err := modOnly(e, role); err != nil {
 			return err

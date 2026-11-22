@@ -216,6 +216,18 @@ function GameCard({ it, role, agentLeft, agentPerDay, onChanged }: { it: IntakeI
       <Step n={1} title={t('Game, card and text', '게임 · 카드 · 텍스트')} state={!imp ? 'wait' : active(imp) ? 'run' : imp.status === 'failed' ? 'bad' : hasText ? 'ok' : 'wait'}>
         {imp && active(imp) && (<><LinearProgress sx={{ my: 0.5, height: 3 }} /><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>{imp.progress || t('waiting for the home worker…', '홈 워커 대기 중…')}</Typography></>)}
         {imp?.status === 'failed' && <Alert severity="error" sx={{ py: 0, my: 0.5, whiteSpace: 'pre-wrap' }}>{imp.error}</Alert>}
+        {imp?.status === 'failed' && (imp.payload?.ingest_url || p.play_url) && (
+          <Button size="small" variant="outlined" disabled={working || busy} sx={{ textTransform: 'none', mb: 0.5 }}
+            onClick={() => run(() => {
+              const f = new FormData();
+              f.set('game', imp.payload?.ingest_url || p.play_url);
+              f.set('src', p.src_lang); f.set('dst', p.dst_lang);
+              f.set('key', p.key); if (p.title) f.set('title', p.title);
+              return trApi.importGame(f);
+            }, t('Trying again – the home worker picks it up in a minute.', '다시 시도합니다 – 홈 워커가 곧 처리합니다.'))}>
+            {t('Try again', '다시 시도')}
+          </Button>
+        )}
         {ingest?.status === 'done' && ingest.result?.needs_screenshot && (
           <Alert severity="warning" sx={{ py: 0, my: 0.5 }}>
             {t('The worker could not take a screenshot – the card has a temporary cover. Make one in ', '워커가 스크린샷을 찍지 못해 임시 표지가 들어갔습니다. ')}
@@ -290,10 +302,16 @@ function GameCard({ it, role, agentLeft, agentPerDay, onChanged }: { it: IntakeI
       </Step>
 
       {/* 3. Preview and the desk */}
-      <Step n={3} title={t('Check and put on the desk', '확인 후 데스크에 올리기')} state={done === 0 ? 'wait' : 'todo'}>
-        {done > 0 && (
+      <Step n={3} title={t('Check and put on the desk', '확인 후 데스크에 올리기')} state={!hasText ? 'wait' : 'todo'}>
+        {hasText && done === 0 && (
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+            {t('No machine translation needed: you can put the game on the desk as it is – people then write the translation line by line there.',
+              '기계 번역 없이도 데스크에 올릴 수 있습니다 – 사람들이 거기서 한 줄씩 번역합니다.')}
+          </Typography>
+        )}
+        {hasText && (
           <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }} alignItems="center">
-            <Button size="small" variant="outlined" startIcon={<PlayArrowIcon />} disabled={working || active(preview)}
+            <Button size="small" variant="outlined" startIcon={<PlayArrowIcon />} disabled={working || active(preview) || done === 0}
               onClick={() => run(() => trApi.preview(p.key), t('Building the preview – a minute or two.', '미리보기를 만드는 중 – 1–2분.'))} sx={{ textTransform: 'none' }}>
               {active(preview) ? t('Building the preview…', '미리보기 만드는 중…') : t('Build a preview', '미리보기 만들기')}
             </Button>
@@ -307,7 +325,7 @@ function GameCard({ it, role, agentLeft, agentPerDay, onChanged }: { it: IntakeI
             <Box sx={{ flex: 1 }} />
             <Button size="small" variant="contained" color="success" disabled={working || busy}
               onClick={() => {
-                const warn = pct < 95 ? t(`\n\nOnly ${pct}% of the lines are translated – proofreaders will see the rest in the original language.`, `\n\n${pct}%만 번역됨 – 나머지는 원문으로 보입니다.`) : '';
+                const warn = done === 0 ? t('\n\nNothing is translated yet – proofreaders will translate every line themselves.', '\n\n아직 번역이 없습니다 – 검수자가 모든 줄을 직접 번역합니다.') : pct < 95 ? t(`\n\nOnly ${pct}% of the lines are translated – proofreaders will see the rest in the original language.`, `\n\n${pct}%만 번역됨 – 나머지는 원문으로 보입니다.`) : '';
                 if (window.confirm(t('Open this game for proofreading on the desk?', '이 게임을 데스크에 올려 검수를 시작할까요?') + warn)) {
                   run(() => trApi.saveProject({ key: p.key, status: 'active' }), t('It is on the desk now.', '이제 데스크에 있습니다.'));
                 }

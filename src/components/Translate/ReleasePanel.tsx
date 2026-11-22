@@ -198,7 +198,17 @@ function CardEditor({ it, act, reload }: { it: ReleaseItem; role: Role; act: (f:
           {running ? t('The worker is preparing the card (description + screenshot)…', '작업기가 카드를 준비 중입니다…')
             : t('No card yet. Press "Prepare card" – the worker writes a description and takes a screenshot of the released copy.', '카드가 없습니다. "Prepare card"를 누르세요.')}
         </Typography>
-        {!running && <Button size="small" variant="contained" sx={{ mt: 1 }} onClick={() => act(() => trApi.prepareCard(it.key), t('Card job started.', '카드 작업 시작.'))}>{t('Prepare card', '카드 준비')}</Button>}
+        {it.jobs.card?.status === 'failed' && <Alert severity="warning" sx={{ py: 0, mt: 1, whiteSpace: 'pre-wrap' }}>{t('The worker could not make the card: ', '작업기가 카드를 만들지 못했습니다: ')}{(it.jobs.card.error || '').slice(0, 300)}</Alert>}
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+          {!running && <Button size="small" variant="contained" onClick={() => act(() => trApi.prepareCard(it.key), t('Card job started.', '카드 작업 시작.'))}>{t('Prepare card', '카드 준비')}</Button>}
+          <Button size="small" variant="outlined" onClick={() => act(() => trApi.manualCard(it.key), t('Card made from the original – check the title, description, tags and screenshot.', '원본에서 카드를 만들었습니다 – 확인하세요.'))} sx={{ textTransform: 'none' }}>
+            {t('Make the card myself (no worker)', '직접 카드 만들기 (작업기 없이)')}
+          </Button>
+        </Stack>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+          {t('"Make the card myself" takes the original game\'s card (its English description and screenshot), puts the translated copy and the desk title on it. Edit anything you like, upload a better screenshot, then publish.',
+            '원본 카드(영어 설명, 스크린샷)에 번역본과 제목을 넣습니다. 고친 뒤 공개하세요.')}
+        </Typography>
       </Box>
     );
   }

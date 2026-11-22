@@ -10,25 +10,37 @@
 import { useSyncExternalStore } from 'react';
 
 import { ANON_WORDS } from './anonIdentity';
+import { MASK_ADJECTIVES, MASK_NOUNS } from './anonWords';
 
 const KEY = 'chatlab_anon_mask';
+// One-time migration marker: masks from the old 86-word pool collided too often (2026-11-22), so a
+// stored mask that is exactly an old pool word gets re-rolled once. After the marker is set, a
+// person who picks "Owl" by hand keeps it.
+const MIGRATED_KEY = 'chatlab_anon_mask_v2';
+const LEGACY = new Set(ANON_WORDS.map((w) => w.toLowerCase()));
 
 // The server holds the cap (shoutAnonMaskMax in shoutbox_anon.go); same number here so the input
 // refuses immediately.
 export const ANON_MASK_MAX = 16;
 export const ANON_MASK_MIN = 2;
 
+function pick<T>(a: T[]): T {
+  return a[Math.floor(Math.random() * a.length)];
+}
+
 // Random mask on first visit, not an empty string: empty would mean "derive from the key", i.e. the
 // weekly shuffle we're moving away from.
+// "Adjective Noun", ~19k combos; word lengths guarantee it fits ANON_MASK_MAX (anonWords.ts).
 function randomMask(): string {
-  const i = Math.floor(Math.random() * ANON_WORDS.length);
-  return ANON_WORDS[i];
+  return `${pick(MASK_ADJECTIVES)} ${pick(MASK_NOUNS)}`;
 }
 
 function load(): string {
   try {
     const raw = (localStorage.getItem(KEY) || '').trim();
-    if (raw) return raw.slice(0, ANON_MASK_MAX);
+    const migrated = localStorage.getItem(MIGRATED_KEY) === '1';
+    if (!migrated) localStorage.setItem(MIGRATED_KEY, '1');
+    if (raw && !(!migrated && LEGACY.has(raw.toLowerCase()))) return raw.slice(0, ANON_MASK_MAX);
   } catch { }  // private mode — the mask lives until reload
   const made = randomMask();
   save(made);

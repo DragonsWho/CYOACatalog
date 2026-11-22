@@ -21,7 +21,7 @@ import CasinoOutlinedIcon from '@mui/icons-material/CasinoOutlined';
 import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import { chatTime, clockTime } from '../CyoaPage/Comments/relativeTime';
-import { anonIdentity, nickColor } from '../Shoutbox/anonIdentity';
+import { anonIdentity, anonShortId, nickColor } from '../Shoutbox/anonIdentity';
 import { MOD_NICK_COLOR } from './staff';
 import { renderRichText, emojiOnlyCount } from '../Shoutbox/richText';
 import ReactionBar from '../Emoji/ReactionBar';
@@ -251,6 +251,15 @@ const Nick = styled('span')(
     // Who is owner vs moderator comes from the server list (staff.ts); the row doesn't know.
     '&[data-role="admin"]': { color: 'error.main' },
     '&[data-role="mod"]': { color: MOD_NICK_COLOR },
+  }),
+);
+// Anon short ID (4chan-style), revealed by tapping the nick — phones have no hover for the title.
+const AnonIdTag = styled('span')(
+  css({
+    ...theme.typography.caption,
+    fontSize: 11,
+    fontFamily: 'monospace',
+    color: 'text.secondary',
   }),
 );
 const Clock = styled('span')(
@@ -615,6 +624,7 @@ function MessageRow({
   // no extra renders.
   const { notes } = useChatNotes();
   const [shown, setShown] = useState(() => revealed.has(m.id));
+  const [idShown, setIdShown] = useState(false);
 
   // Day change computed first so the divider also precedes system plaques.
   const daySep = daySepLabel ? <DayDivider label={daySepLabel} /> : null;
@@ -635,6 +645,7 @@ function MessageRow({
   // appeared as "…" (seen as "nick doesn't fit"). Reader-assigned name beats the real one. Not for
   // anons: each message has its own persona.
   const displayName = u ? notes[u.id]?.a || u.name || u.username || 'User' : (anonId?.name ?? 'Anonymous');
+  const anonShort = anonId ? anonShortId(m.anon_key) : '';
   // Own just-sent image renders from tab memory; others from server thumbnails.
   const img = localImageUrl(m.id) || messageImageUrl(m, '360x0');
   // Reserve image space BEFORE load, else the message appears empty and grows a second later,
@@ -766,13 +777,20 @@ function MessageRow({
             </Av>
             <Head>
               <Nick
-                onClick={(e) => onOpenProfile(e, m)}
-                data-u={u ? '1' : undefined}
+                onClick={(e) => {
+                  if (anonShort) {
+                    e.stopPropagation();
+                    setIdShown((v) => !v);
+                  } else onOpenProfile(e, m);
+                }}
+                data-u={u || anonShort ? '1' : undefined}
                 data-role={nickRole}
                 style={nickStyle}
+                title={anonShort ? `ID ${anonShort}` : undefined}
               >
                 {displayName}
               </Nick>
+              {idShown && anonShort && <AnonIdTag>ID {anonShort}</AnonIdTag>}
               <Clock title={chatTime(m.created)}>{clockTime(m.created)}</Clock>
               {m.pinned && <PinMark titleAccess="Pinned" />}
             </Head>

@@ -27,8 +27,9 @@ const NAMES = [
   'Akira', 'Hikari', 'Shiro', 'Kuro', 'Midori', 'Ao', 'Natsu', 'Fuyu', 'Aki', 'Hoshiko',
 ];
 
-// Source for random masks on first visit and the "another" button (anonMask.ts) — same list as the
-// fallback derivation, so generated names can't be told from derived ones.
+// LEGACY single-word pool: the fallback derivation for old messages without a mask (kept as is, or
+// their names would change retroactively) and the list anonMask.ts uses to spot old auto-assigned
+// masks for the one-time re-roll. New random masks are two words (anonWords.ts).
 export const ANON_WORDS = [...ANIMALS, ...NAMES];
 
 // Muted but distinguishable on dark. No red on purpose: a red name in chat means exactly one thing
@@ -53,6 +54,14 @@ function djb2(s: string): number {
 // a light theme would need its own computation.
 export function nickColor(seed: string): string {
   return COLORS[Math.floor(djb2(seed || '?') / 31) % COLORS.length];
+}
+
+// Short public ID for an anon, 4chan-style: hash of anon_key (server hash of IP + salt + week). Shown
+// on hover/tap of the nick so two people under one mask can be told apart, and one person's posts
+// recognized, without colour. Changes weekly and with IP — by design; a stable identity = register.
+export function anonShortId(anonKey: string): string {
+  if (!anonKey) return '';
+  return (djb2(`id:${anonKey}`) % 36 ** 6).toString(36).padStart(6, '0');
 }
 
 // Anonymous signature. `mask` = the chosen mask (anon_mask field) without the "Anon" prefix —

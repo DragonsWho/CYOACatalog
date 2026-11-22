@@ -85,7 +85,14 @@ function HubBody({ ui, setUi, filterMode, onFilterModeChange }: { ui: UiLang; se
   // drafts reach only coordinators (the server filters them): a tab of their own, so the first tab is
   // exactly what players see
   // Drafts stay unfiltered: only coordinators see them and they must see every game.
-  const rated = useMemo(() => (projects ?? []).filter((p) => p.status === 'draft' || ratingFits(p, filterMode)), [projects, filterMode]);
+  // Target-language filter (player feedback 2026-11-22: "I don't read Korean, the →KO games are
+  // just scroll"). Offered only when the list has 2+ target languages; remembered per browser.
+  // Drafts are exempt, like the rating filter: coordinators must see every game.
+  const [dstLang, setDstLang] = useState<string>(() => { try { return localStorage.getItem(LS_DST) || ''; } catch { return ''; } });
+  const pickDst = (l: string) => { setDstLang(l); try { localStorage.setItem(LS_DST, l); } catch { /* storage off */ } };
+  const dstLangs = useMemo(() => [...new Set((projects ?? []).filter((p) => p.status !== 'draft' && p.status !== 'archived').map((p) => p.dst_lang))].sort(), [projects]);
+  const dstOn = dstLangs.length > 1 && dstLangs.includes(dstLang) ? dstLang : '';
+  const rated = useMemo(() => (projects ?? []).filter((p) => p.status === 'draft' || (ratingFits(p, filterMode) && (!dstOn || p.dst_lang === dstOn))), [projects, filterMode, dstOn]);
   const hiddenNsfw = filterMode === 'sfw' ? (projects ?? []).filter((p) => p.status !== 'draft' && p.status !== 'archived' && !ratingFits(p, filterMode)).length : 0;
   const active = useMemo(() => rated.filter((p) => p.status === 'active'), [rated]);
   const drafts = useMemo(() => rated.filter((p) => p.status === 'draft'), [rated]);
@@ -123,6 +130,15 @@ function HubBody({ ui, setUi, filterMode, onFilterModeChange }: { ui: UiLang; se
                 <Tab value="drafts" label={t(`Not open yet (${drafts.length})`, `아직 안 열림 (${drafts.length})`)} />
               </Tabs>
             ) : <Typography variant="h6" sx={{ mb: 1 }}>{t('Games this week', '이번 주 게임')}</Typography>}
+            {!showDrafts && dstLangs.length > 1 && (
+              <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mb: 1.5 }}>
+                <Typography variant="body2" color="text.secondary">{t('Translated into:', '번역 언어:')}</Typography>
+                <Chip size="small" label={t('All', '전체')} color={dstOn ? 'default' : 'primary'} variant={dstOn ? 'outlined' : 'filled'} onClick={() => pickDst('')} />
+                {dstLangs.map((l) => (
+                  <Chip key={l} size="small" label={LANG_LABEL[l] ?? l.toUpperCase()} color={dstOn === l ? 'primary' : 'default'} variant={dstOn === l ? 'filled' : 'outlined'} onClick={() => pickDst(l)} />
+                ))}
+              </Stack>
+            )}
             {projects === null && <CircularProgress size={24} />}
             {showDrafts && (
               <>
@@ -205,6 +221,7 @@ function HubBody({ ui, setUi, filterMode, onFilterModeChange }: { ui: UiLang; se
 // What this place is, in three steps, before the list of games. Looks like a tour tip and goes
 // away for good (in this browser) with Got it / ✕.
 const LS_INTRO = 'tr.hubIntro';
+const LS_DST = 'tr.dstLang';
 function HubIntro({ compact }: { compact?: boolean }) {
   const t = useT();
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(LS_INTRO) === 'done'; } catch { return false; } });

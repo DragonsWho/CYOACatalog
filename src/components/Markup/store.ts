@@ -115,6 +115,20 @@ async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: M
   const cards: MkCard[] = [];
   const groups: MkGroup[] = [];
   const pages = await Promise.all(m.pages.map((p) => (p.markup ? fetchBundleJson<RawPage>(m.key, p.markup).catch(() => null) : null)));
+  // every card of the game by name: a rule may name a card of another page ("requires X" with X two pages back)
+  const inGame = new Map<string, { id: string; page: number }[]>();
+  pages.forEach((raw, pi) => {
+    const seen = new Map<string, number>();
+    for (const rc of raw?.cards ?? []) {
+      const base = `${pi}:${norm(rc.n)}`;
+      const k = (seen.get(base) ?? 0) + 1;
+      seen.set(base, k);
+      if (k === 1) { const l = inGame.get(norm(rc.n)) ?? []; l.push({ id: rc.id || base, page: pi }); inGame.set(norm(rc.n), l); }
+    }
+  });
+  // this page first, else the nearest page with such a card
+  const findCard = (n: string, pi: number, here: Map<string, string>) => here.get(norm(n))
+    ?? (inGame.get(norm(n)) ?? []).reduce<{ id: string; page: number } | null>((b, x) => (!b || Math.abs(x.page - pi) < Math.abs(b.page - pi) ? x : b), null)?.id;
   pages.forEach((raw, pi) => {
     if (!raw) return;
     const seen = new Map<string, number>();
@@ -131,7 +145,7 @@ async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: M
     }
     for (const { card, raw: rc } of made) {
       card.rules = (rc.r ?? []).map((r, i): MkRule => {
-        const ids = (r.c ?? []).map((n) => idOf.get(norm(n))).filter((x): x is string => !!x);
+        const ids = (r.c ?? []).map((n) => findCard(n, pi, idOf)).filter((x): x is string => !!x);
         return { id: `a${i}`, k: r.k, t: r.t, ...(ids.length ? { cards: ids } : {}), ...(r.b ? { ref: { page: pi, b: r.b } } : {}) };
       });
       if ([...card.rules.map((r) => r.t), ...card.hints].some((t) => MANY.test(t))) card.takes = 0;

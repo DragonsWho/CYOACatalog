@@ -358,7 +358,7 @@ func TestMarkupModBatchAndGroups(t *testing.T) {
 		t.Fatalf("order kept: %v", ops)
 	}
 	// one action in the feed, `more` holds the rest; was = the card before
-	rows, _ := env.s.feed(mkGameKey, "", "", "", mkActor{})
+	rows, _ := env.s.feed(mkGameKey, mkFeedQ{}, mkActor{})
 	if len(rows) != 1 || len(rows[0].More) != 1 || !rows[0].Checked {
 		t.Fatalf("feed: %+v", rows)
 	}
@@ -482,7 +482,7 @@ func TestMarkupSupersede(t *testing.T) {
 		t.Fatalf("changed bell: %v", env.pushed)
 	}
 	// the feed shows the card before each action
-	rows, _ := env.s.feed(mkGameKey, "", "", "", g)
+	rows, _ := env.s.feed(mkGameKey, mkFeedQ{}, g)
 	if len(rows) != 4 || rows[1].Was == nil || rows[1].Was.N != "Bow" || rows[0].Was.N != "Longbow" || !rows[3].Mine {
 		t.Fatalf("feed: %+v", rows)
 	}
@@ -584,5 +584,43 @@ func TestMarkupHold(t *testing.T) {
 	res, _, err := env.s.create(mkGameKey, mod, mkOps(t, mkOp("rule", "0:sword", "rule", map[string]any{"id": "x1", "k": "note", "t": "from a request"})), true)
 	if err != nil || res[0].State != "proposed" || env.patchOps() != nil {
 		t.Fatalf("hold: %+v %v", res, err)
+	}
+}
+
+// no night agent: the desk sorts the queue itself and trusted players close requests
+func TestMarkupDeskWithoutAgent(t *testing.T) {
+	env := newMkEnv(t)
+	g := guest(1)
+	a := env.send(g, mkOp("name", "0:sword", "n", "Long sword"))
+	time.Sleep(5 * time.Millisecond)
+	ask := env.send(g, mkOp("ask", "0:shield", "text", "only with the sword"))
+	time.Sleep(5 * time.Millisecond)
+	env.send(g, mkOp("name", "0:bow", "n", "Longbow"))
+
+	reqs, _ := env.s.feed(mkGameKey, mkFeedQ{Kind: "ask"}, mkActor{})
+	if len(reqs) != 1 || reqs[0].ID != ask[0].SID {
+		t.Fatalf("requests only: %+v", reqs)
+	}
+	if eds, _ := env.s.feed(mkGameKey, mkFeedQ{Kind: "edit"}, mkActor{}); len(eds) != 2 {
+		t.Fatalf("edits only: %d", len(eds))
+	}
+	old, _ := env.s.feed(mkGameKey, mkFeedQ{State: "proposed", Old: true}, mkActor{})
+	if len(old) != 3 || old[0].ID != a[0].SID {
+		t.Fatalf("oldest first: %+v", old)
+	}
+
+	// a trusted player may close a request, not turn down an edit
+	tr := env.trusted("Tina")
+	if _, err := env.s.decide(mkGameKey, a[0].SID, tr, false, "no"); errCode(err) != 409 {
+		t.Fatalf("trusted turns down an edit: %v", err)
+	}
+	if st, err := env.s.decide(mkGameKey, ask[0].SID, tr, false, "the page has no such rule"); st != "rejected" || err != nil {
+		t.Fatalf("trusted closes a request: %s %v", st, err)
+	}
+	// and the closed request does not count against the guest
+	for _, x := range env.s.actions(g.authorExp()) {
+		if x.State == "rejected" {
+			t.Fatal("a request counted as a rejected edit")
+		}
 	}
 }

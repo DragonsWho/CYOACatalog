@@ -1,9 +1,11 @@
 // /markup-lab (dev only for now): the site-wide feed of crowd markup edits (spec §9 "the desk"). Each line: the cut
 // of the card, was → now, the reason, who, the state; votes, comments, and the decision for trusted players and
 // moderators. Work on a game happens on its page; the desk is only the queue and the list.
+// No night agent for now (2026-11-22): Waiting and Requests list the oldest first, so nothing rots at the bottom,
+// and a trusted player answers a request – makes the rule on the game page, then marks it done or not doable.
 
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { Box, ButtonBase, Container, Typography, useMediaQuery } from '@mui/material';
 import ChatBubbleOutline from '@mui/icons-material/ChatBubbleOutline';
 import ThumbDownOutlined from '@mui/icons-material/ThumbDownOutlined';
@@ -14,22 +16,27 @@ import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
 import type { MkOp, Px } from './model';
 import { opText, pickText, priceText } from './model';
 import { PageCut } from './PageCanvas';
-import { Level, SrvRow, decideEdit, fetchFeed, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
+import { Level, SrvRow, decideEdit, fetchFeed, isRequest, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
 import { BAD, Btn, DIM, Fld, OK, Seg, Tag, WARN } from './ui';
 
 type View = 'proposed' | 'all' | 'ask' | 'mine';
 
+// the game page: the lab in dev, the live page for beta testers (the lab route does not exist there)
+const gameHref = (id: string) => (import.meta.env.DEV ? `/game-lab/${id}` : `/game/${id}`);
+// an open item older than this has waited long enough to be marked (the night agent used to take it at 3 days)
+const STALE = 3 * 86400e3;
 const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now() - at) / 60e3)); return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const takesText = (n: number | undefined) => (n == null ? '' : n === 1 ? 'once' : n ? `×${n}` : 'any number');
 // a group id is "<page>:§<heading>" for the auto layer; a player's group has no readable name here
 const groupName = (id: string) => (id.includes('§') ? `“${id.split('§')[1]}”` : 'a group');
 
 const STATE: Record<string, [string, string]> = {
-  proposed: ['waits for a check', WARN], rejected: ['turned down', BAD], withdrawn: ['taken back', DIM], reverted: ['rolled back', BAD],
+  proposed: ['waits for a check', WARN], asked: ['open request', WARN], done: ['done', OK], cant: ['can’t be done', DIM], rejected: ['turned down', BAD], withdrawn: ['taken back', DIM], reverted: ['rolled back', BAD],
 };
 
 function DeskRow({ r, m, level, guest, onChanged }: { r: SrvRow; m: BundleManifest | null | undefined; level: Level; guest: boolean; onChanged: () => void }) {
   const narrow = useMediaQuery('(max-width:599px)');
+  const nav = useNavigate();
   const [vote, setVote] = useState(r.my ?? 0);
   const [say, setSay] = useState<null | 'comment' | 'reason'>(null);
   const [text, setText] = useState('');
@@ -46,7 +53,10 @@ function DeskRow({ r, m, level, guest, onChanged }: { r: SrvRow; m: BundleManife
   const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes)
     : op.op === 'group' ? all.filter((o) => o.op === 'group').map((o) => (o.op === 'group' ? `${o.on ? 'in' : 'out of'} ${groupName(o.g)}` : '')).join(', ')
       : op.op === 'sec' ? `${r.wasG ? '' : 'new group, '}${pickText(op)}` : opText(op);
-  const [label, color] = r.state === 'accepted' ? [r.checked ? 'out' : 'out · unchecked', OK] : STATE[r.state] ?? [r.state, DIM];
+  const req = isRequest(op);
+  const [label, color] = req ? STATE[r.state === 'proposed' ? 'asked' : r.state === 'accepted' ? 'done' : r.state === 'rejected' ? 'cant' : r.state] ?? [r.state, DIM]
+    : r.state === 'accepted' ? [r.checked ? 'out' : 'out · unchecked', OK] : STATE[r.state] ?? [r.state, DIM];
+  const waited = r.state === 'proposed' ? Date.now() - srvTime(r.at) : 0;
   const done = (x: { error?: string }) => { if (x.error) setErr(x.error); else { setErr(''); onChanged(); } };
   const cast = (v: 1 | -1) => { const next = vote === v ? 0 : v; setVote(next); void voteEdit(r.game, r.id, next).then(done); };
   const send = () => {
@@ -68,9 +78,10 @@ function DeskRow({ r, m, level, guest, onChanged }: { r: SrvRow; m: BundleManife
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
           <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: 12.5 }}>
-            <Box component={RouterLink} to={`/game-lab/${r.game}`} sx={{ color: '#90caf9', textDecoration: 'none' }}>{m?.title ?? r.game}</Box>
+            <Box component={RouterLink} to={gameHref(r.game)} sx={{ color: '#90caf9', textDecoration: 'none' }}>{m?.title ?? r.game}</Box>
             <Box component="span" sx={{ color: DIM }}> · p.{op.page + 1}</Box>
           </Typography>
+          {waited > STALE && <Tag color={BAD}>waits {Math.floor(waited / 86400e3)} d</Tag>}
           <Tag color={color}>{label}</Tag>
         </Box>
         <Typography sx={{ fontSize: 14, fontWeight: 700, lineHeight: 1.35 }}>{name}</Typography>
@@ -92,19 +103,25 @@ function DeskRow({ r, m, level, guest, onChanged }: { r: SrvRow; m: BundleManife
         <Box sx={{ display: 'flex', gap: 0.6, mt: 0.8, flexWrap: 'wrap' }}>
           {r.mine ? (open && <Btn small icon={<UndoIcon />} onClick={() => void withdrawEdit(r.game, r.id).then(done)}>Take back</Btn>) : (
             <>
-              {(r.state === 'proposed' || r.state === 'accepted') && <>
+              {!req && (r.state === 'proposed' || r.state === 'accepted') && <>
                 <Btn small on={vote === 1} icon={<ThumbUpOutlined />} label="This edit is right" onClick={() => cast(1)}>{up}</Btn>
                 <Btn small on={vote === -1} icon={<ThumbDownOutlined />} label="This edit is wrong" onClick={() => cast(-1)}>{down}</Btn>
               </>}
               <Btn small on={say === 'comment'} icon={<ChatBubbleOutline />} label="Comment" onClick={() => setSay(say === 'comment' ? null : 'comment')} />
-              {strong && open && <Btn small kind="primary" onClick={() => void decideEdit(r.game, r.id, true, '').then(done)}>{r.state === 'proposed' ? 'Let it out' : 'Checked'}</Btn>}
-              {open && (level === 'mod' || (level === 'trusted' && r.state === 'accepted')) && <Btn small on={say === 'reason'} onClick={() => setSay(say === 'reason' ? null : 'reason')}>{level === 'mod' ? 'Turn down' : 'Hold back'}</Btn>}
+              {req ? strong && r.state === 'proposed' && <>
+                <Btn small onClick={() => nav(gameHref(r.game))}>Open the game</Btn>
+                <Btn small kind="primary" label="The rule is made on the game page" onClick={() => void decideEdit(r.game, r.id, true, 'Done').then(done)}>Done</Btn>
+                <Btn small on={say === 'reason'} onClick={() => setSay(say === 'reason' ? null : 'reason')}>Can’t be done</Btn>
+              </> : <>
+                {strong && open && <Btn small kind="primary" onClick={() => void decideEdit(r.game, r.id, true, '').then(done)}>{r.state === 'proposed' ? 'Let it out' : 'Checked'}</Btn>}
+                {open && (level === 'mod' || (level === 'trusted' && r.state === 'accepted')) && <Btn small on={say === 'reason'} onClick={() => setSay(say === 'reason' ? null : 'reason')}>{level === 'mod' ? 'Turn down' : 'Hold back'}</Btn>}
+              </>}
             </>
           )}
         </Box>
         {say && (
           <Box sx={{ display: 'flex', gap: 0.6, mt: 0.8 }}>
-            <Fld value={text} onChange={setText} autoFocus label={say === 'reason' ? 'Reason' : 'Comment'} placeholder={say === 'reason' ? 'Why? The author will see it' : 'A comment'} onEnter={send} />
+            <Fld value={text} onChange={setText} autoFocus label={say === 'reason' ? 'Reason' : 'Comment'} placeholder={say === 'reason' ? (req ? 'Why not? The asker will see it' : 'Why? The author will see it') : 'A comment'} onEnter={send} />
             <Btn small kind="primary" onClick={send}>Send</Btn>
           </Box>
         )}
@@ -122,16 +139,20 @@ export default function MarkupDesk() {
   const [failed, setFailed] = useState(false);
   const [level, setLevel] = useState<Level>('guest');
   const [mans, setMans] = useState<Record<string, BundleManifest | null>>({});
-  const state = view === 'proposed' ? 'proposed' : '';
+  // Waiting = edits to check, Requests = open requests; both oldest first
+  const queue = view === 'proposed' || view === 'ask';
+  const asked = useRef(0); // a late answer for a tab already left must not overwrite the new one
   const load = useCallback((cursor = '') => {
-    void fetchFeed(null, cursor, state).then((f) => {
+    const n = ++asked.current;
+    void fetchFeed(null, cursor, queue ? 'proposed' : '', view === 'proposed' ? 'edit' : view === 'ask' ? 'ask' : '', queue).then((f) => {
+      if (n !== asked.current) return;
       if (!f) { setFailed(true); return; }
       setFailed(false);
       setRows((x) => (cursor ? [...(x ?? []), ...f.items] : f.items));
       setNext(f.next);
     });
     void myLevel().then(setLevel);
-  }, [state]);
+  }, [view, queue]);
   useEffect(() => load(), [load, user?.id]);
   // one manifest per game: the title and the pages for the cuts
   useEffect(() => {
@@ -141,7 +162,7 @@ export default function MarkupDesk() {
       void fetchManifest(g).then((m) => setMans((x) => ({ ...x, [g]: m }))).catch(() => {});
     }
   }, [rows, mans]);
-  const shown = useMemo(() => (rows ?? []).filter((r) => (view === 'ask' ? r.op.op === 'ask' || r.op.op === 'mech' : view === 'mine' ? r.mine : true)), [rows, view]);
+  const shown = useMemo(() => (rows ?? []).filter((r) => (view === 'mine' ? r.mine : true)), [rows, view]);
   return (
     <Container maxWidth="md" sx={{ py: 3 }}>
       <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>Card markup</Typography>
@@ -150,15 +171,15 @@ export default function MarkupDesk() {
         a trusted player or a moderator checks it, or three accounts vote for it.
       </Typography>
       <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 1, rowGap: 0.75, mb: 1, flexWrap: 'wrap' }}>
-        <Seg small value={view} onChange={setView} options={[['proposed', 'Waiting'], ['all', 'All'], ['ask', 'Requests'], ['mine', 'Mine']]} />
+        <Seg small value={view} onChange={(v) => { setRows(null); setView(v); }} options={[['proposed', 'Waiting'], ['all', 'All'], ['ask', 'Requests'], ['mine', 'Mine']]} />
         {!user && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Guests’ votes are shown but do not decide. <ButtonBase component={RouterLink} to="/login" sx={{ color: '#90caf9', fontSize: 12.5, verticalAlign: 'baseline' }}>Log in</ButtonBase></Typography>}
       </Box>
       {failed && <Typography sx={{ py: 3, color: 'text.secondary' }}>The markup server does not answer.</Typography>}
-      {rows && !shown.length && <Typography sx={{ py: 3, color: 'text.secondary' }}>{view === 'proposed' ? 'Nothing waits for a check.' : 'No edits here yet.'}</Typography>}
+      {rows && !shown.length && <Typography sx={{ py: 3, color: 'text.secondary' }}>{view === 'proposed' ? 'Nothing waits for a check.' : view === 'ask' ? 'No open requests.' : 'No edits here yet.'}</Typography>}
       <Box sx={{ '& > :first-of-type': { borderTop: 0 } }}>
         {shown.map((r) => <DeskRow key={r.id} r={r} m={mans[r.game]} level={level} guest={!user} onChanged={() => load()} />)}
       </Box>
-      {next && <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}><Btn small onClick={() => load(next)}>Older edits</Btn></Box>}
+      {next && <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}><Btn small onClick={() => load(next)}>{queue ? 'More' : 'Older edits'}</Btn></Box>}
     </Container>
   );
 }

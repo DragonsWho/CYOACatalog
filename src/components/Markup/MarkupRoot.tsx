@@ -37,13 +37,14 @@ import { MkPrefs, mkBefore, mkClose, mkEdit, mkOpen, mkSetBuild, mkSetPrefs, mkS
 import { Level, SrvNote, SrvRow, SrvState, decideEdit, fetchFeed, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
 import { ACCENT, BAD, Btn, DIM, GroupIcon, INFO, Label, OK, RuleIcon, Seg, Tag, Tick, WARN } from './ui';
 
+// a plain value goes before each color-mix(): browsers without it (Safari < 16.2) keep the plain one
 const CSS = `
 .mk-c{container-type:inline-size;position:absolute;box-sizing:border-box;border-radius:6px;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;outline-offset:-2px;transition:background-color .12s}
-.mk-f-always .mk-c{outline:1.5px solid color-mix(in srgb,var(--mk,#fff) 50%,transparent);box-shadow:inset 0 0 0 3.5px rgba(0,0,0,.28)}
+.mk-f-always .mk-c{outline:1.5px solid rgba(255,255,255,.5);outline:1.5px solid color-mix(in srgb,var(--mk,#fff) 50%,transparent);box-shadow:inset 0 0 0 3.5px rgba(0,0,0,.28)}
 @media (hover:hover){.mk-f-touch .mk-c:hover{outline:2px solid var(--mk,#fff);box-shadow:inset 0 0 0 4px rgba(0,0,0,.32)}}
 .mk-f-touch .mk-c:active,.mk-c.mk-wait{outline:2px solid var(--mk,#fff);box-shadow:inset 0 0 0 4px rgba(0,0,0,.32)}
 .mk-layer .mk-c.mk-p-outline{outline:3px solid var(--mk);outline-offset:-3px;box-shadow:inset 0 0 0 5px rgba(0,0,0,.4)}
-.mk-layer .mk-c.mk-p-tint{outline:2px solid var(--mk);background:color-mix(in srgb,var(--mk) 24%,transparent);box-shadow:none}
+.mk-layer .mk-c.mk-p-tint{outline:2px solid var(--mk);background:rgba(255,255,255,.22);background:color-mix(in srgb,var(--mk) 24%,transparent);box-shadow:none}
 .mk-layer .mk-c.mk-p-check{outline:1.5px solid var(--mk);box-shadow:none}
 .mk-check{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:11px;background:var(--mk,#64b5f6);color:#111;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 .mk-check svg{font-size:16px}
@@ -75,7 +76,7 @@ const CSS = `
 .mk-head .mk-rule{flex-basis:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#b9c2c9;font-weight:500}
 .mk-head .mk-grp{flex-basis:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--g);font-weight:700}
 .mk-markup .mk-c.mk-ing{box-shadow:inset 4px 0 0 var(--g),inset 0 0 0 3.5px rgba(0,0,0,.3)}
-.mk-layer .mk-c.mk-open{outline:3px solid var(--g,#fff);background:color-mix(in srgb,var(--g,#fff) 16%,transparent)}
+.mk-layer .mk-c.mk-open{outline:3px solid var(--g,#fff);background:rgba(255,255,255,.14);background:color-mix(in srgb,var(--g,#fff) 16%,transparent)}
 .mk-layer .mk-c.mk-out{opacity:.5}
 .mk-g{all:unset;position:absolute;z-index:2;box-sizing:border-box;display:flex;align-items:center;gap:5px;height:24px;padding:0 8px 0 6px;border-radius:7px;background:rgba(12,12,14,.92);border:1.5px solid var(--g);color:var(--g);font:700 12px/1 system-ui,sans-serif;white-space:nowrap;max-width:72%;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.5);-webkit-tap-highlight-color:transparent}
 .mk-g b{overflow:hidden;text-overflow:ellipsis;color:#fff}
@@ -317,7 +318,7 @@ function Panel({ wide, title, onClose, children, w = 420, head }: { wide: boolea
         position: 'fixed', zIndex: Z + 15, bgcolor: PANEL_BG, color: FG, display: 'flex', flexDirection: 'column', boxShadow: '0 10px 40px rgba(0,0,0,.7)',
         ...(wide
           ? { left: '50%', top: '50%', transform: 'translate(-50%, -50%)', width: w, maxHeight: '84vh', border: `1px solid ${PANEL_BD}`, borderRadius: '12px' }
-          : { left: 0, right: 0, bottom: 0, maxHeight: '86dvh', borderTop: `1px solid ${PANEL_BD}`, borderRadius: '14px 14px 0 0' }),
+          : { left: 0, right: 0, bottom: 0, maxHeight: '86vh', '@supports (height: 1dvh)': { maxHeight: '86dvh' }, borderTop: `1px solid ${PANEL_BD}`, borderRadius: '14px 14px 0 0' }),
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 1.5, pr: 0.5, height: 46, flexShrink: 0, borderBottom: `1px solid ${PANEL_BD}` }}>
           <Typography noWrap sx={{ fontSize: 14.5, fontWeight: 700 }}>{title}</Typography>

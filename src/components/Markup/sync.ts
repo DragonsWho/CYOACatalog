@@ -68,14 +68,19 @@ export async function sendAction(game: string, ops: MkOp[]): Promise<Record<stri
   throw new Transient(j.error ?? String(res.status));
 }
 
-// game null = the whole site; state '' = every state
-export async function fetchFeed(game: string | null, cursor = '', state = ''): Promise<{ items: SrvRow[]; next: string } | null> {
+export const isRequest = (op: MkOp) => op.op === 'ask' || op.op === 'mech';
+
+// game null = the whole site; state '' = every state; kind: requests only / edits only; old = oldest first
+export async function fetchFeed(game: string | null, cursor = '', state = '', kind: '' | 'ask' | 'edit' = '', old = false): Promise<{ items: SrvRow[]; next: string } | null> {
   const url = game ? `${bundleBase(game)}/markup/edits` : '/api/custom/markup/feed';
   const q = new URLSearchParams();
   if (cursor) q.set('cursor', cursor);
   if (state) q.set('state', state);
+  if (kind) q.set('kind', kind);
+  if (old) q.set('order', 'old');
   try {
-    const res = await authedFetch(`${url}${q.size ? `?${q}` : ''}`, { headers: guestHeaders() });
+    const qs = q.toString(); // not q.size: Safari < 17 has none, and the filters would drop silently
+    const res = await authedFetch(`${url}${qs ? `?${qs}` : ''}`, { headers: guestHeaders() });
     if (!res.ok) return null;
     return await res.json() as { items: SrvRow[]; next: string };
   } catch { return null; }

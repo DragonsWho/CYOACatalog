@@ -33,6 +33,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -104,10 +105,23 @@ type markupSvc struct {
 	inline bool // tests: bake at once instead of the 10-minute debounce
 
 	files  sync.Map // content-hashed bundle files (page markup) → bytes
+	fbytes atomic.Int64
+	mans   sync.Map // game/manifest.json → mkCachedFile (short TTL: the uploader may replace it)
 	levels sync.Map // actor key → mkLevelCached
 	bakes  sync.Map // game → *mkBakeSlot
 	agent  atomic.Value
 }
+
+type mkCachedFile struct {
+	data []byte
+	at   time.Time
+}
+
+// a manifest read from R2 is reused this long; bake drops it at once, a new upload shows within the TTL
+const mkManifestTTL = 30 * time.Second
+
+// page markup files kept in memory at most (old hashes pile up after re-bakes); over it the cache starts afresh
+const mkFilesCap = 48 << 20
 
 type mkLevelCached struct {
 	l     markupLevel
@@ -130,14 +144,30 @@ func newMarkupSvc(app core.App, store staticStore) *markupSvc {
 		}}
 }
 
-// get reads a bundle file; files/ names are content-hashed, so they are kept in memory.
+// get reads a bundle file; files/ names are content-hashed, so they are kept in memory (up to mkFilesCap);
+// the manifest is kept for mkManifestTTL. Every feed, edit and bake replays the game from these, so without the
+// cache each of them was a round trip to R2.
 func (s *markupSvc) get(rel string) ([]byte, error) {
+	if strings.HasSuffix(rel, "/manifest.json") {
+		if v, ok := s.mans.Load(rel); ok && s.now().Sub(v.(mkCachedFile).at) < mkManifestTTL {
+			return v.(mkCachedFile).data, nil
+		}
+		data, _, err := s.store.get(rel)
+		if err == nil {
+			s.mans.Store(rel, mkCachedFile{data, s.now()})
+		}
+		return data, err
+	}
 	cacheable := strings.Contains(rel, "/files/")
 	if v, ok := s.files.Load(rel); ok && cacheable {
 		return v.([]byte), nil
 	}
 	data, _, err := s.store.get(rel)
 	if err == nil && cacheable {
+		if s.fbytes.Add(int64(len(data))) > mkFilesCap {
+			s.files.Range(func(k, _ any) bool { s.files.Delete(k); return true })
+			s.fbytes.Store(int64(len(data)))
+		}
 		s.files.Store(rel, data)
 	}
 	return data, err
@@ -303,14 +333,17 @@ func (s *markupSvc) level(a mkActor) markupLevel {
 
 func (s *markupSvc) forget(uid string) { s.levels.Delete("u:" + uid) }
 
-// actions: one markupAction per batch of the author.
+func mkIsRequest(op string) bool { return op == "ask" || op == "mech" }
+
+// actions: one markupAction per batch of the author (requests left out).
 func (s *markupSvc) actions(author dbx.Expression) []markupAction {
 	rows := s.rows(author)
 	seen := map[string]bool{}
 	var out []markupAction
 	for _, r := range rows {
 		b := r.GetString("game") + "|" + r.GetString("batch")
-		if seen[b] {
+		// requests are not edits: closing one must not lift or sink the asker's trust
+		if seen[b] || mkIsRequest(r.GetString("op")) {
 			continue
 		}
 		seen[b] = true
@@ -658,7 +691,9 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 
 func (s *markupSvc) actionsSince(a mkActor, d time.Duration) map[string]bool {
 	since, _ := types.ParseDateTime(s.now().Add(-d))
-	rows, _ := s.app.FindRecordsByFilter(mkEdits, "created >= {:t}", "", 0, 0, dbx.Params{"t": since.String()})
+	// only this author's rows (indexed by user / guest), not every edit of the site in the window
+	var rows []*core.Record
+	_ = s.app.RecordQuery(mkEdits).AndWhere(a.authorExp()).AndWhere(dbx.NewExp("created >= {:t}", dbx.Params{"t": since.String()})).All(&rows)
 	out := map[string]bool{}
 	for _, r := range rows {
 		if a.owns(r) {
@@ -941,7 +976,9 @@ func (s *markupSvc) decide(game, id string, a mkActor, accept bool, why string) 
 		accept && st == "proposed",
 		accept && st == "accepted" && !checked:
 		ns = "accepted"
-	case !accept && lvl == mkMod && st == "proposed":
+	case !accept && lvl == mkMod && st == "proposed",
+		// a request (ask / mech) is words, not markup: a trusted player may close it as "can't be done"
+		!accept && lvl == mkTrusted && st == "proposed" && mkIsRequest(head.GetString("op")):
 		ns = "rejected"
 	case !accept && lvl == mkMod && st == "accepted":
 		ns = "reverted"
@@ -1230,6 +1267,7 @@ func (s *markupSvc) bake(game string) (string, bool, error) {
 		m["patch"] = name
 	}
 	out, _ := json.Marshal(m)
+	s.mans.Delete(game + "/manifest.json")
 	if err := s.store.put(game+"/manifest.json", out, "application/json"); err != nil {
 		return "", false, err
 	}
@@ -1291,20 +1329,41 @@ func (s *markupSvc) username(cache map[string]string, uid string) string {
 	return n
 }
 
-// feed: actions newest first; game "" = the whole site. cursor = "created" of the last row seen.
-func (s *markupSvc) feed(game, state, card, cursor string, viewer mkActor) ([]mkRow, string) {
-	q := s.app.DB().Select("game", "batch", "MAX(created) AS c").From(mkEdits).GroupBy("game", "batch").OrderBy("c DESC").Limit(mkPage)
+// mkFeedQ: what a feed shows. Kind "ask" = requests only (ask / mech), "edit" = no requests. Old = oldest first
+// (the queue of what waits longest, with no night agent to sweep it); Cursor = "created" of the last row seen.
+type mkFeedQ struct {
+	State, Card, Kind, Cursor string
+	Old                       bool
+}
+
+func feedQ(q url.Values) mkFeedQ {
+	return mkFeedQ{State: q.Get("state"), Card: q.Get("card"), Kind: q.Get("kind"), Cursor: q.Get("cursor"), Old: q.Get("order") == "old"}
+}
+
+// feed: actions newest first (or oldest, f.Old); game "" = the whole site.
+func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, string) {
+	order, cmp := "c DESC", "<"
+	if f.Old {
+		order, cmp = "c ASC", ">"
+	}
+	q := s.app.DB().Select("game", "batch", "MAX(created) AS c").From(mkEdits).GroupBy("game", "batch").OrderBy(order).Limit(mkPage)
 	if game != "" {
 		q = q.AndWhere(dbx.HashExp{"game": game})
 	}
-	if state != "" {
-		q = q.AndWhere(dbx.HashExp{"state": state})
+	if f.State != "" {
+		q = q.AndWhere(dbx.HashExp{"state": f.State})
 	}
-	if card != "" {
-		q = q.AndWhere(dbx.HashExp{"card": card})
+	if f.Card != "" {
+		q = q.AndWhere(dbx.HashExp{"card": f.Card})
 	}
-	if cursor != "" {
-		q = q.AndHaving(dbx.NewExp("MAX(created) < {:c}", dbx.Params{"c": cursor}))
+	switch f.Kind {
+	case "ask":
+		q = q.AndWhere(dbx.In("op", "ask", "mech"))
+	case "edit":
+		q = q.AndWhere(dbx.NotIn("op", "ask", "mech"))
+	}
+	if f.Cursor != "" {
+		q = q.AndHaving(dbx.NewExp("MAX(created) "+cmp+" {:c}", dbx.Params{"c": f.Cursor}))
 	}
 	var keys []struct {
 		Game  string `db:"game"`
@@ -1322,8 +1381,32 @@ func (s *markupSvc) feed(game, state, card, cursor string, viewer mkActor) ([]mk
 		head markupOp
 	}
 	perGame := map[string][]pending{}
+	// two queries for the whole page instead of two per action: the rows of every batch, then every vote
+	bids := make([]any, 0, len(keys))
 	for _, k := range keys {
-		rows := s.batchRows(k.Game, k.Batch)
+		bids = append(bids, k.Batch)
+	}
+	byBatch := map[string][]*core.Record{}
+	for _, r := range s.rows(dbx.In("batch", bids...)) {
+		k := r.GetString("game") + "|" + r.GetString("batch")
+		byBatch[k] = append(byBatch[k], r)
+	}
+	heads := make([]any, 0, len(keys))
+	for _, k := range keys {
+		if rows := byBatch[k.Game+"|"+k.Batch]; len(rows) > 0 {
+			heads = append(heads, rows[0].Id)
+		}
+	}
+	byHead := map[string][]*core.Record{}
+	if len(heads) > 0 {
+		var votes []*core.Record
+		_ = s.app.RecordQuery(mkVotes).AndWhere(dbx.In("edit", heads...)).OrderBy("created ASC").All(&votes)
+		for _, v := range votes {
+			byHead[v.GetString("edit")] = append(byHead[v.GetString("edit")], v)
+		}
+	}
+	for _, k := range keys {
+		rows := byBatch[k.Game+"|"+k.Batch]
 		if len(rows) == 0 {
 			continue
 		}
@@ -1341,8 +1424,7 @@ func (s *markupSvc) feed(game, state, card, cursor string, viewer mkActor) ([]mk
 			row.Decided = s.username(names, d)
 		}
 		_ = head.UnmarshalJSONField("risk", &row.Risk)
-		votes, _ := s.app.FindRecordsByFilter(mkVotes, "edit = {:e}", "created", 0, 0, dbx.Params{"e": head.Id})
-		for _, v := range votes {
+		for _, v := range byHead[head.Id] {
 			n, uid := v.GetInt("v"), v.GetString("user")
 			guest := uid == ""
 			switch {
@@ -1452,13 +1534,15 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 
 	se.Router.GET("/api/static/{key}/markup/edits", guard(func(e *core.RequestEvent, key string) error {
 		q := e.Request.URL.Query()
-		rows, next := s.feed(key, q.Get("state"), q.Get("card"), q.Get("cursor"), viewer(e))
+		rows, next := s.feed(key, feedQ(q), viewer(e))
 		return e.JSON(http.StatusOK, map[string]any{"items": rows, "next": next})
 	}))
 
 	se.Router.GET("/api/custom/markup/feed", guard(func(e *core.RequestEvent, _ string) error {
 		q := e.Request.URL.Query()
-		rows, next := s.feed("", q.Get("state"), "", q.Get("cursor"), viewer(e))
+		f := feedQ(q)
+		f.Card = ""
+		rows, next := s.feed("", f, viewer(e))
 		return e.JSON(http.StatusOK, map[string]any{"items": rows, "next": next})
 	}))
 
@@ -1648,7 +1732,7 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 				continue
 			}
 			game, card, field := k[:i], k[i+1:j], k[j+1:]
-			items, _ := s.feed(game, "", card, "", viewer(e))
+			items, _ := s.feed(game, mkFeedQ{Card: card}, viewer(e))
 			out = append(out, map[string]any{"game": game, "card": card, "field": field, "why": r.GetString("why"), "at": r.GetString("created"), "items": items})
 		}
 		return e.JSON(http.StatusOK, map[string]any{"items": out})

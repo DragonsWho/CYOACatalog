@@ -852,7 +852,8 @@ export default function GameContent({
                     // first without sharing bandwidth. The rest native lazy, over a cheap blurred
                     // preview (cyoa_pages_preview).
                     loading={index === 0 ? 'eager' : 'lazy'}
-                    fetchPriority={index === 0 ? 'high' : 'auto'}
+                    // lowercase: React 18 drops the camelCase fetchPriority
+                    {...{ fetchpriority: index === 0 ? 'high' : 'auto' }}
                     decoding="async"
                     alt={`Game content ${index + 1}`}
                     className={

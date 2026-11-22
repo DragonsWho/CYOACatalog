@@ -202,7 +202,8 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
               sizes={displaySizes}
               alt={game.title || 'Game image'}
               loading={loadNow ? 'eager' : 'lazy'}
-              fetchPriority={priority ? 'high' : 'auto'}
+              // lowercase: React 18 drops the camelCase fetchPriority (it only warns in dev)
+              {...{ fetchpriority: priority ? 'high' : 'auto' }}
               onLoad={() => setFullLoaded(true)}
               onTransitionEnd={() => { if (fullLoaded) setFinalImageDisplayed(true); }}
               onError={() => {

@@ -739,10 +739,43 @@
     var p = getApp().pointTypes[i];
     if (!(i in orig.vis)) orig.vis[i] = { flag: p.isNotShownPointBar, act: p.activatedId };
   }
+  // Author gate of a point (its original activatedId: a choice or variable the game toggles, e.g. an
+  // in-game "show Bronze" button). null = not gated.
+  function gateState(i) {
+    var o = orig.vis[i];
+    if (!o || !o.act || o.act === VIS_SENTINEL) return null;
+    return variableTrue(o.act) === true || activatedList().indexOf(o.act) !== -1;
+  }
+  // Gate state when the panel last overrode the point. The panel used to win forever (and the hide
+  // was replayed on every load), so the game's own show/hide buttons did nothing on the cafe
+  // (Fantasy Armour, 10.10). Now the latest action wins: once the game flips the gate, the panel's
+  // override for that point is dropped.
+  var gateAtOverride = {};
+  function followAuthorGates() {
+    var app = getApp();
+    if (!app) return false;
+    var changed = false;
+    Object.keys(gateAtOverride).forEach(function (i) {
+      var now = gateState(i);
+      if (now === null || now === gateAtOverride[i]) return;
+      var p = app.pointTypes[i], o = orig.vis[i];
+      delete gateAtOverride[i];
+      if (!p || !o) return;
+      p.isNotShownPointBar = o.flag;
+      p.activatedId = o.act;
+      delete orig.vis[i];
+      if (barPrefs && i in barPrefs.vis) { delete barPrefs.vis[i]; saveBarPrefs(); }
+      changed = true;
+    });
+    if (changed) commitStore();
+    return changed;
+  }
   function togglePointVis(i) {
     var p = getApp().pointTypes[i];
     if (!p) return;
     snapVis(i);
+    var g = gateState(i);
+    if (g !== null) gateAtOverride[i] = g;
     var show = !isPointShown(i);
     // Explicit user request overrides the author's screen.
     if (show) delete screenHidden[i];
@@ -1092,6 +1125,7 @@
       p.activatedId = o.act;
     });
     orig.vis = {};
+    gateAtOverride = {};
     Object.keys(orig.multi).forEach(function (id) { var f = findChoice(id); if (f) f.choice.numMultipleTimesPluss = orig.multi[id]; });
     orig.multi = {};
     if (orig.multiDef != null) { app.defaultChoiceMaxNum = orig.multiDef; orig.multiDef = null; }
@@ -2370,6 +2404,8 @@
   }
   function syncBar() {
     styleHostScrollbar();
+    // Runs in native bar mode too: the override lives in the engine store either way.
+    if (followAuthorGates()) barSig = '';
 
     if (!barActive()) return;
     // Vue/Svelte can swap the bar node on re-render; the new node lacks our collapse attribute →

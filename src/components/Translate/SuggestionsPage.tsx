@@ -24,30 +24,31 @@ import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } f
 import { readable } from './text';
 import { DeskPathContext } from './lab/flags';
 import { UiToggle } from './TranslateHub';
+import type { RatingProps } from './rating';
 
 type TabId = 'open' | 'applied' | 'check';
 type Sort = 'old' | 'new' | 'votes';
 const PAGE = 60;
 
-export default function SuggestionsPage() {
+export default function SuggestionsPage({ filterMode }: RatingProps) {
   const [ui, setUi] = useState<UiLang>(initialUiLang);
   return (
     <UiLangContext.Provider value={ui}>
-      <Body ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} />
+      <Body ui={ui} setUi={(l) => { setUi(l); storeUiLang(l); }} filterMode={filterMode} />
     </UiLangContext.Provider>
   );
 }
 
-function Body({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
+function Body({ ui, setUi, filterMode }: { ui: UiLang; setUi: (l: UiLang) => void } & RatingProps) {
   const t = useT();
   const deskPath = useContext(DeskPathContext);
   const { signedIn, user } = useContext(AuthContext);
   const phone = useMediaQuery((th: Theme) => th.breakpoints.down('sm'));
   const [role, setRole] = useState<Role | null>(null);
   const [tab, setTab] = useState<TabId>('open');
-  const [open, setOpen] = useState<SuggestionItem[] | null>(null);
-  const [applied, setApplied] = useState<SuggestionItem[] | null>(null);
-  const [games, setGames] = useState<SuggestionGame[]>([]);
+  const [openAll, setOpen] = useState<SuggestionItem[] | null>(null);
+  const [appliedAll, setApplied] = useState<SuggestionItem[] | null>(null);
+  const [gamesAll, setGames] = useState<SuggestionGame[]>([]);
   const [checkedAt, setCheckedAt] = useState('');
   const [game, setGame] = useState('');
   const [dir, setDir] = useState('');
@@ -67,7 +68,13 @@ function Body({ ui, setUi }: { ui: UiLang; setUi: (l: UiLang) => void }) {
   useEffect(() => { load(); }, [load, signedIn, user?.id]);
   useEffect(() => setShown(PAGE), [tab, game, dir, sort]);
 
+  // The site's SFW/NSFW switch, same rule as the hub (ratingFits): sfw hides adult games, nsfw shows
+  // only them. Without it NSFW lines showed in SFW mode, past the age gate.
+  const games = useMemo(() => gamesAll.filter((g) => !filterMode || filterMode === 'all' || (filterMode === 'sfw' ? !g.nsfw : !!g.nsfw)),
+    [gamesAll, filterMode]);
   const gameBy = useMemo(() => new Map(games.map((g) => [g.key, g])), [games]);
+  const open = useMemo(() => openAll && openAll.filter((x) => gameBy.has(x.project)), [openAll, gameBy]);
+  const applied = useMemo(() => appliedAll && appliedAll.filter((x) => gameBy.has(x.project)), [appliedAll, gameBy]);
   const dirs = useMemo(() => [...new Set(games.map((g) => `${g.src_lang}-${g.dst_lang}`))], [games]);
   // what the weekly check left for a human: held / revert marks and unchecked edits after a release,
   // recommendations for suggestions that waited a week

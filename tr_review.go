@@ -438,9 +438,13 @@ func registerTrReviewRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 			_, _, ov := c.progress(p)
 			projects[p.key()] = &proj{p: p, cur: ov, review: trLoadReview(c.store, p.key()), rel: trLoadRelease(c.store, p.key())}
 			keys = append(keys, p.key())
+			// rating for the site's SFW/NSFW switch, same source as the hub (desk tags; unknown = nsfw)
+			rated := map[string]any{}
+			trAddTags(app, rated, r)
 			games = append(games, map[string]any{
 				"key": p.key(), "title": r.GetString("title"), "src_lang": r.GetString("src_lang"),
 				"dst_lang": r.GetString("dst_lang"), "status": r.GetString("status"), "kind": r.GetString("kind"),
+				"nsfw": rated["nsfw"],
 			})
 		}
 		items := []map[string]any{}

@@ -157,7 +157,7 @@ export interface SuggestionItem extends Edit {
   // open tab, trusted+: the check's recommendation
   rec?: { rec: 'accept' | 'reject' | 'discuss'; note: string; at: string };
 }
-export interface SuggestionGame { key: string; title: string; src_lang: string; dst_lang: string; status: string; kind: string }
+export interface SuggestionGame { key: string; title: string; src_lang: string; dst_lang: string; status: string; kind: string; nsfw?: boolean }
 export interface Suggestions { kind: 'open' | 'applied'; games: SuggestionGame[]; items: SuggestionItem[]; checked_at?: string }
 
 // /coord: the weekly report (tr_coord.go) and the digest behind it, for translation moderators.

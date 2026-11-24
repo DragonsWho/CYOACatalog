@@ -649,7 +649,7 @@ export default function App() {
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
                 <Route path="/translate" element={<TranslateHub filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />
                 <Route path="/translate/coord" element={<CoordinatorPage />} />
-                <Route path="/translate/all" element={<SuggestionsPage />} />
+                <Route path="/translate/all" element={<SuggestionsPage filterMode={filterMode} />} />
                 <Route path="/translate/mod" element={<TrModeratorPage />} />
                 <Route path="/translate/requests" element={<TrRequestsPage />} />
                 <Route path="/translate/:key" element={<TranslateDesk filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />

@@ -317,6 +317,10 @@ export default function GameContent({
     onBarTakeover: setCustomBarActive,
     viewState: { immersive: isImmersiveMode, fullscreen: isFullscreen },
   });
+  // A version switch swaps the iframe src without remounting this component. The takeover flag
+  // belonged to the old document; a new one whose shim never takes the bar never clears it, so the
+  // page's fullscreen/expand buttons stayed hidden until reload (Omnitrix Crossover, 15.10).
+  useEffect(() => { setCustomBarActive(false); }, [iframeSrc]);
 
   // Real playtime for interactive games: GA's engagement timer can't see clicks inside the iframe,
   // so we measure "tab visible + focused" ourselves and report game_play / game_heartbeat. Off for

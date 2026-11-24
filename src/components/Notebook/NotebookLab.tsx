@@ -163,7 +163,7 @@ function HomeScene({ onOpenDesk }: { onOpenDesk: () => void }) {
   useEffect(() => {
     let off = false;
     getRatingTagIds().then((gate) => {
-      const f = [gate?.nsfw && `tags.id != "${gate.nsfw}"`, gate?.extreme && `tags.id != "${gate.extreme}"`].filter(Boolean).join(' && ');
+      const f = [gate?.nsfw && `tags !~ "${gate.nsfw}"`, gate?.extreme && `tags !~ "${gate.extreme}"`].filter(Boolean).join(' && ');
       return gamesCollectionPublic.getList(1, 18, { sort: '-created', filter: f || undefined, fields: 'id,collectionId,title,image', skipTotal: true });
     }).then((r) => {
       if (off) return;

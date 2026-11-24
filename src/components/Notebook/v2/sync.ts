@@ -6,6 +6,10 @@
 // Never loses anything: the queue is acknowledged per item by the server's answer; a failed send leaves it queued
 // (retried with a growing pause, on "online" and on the next visit). Leaving the page sends what is queued with
 // keepalive; if that answer is lost, the server simply gets the same items again next time (merged by id).
+//
+// Pace: the first change after a quiet spell goes up in ~1.5 s, later ones at most every SEND_EVERY – the queue
+// lives in localStorage, so waiting loses nothing. Leaving the page, hiding the tab and opening or leaving a game
+// send at once. (Every click used to be its own save; with thousands of players that alone could fill the CPU.)
 
 import { useSyncExternalStore } from 'react';
 import { AnyEv, nbAccepted, nbOutbox, nbOwner, NbOut, nbRev, Run, subscribeNb } from './store';
@@ -20,6 +24,8 @@ export type NbSave =
 export type NbTransport = (body: unknown, keepalive?: boolean) => Promise<{ status: number; json: any }>;
 
 const PULL_EVERY = 60_000;     // the game on screen: look for other devices' entries at most this often
+const SEND_EVERY = 30_000;     // queued changes: at most one save this often while the player keeps clicking
+const SEND_SOON = 1_500;       // the first change after a quiet spell
 const NO_STORAGE_WAIT = 600_000;
 const CHUNK_GAMES = 20;        // = nbMaxGames
 const CHUNK_BYTES = 900_000;   // under nbMaxBody with room
@@ -35,6 +41,9 @@ let running = false;
 let again = false;
 let fails = 0;
 let quietUntil = 0; // no storage on the server: don't ask again before this
+let lastSend = 0;   // when the queue last went up
+// when the queue may go up next: soon after a quiet spell, otherwise SEND_EVERY after the last save
+const sendDelay = () => Math.max(SEND_SOON, lastSend + SEND_EVERY - Date.now());
 
 function setState(s: NbSave) {
   if (s.k === state.k && (s.k !== 'local' || (state.k === 'local' && s.why === state.why)) && s.k !== 'saved') return;
@@ -81,7 +90,7 @@ async function cycle(): Promise<void> {
   if (!todo.size) { if (state.k === 'saving') setState({ k: 'saved', at: now }); return; }
   running = true;
   again = false;
-  if (box.length) setState({ k: 'saving' });
+  if (box.length) { setState({ k: 'saving' }); lastSend = Date.now(); }
   let trouble: NbSave | null = null;
   try {
     for (const list of chunks([...todo.values()])) {
@@ -112,7 +121,7 @@ async function cycle(): Promise<void> {
   }
   fails = 0;
   setState({ k: 'saved', at: Date.now() });
-  if (again || nbOutbox().length) schedule(1500);
+  if (again || nbOutbox().length) schedule(sendDelay());
 }
 
 // keepalive on leaving: what is queued goes along; a lost answer only means it goes again next time
@@ -138,7 +147,7 @@ export function nbSyncStart(t: NbTransport) {
   subscribeNb(() => {
     const o = nbOwner();
     if (o !== lastOwner) { lastOwner = o; ownerChanged(); return; }
-    if (o && nbOutbox().length) schedule(1500);
+    if (o && nbOutbox().length && !timer) schedule(sendDelay());
   });
   window.addEventListener('online', () => { fails = 0; schedule(0); });
   document.addEventListener('visibilitychange', () => {
@@ -165,5 +174,6 @@ export function nbWatch(game: string): () => void {
   return () => {
     const n = (watched.get(game) ?? 1) - 1;
     if (n > 0) watched.set(game, n); else watched.delete(game);
+    schedule(0); // leaving the game: what is queued goes up now
   };
 }

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +32,14 @@ func (m *memStore) get(rel string) ([]byte, string, error) {
 		return nil, "", errors.New("not found")
 	}
 	return d, "application/json", nil
+}
+
+func (m *memStore) open(rel string) (io.ReadCloser, int64, error) {
+	d, _, err := m.get(rel)
+	if err != nil {
+		return nil, 0, err
+	}
+	return io.NopCloser(bytes.NewReader(d)), int64(len(d)), nil
 }
 
 func (m *memStore) put(rel string, data []byte, _ string) error {

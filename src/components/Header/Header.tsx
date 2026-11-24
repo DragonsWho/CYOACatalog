@@ -407,8 +407,8 @@ const Header: React.FC<HeaderProps> = ({
     const gameFilter = [`(title ~ "${q}" || aliases ~ "${q}")`];
     if (filterMode === 'sfw') {
       // Mirrors SearchPage: gate on known ids; a missing id adds no condition.
-      if (gateTags?.nsfw) gameFilter.push(`tags.id != "${gateTags.nsfw}"`);
-      if (gateTags?.extreme) gameFilter.push(`tags.id != "${gateTags.extreme}"`);
+      if (gateTags?.nsfw) gameFilter.push(`tags !~ "${gateTags.nsfw}"`);
+      if (gateTags?.extreme) gameFilter.push(`tags !~ "${gateTags.extreme}"`);
     } else if (filterMode === 'nsfw') {
       const or = [
         gateTags?.nsfw && `tags ~ "${gateTags.nsfw}"`,

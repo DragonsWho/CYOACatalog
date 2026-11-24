@@ -575,11 +575,11 @@ func buildCatalogScriptTag(app core.App) (string, error) {
 	params := dbx.Params{}
 	var clauses []string
 	if nsfwID != "" {
-		clauses = append(clauses, "tags.id != {:nsfw}")
+		clauses = append(clauses, "tags !~ {:nsfw}")
 		params["nsfw"] = nsfwID
 	}
 	if extremeID != "" {
-		clauses = append(clauses, "tags.id != {:extreme}")
+		clauses = append(clauses, "tags !~ {:extreme}")
 		params["extreme"] = extremeID
 	}
 	if len(clauses) > 0 {
@@ -940,6 +940,12 @@ const (
 	defaultDataMaxIdleConn = 5
 	defaultAuxMaxOpenConn  = 4
 	defaultAuxMaxIdleConn  = 2
+	// mmap: pages are read straight from the OS page cache (shared, file-backed, reclaimable) instead
+	// of a pread syscall + copy per cache miss. The 2026-11-23 CPU profile: ~70% of CPU in SQLite,
+	// about half of it syscalls in readDbPage, because the 4 MB per-connection cache misses
+	// constantly. Unlike cache_size this is not per-connection anonymous memory, so it doesn't bring
+	// back the 2026-07 memory blow-up. PB_SQLITE_MMAP_MB=0 turns it off.
+	defaultSQLiteMmapMB = 256
 )
 
 func envInt(name string, def int) int {
@@ -958,11 +964,11 @@ func envInt(name string, def int) int {
 // Mirrors core.DefaultDBConnect; only cache_size differs. busy_timeout must stay FIRST — upstream
 // blocks on it before WAL mode is negotiated, otherwise a concurrent connection can fail the mode
 // switch.
-func sqliteConnect(cacheKB int) core.DBConnectFunc {
+func sqliteConnect(cacheKB, mmapMB int) core.DBConnectFunc {
 	pragmas := fmt.Sprintf(
 		"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=journal_size_limit(200000000)"+
 			"&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=temp_store(MEMORY)"+
-			"&_pragma=cache_size(-%d)", cacheKB)
+			"&_pragma=cache_size(-%d)&_pragma=mmap_size(%d)", cacheKB, int64(mmapMB)<<20)
 
 	return func(dbPath string) (*dbx.DB, error) {
 		return dbx.Open("sqlite", dbPath+pragmas)
@@ -975,20 +981,28 @@ func main() {
 	}
 
 	dbCacheKB := envInt("PB_SQLITE_CACHE_KB", defaultSQLiteCacheKB)
+	dbMmapMB := defaultSQLiteMmapMB
+	if v := strings.TrimSpace(os.Getenv("PB_SQLITE_MMAP_MB")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			dbMmapMB = n // 0 = off (envInt rejects 0)
+		} else {
+			log.Printf("Warning: ignoring invalid PB_SQLITE_MMAP_MB=%q, using %d", v, dbMmapMB)
+		}
+	}
 	dataMaxOpen := envInt("PB_DATA_MAX_OPEN_CONNS", defaultDataMaxOpenConn)
 	dataMaxIdle := envInt("PB_DATA_MAX_IDLE_CONNS", defaultDataMaxIdleConn)
 	auxMaxOpen := envInt("PB_AUX_MAX_OPEN_CONNS", defaultAuxMaxOpenConn)
 	auxMaxIdle := envInt("PB_AUX_MAX_IDLE_CONNS", defaultAuxMaxIdleConn)
-	log.Printf("Info: SQLite pools — data %d/%d, aux %d/%d, cache %d KB per connection (worst case ~%d MB)",
+	log.Printf("Info: SQLite pools — data %d/%d, aux %d/%d, cache %d KB per connection (worst case ~%d MB), mmap %d MB",
 		dataMaxOpen, dataMaxIdle, auxMaxOpen, auxMaxIdle, dbCacheKB,
-		(dataMaxOpen+auxMaxOpen+2)*dbCacheKB/1024)
+		(dataMaxOpen+auxMaxOpen+2)*dbCacheKB/1024, dbMmapMB)
 
 	app := pocketbase.NewWithConfig(pocketbase.Config{
 		DataMaxOpenConns: dataMaxOpen,
 		DataMaxIdleConns: dataMaxIdle,
 		AuxMaxOpenConns:  auxMaxOpen,
 		AuxMaxIdleConns:  auxMaxIdle,
-		DBConnect:        sqliteConnect(dbCacheKB),
+		DBConnect:        sqliteConnect(dbCacheKB, dbMmapMB),
 	})
 
 	registerPushKeysCmd(app)

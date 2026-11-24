@@ -37,6 +37,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -71,6 +72,8 @@ var (
 // staticStore abstracts R2 vs a local directory (dev: STATIC_BUNDLE_DIR).
 type staticStore interface {
 	get(rel string) ([]byte, string, error)
+	// open streams a file (tiles are MBs each: never buffer them whole); size < 0 = unknown
+	open(rel string) (io.ReadCloser, int64, error)
 	put(rel string, data []byte, contentType string) error
 }
 
@@ -95,6 +98,20 @@ func (s r2StaticStore) get(rel string) ([]byte, string, error) {
 	return data, ct, err
 }
 
+func (s r2StaticStore) open(rel string) (io.ReadCloser, int64, error) {
+	obj, err := s.client.GetObject(context.TODO(), &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(staticR2Prefix + rel),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	size := int64(-1)
+	if obj.ContentLength != nil {
+		size = *obj.ContentLength
+	}
+	return obj.Body, size, nil
+}
+
 func (s r2StaticStore) put(rel string, data []byte, contentType string) error {
 	_, err := s.client.PutObject(context.TODO(), &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(staticR2Prefix + rel),
@@ -108,6 +125,19 @@ type dirStaticStore struct{ root string }
 func (s dirStaticStore) get(rel string) ([]byte, string, error) {
 	data, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(rel)))
 	return data, staticExts[strings.ToLower(path.Ext(rel))], err
+}
+
+func (s dirStaticStore) open(rel string) (io.ReadCloser, int64, error) {
+	f, err := os.Open(filepath.Join(s.root, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, 0, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	return f, st.Size(), nil
 }
 
 func (s dirStaticStore) put(rel string, data []byte, _ string) error {
@@ -190,15 +220,27 @@ func registerStaticBundles(app *pocketbase.PocketBase) {
 			if !staticKeyRe.MatchString(key) || !staticPathRe.MatchString(rel) || strings.Contains(rel, "..") || !okExt {
 				return e.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 			}
-			data, _, err := store.get(key + "/files/" + rel)
+			// Streamed: a CDN miss used to buffer the whole object (tiles ~2-5 MB, originals up to ~30 MB) per request.
+			body, size, err := store.open(key + "/files/" + rel)
 			if err != nil {
 				e.Response.Header().Set("Cache-Control", "public, max-age=60, s-maxage=600")
 				return e.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 			}
+			defer body.Close()
+			h := e.Response.Header()
 			// Content-hashed names never change meaning.
-			e.Response.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			e.Response.Header().Set("X-Content-Type-Options", "nosniff")
-			return e.Blob(http.StatusOK, ct, data)
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Content-Type", ct)
+			if size >= 0 {
+				h.Set("Content-Length", strconv.FormatInt(size, 10))
+			}
+			e.Response.WriteHeader(http.StatusOK)
+			if e.Request.Method == http.MethodHead {
+				return nil
+			}
+			_, _ = io.Copy(e.Response, body) // a client gone mid-file is not an error worth logging
+			return nil
 		})
 
 		se.Router.POST("/api/static/{key}/files", func(e *core.RequestEvent) error {

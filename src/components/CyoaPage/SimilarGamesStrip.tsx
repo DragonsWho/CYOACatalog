@@ -226,11 +226,12 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
           (id): id is string => Boolean(id),
         );
         // Same conditions as the feed (HomePage.buildFilter): positive "has tag" on the flat field
-        // (`tags ~ "id"`, no join), negative via `tags.id != "id"`. Mixing is fine; `tags.id ?=
-        // "id"` together with a negation collapses the result.
+        // (`tags ~ "id"`, no join), negative `tags !~ "id"` on the same flat field. `tags.id != "id"`
+        // gives the same rows but joins json_each per game: 25x slower, seconds on the droplet
+        // (CPU profile 2026-11-24). `tags.id ?= "id"` together with a negation collapses the result.
         const ratingConds: string[] = [];
         if (filterMode === 'sfw') {
-          restrictedTagIds.forEach((id) => ratingConds.push(`tags.id != "${id}"`));
+          restrictedTagIds.forEach((id) => ratingConds.push(`tags !~ "${id}"`));
         } else if (filterMode === 'nsfw' && restrictedTagIds.length) {
           ratingConds.push(`(${restrictedTagIds.map((id) => `tags ~ "${id}"`).join(' || ')})`);
         }

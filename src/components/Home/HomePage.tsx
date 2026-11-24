@@ -402,8 +402,9 @@ export default function HomePage({
       const c: string[] = [];
 
       if (filterMode === 'sfw') {
-        if (nsfwTagId) c.push(`tags.id != "${nsfwTagId}"`);
-        if (extremeTagId) c.push(`tags.id != "${extremeTagId}"`);
+        // `tags !~` (flat LIKE), not `tags.id !=`: same rows, no json_each join per game – 25x faster.
+        if (nsfwTagId) c.push(`tags !~ "${nsfwTagId}"`);
+        if (extremeTagId) c.push(`tags !~ "${extremeTagId}"`);
       } else if (filterMode === 'nsfw') {
         const any: string[] = [];
         if (nsfwTagId) any.push(`tags ~ "${nsfwTagId}"`);
@@ -411,7 +412,7 @@ export default function HomePage({
         c.push(any.length ? `(${any.join(' || ')})` : '(1=0)');
       }
       // Blocked tags cut results in all modes — a user property, not a feed filter, so no chip.
-      blockedTags.forEach((t) => c.push(`tags.id != "${t.id}"`));
+      blockedTags.forEach((t) => c.push(`tags !~ "${t.id}"`));
 
       if (!opts.withUserFilters) return c;
 
@@ -437,7 +438,7 @@ export default function HomePage({
       });
       if (missing) c.push('(1=0)');
       else pos.forEach((ids) => c.push(`(${ids.map((id) => `tags ~ "${id}"`).join(' || ')})`));
-      neg.flat().forEach((id) => c.push(`tags.id != "${id}"`));
+      neg.flat().forEach((id) => c.push(`tags !~ "${id}"`));
 
       const cutoff = cutoffFor(period);
       if (cutoff) c.push(`created >= "${cutoff}"`);
@@ -497,7 +498,9 @@ export default function HomePage({
         setLoading(false);
         return;
       }
-      const gen = ++generationRef.current;
+      // Only a reset starts a new generation; an append reuses it, so a late infinite-scroll fetch
+      // can't make the reset's response look stale (filter change landed on the old feed).
+      const gen = reset ? ++generationRef.current : generationRef.current;
       setLoading(true);
       setError(null);
       try {
@@ -508,6 +511,9 @@ export default function HomePage({
             expand: 'authors,tags',
             filter: buildFilter({ withUserFilters: true }).join(' && '),
             fields: CATALOG_GAME_FIELDS,
+            // hasMore comes from a full page; the total was an unused COUNT(*) per request (~27% of
+            // server CPU in the 2026-11-23 profile together with other lists).
+            skipTotal: true,
           }),
           reset && showPins ? (async () => {
             const cutoff = new Date(Date.now() - PINNED_ORIGINAL_DAYS * ONE_DAY_IN_MS)
@@ -516,6 +522,7 @@ export default function HomePage({
               sort: '-created', expand: 'authors,tags', fields: CATALOG_GAME_FIELDS,
               filter: ['original_release = true', `created >= "${cutoff}"`,
                 ...buildFilter({ withUserFilters: false })].join(' && '),
+              skipTotal: true,
             });
             const items = processGameData(result.items as unknown as Record<string, unknown>[]);
             const seen = await loadPinnedSeen(items.map((game) => game.id));

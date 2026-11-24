@@ -131,6 +131,13 @@ func nbRunHead(raw json.RawMessage) (string, int64, json.RawMessage, bool) {
 // nbMerge folds what a device sent into the stored doc (in place). Returns the reply, the revision to store and
 // whether the doc changed. On a limit error the doc must not be saved (the reply then carries the old revision).
 func nbMerge(doc *nbDoc, rev int64, in nbGameIn) (nbGameOut, int64, bool) {
+	return nbMergeN(doc, rev, in, 0)
+}
+
+// nbMergeN: doc.Events may be only part of the stored events (chunked storage loads just the recent ones);
+// unloaded = how many stored events are not in doc.Events, for the size cap. Duplicates are checked against the
+// loaded events only – a resent event (its answer was lost) is always newer than the device's `since`, so loaded.
+func nbMergeN(doc *nbDoc, rev int64, in nbGameIn, unloaded int) (nbGameOut, int64, bool) {
 	out := nbGameOut{Rev: rev, Runs: []json.RawMessage{}, Events: []json.RawMessage{}}
 	since := in.Since
 	if since > rev || since < 0 {
@@ -159,7 +166,7 @@ func nbMerge(doc *nbDoc, rev int64, in nbGameIn) (nbGameOut, int64, bool) {
 		doc.Events = append(doc.Events, nbItem{R: next, ID: id, D: d})
 		changed = true
 	}
-	if len(doc.Events) > nbMaxEvents {
+	if len(doc.Events)+unloaded > nbMaxEvents {
 		return nbGameOut{Rev: rev, Runs: []json.RawMessage{}, Events: []json.RawMessage{}, Err: "too_big"}, rev, false
 	}
 
@@ -249,6 +256,15 @@ func nbSyncGame(app core.App, col *core.Collection, uid, game string, in nbGameI
 	mu := nbLock(uid, game)
 	mu.Lock()
 	defer mu.Unlock()
+	if chunks, err := app.FindCollectionByNameOrId(nbChunkCol); err == nil {
+		return nbSyncChunked(app, col, chunks, uid, game, in)
+	}
+	return nbSyncWhole(app, col, uid, game, in)
+}
+
+// nbSyncWhole: the first storage, one JSON doc per (user, game) rewritten on every save. Used only until the
+// notebook_chunks collection exists (pb_scripts/2026-11-24_notebook_chunks.py); the chunked path migrates these.
+func nbSyncWhole(app core.App, col *core.Collection, uid, game string, in nbGameIn) nbGameOut {
 
 	var doc nbDoc
 	var rev int64

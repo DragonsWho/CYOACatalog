@@ -332,7 +332,7 @@ const extremeTagId = useMemo(() => {
         if (!request.input || request.input.length < 2) { callback([]); return; }
         try {
             const result = await gamesCollectionPublic.getList(1, 10, {
-                filter: `(title ~ "${request.input}" || aliases ~ "${request.input}")`, sort: '-created', fields: 'id,title'
+                filter: `(title ~ "${request.input}" || aliases ~ "${request.input}")`, sort: '-created', fields: 'id,title', skipTotal: true
             });
             callback(result.items);
         } catch (error) { console.error(error); callback([]); }
@@ -497,8 +497,8 @@ const extremeTagId = useMemo(() => {
         // Fresh author release = boolean games.original_release (not a tag).
         const filters = [`original_release = true`, `created >= "${cutoff}"`];
         if (filterMode === 'sfw') {
-          if (nsfwTagId) filters.push(`tags.id != "${nsfwTagId}"`);
-          if (extremeTagId) filters.push(`tags.id != "${extremeTagId}"`);
+          if (nsfwTagId) filters.push(`tags !~ "${nsfwTagId}"`);
+          if (extremeTagId) filters.push(`tags !~ "${extremeTagId}"`);
         } else if (filterMode === 'nsfw') {
           const conditions = [];
           if (nsfwTagId) conditions.push(`tags ~ "${nsfwTagId}"`);
@@ -506,10 +506,10 @@ const extremeTagId = useMemo(() => {
           if (conditions.length) filters.push(`(${conditions.join(' || ')})`);
           else filters.push('(1=0)');
         }
-        if (blockedTags.length > 0) filters.push(...blockedTags.map(t => `tags.id != "${t.id}"`));
+        if (blockedTags.length > 0) filters.push(...blockedTags.map(t => `tags !~ "${t.id}"`));
         const result = await gamesCollectionPublic.getList(1, 10, {
           sort: '-created', expand: 'authors,tags', filter: filters.join(' && '),
-          fields: CATALOG_GAME_FIELDS,
+          fields: CATALOG_GAME_FIELDS, skipTotal: true,
         });
         if (cancelled) return;
         const items = processGameData(result.items as unknown as Record<string, unknown>[]);
@@ -558,7 +558,11 @@ const extremeTagId = useMemo(() => {
             return;
         }
 
-        const generation = ++fetchGenerationRef.current;
+        // Only a reset starts a new generation. A page-N append must not bump it: on a filter change
+        // the page effect can still fire with the old page (setPage(1) pending) and its bump made
+        // the reset's response look stale, so the new page got appended to the OLD feed
+        // (/search?q=witch showed the unfiltered catalog).
+        const generation = isReset ? ++fetchGenerationRef.current : fetchGenerationRef.current;
         setLoading(true);
         try {
             const filterConditions: string[] = [];
@@ -587,8 +591,8 @@ const extremeTagId = useMemo(() => {
             });
 
             if (filterMode === 'sfw') {
-                if (nsfwTagId) filterConditions.push(`tags.id != "${nsfwTagId}"`);
-                if (extremeTagId) filterConditions.push(`tags.id != "${extremeTagId}"`);
+                if (nsfwTagId) filterConditions.push(`tags !~ "${nsfwTagId}"`);
+                if (extremeTagId) filterConditions.push(`tags !~ "${extremeTagId}"`);
             } else if (filterMode === 'nsfw') {
                 if (nsfwTagId || extremeTagId) {
                     const conditions = [];
@@ -598,10 +602,10 @@ const extremeTagId = useMemo(() => {
                 } else filterConditions.push('(1=0)');
             }
 
-            if (blockedTags.length > 0) filterConditions.push(...blockedTags.map(t => `tags.id != "${t.id}"`));
+            if (blockedTags.length > 0) filterConditions.push(...blockedTags.map(t => `tags !~ "${t.id}"`));
             if (negativeSelectedTagNames.length > 0) {
                 const ids = Array.from(tagMap.entries()).filter(([,t]) => negativeSelectedTagNames.includes(t.name)).map(([id]) => id);
-                if (ids.length > 0) filterConditions.push(...ids.map(id => `tags.id != "${id}"`));
+                if (ids.length > 0) filterConditions.push(...ids.map(id => `tags !~ "${id}"`));
             }
             if (positiveSelectedTags.length > 0) {
                 // Per name ALL ids: prod has same-name duplicate tags, any of them counts.
@@ -630,7 +634,8 @@ const extremeTagId = useMemo(() => {
             const sortOrder = currentTab === 'top' ? '-upvotes_count,-created' : '-bumped_at,-created';
             const result = await gamesCollectionPublic.getList(pageNum, ITEMS_PER_PAGE, {
                 sort: sortOrder, expand: 'authors,tags', filter: filterConditions.join(' && '),
-                fields: CATALOG_GAME_FIELDS,
+                // total unused (hasMore = full page): skip PB's extra COUNT(*)
+                fields: CATALOG_GAME_FIELDS, skipTotal: true,
             });
 
             // A newer fetch started during this one — ignore the stale response.
@@ -657,7 +662,7 @@ const extremeTagId = useMemo(() => {
       setLoading(true); setGames([]); setHasMore(false);
       try {
           const filterConditions: string[] = [];
-          if (filterMode === 'sfw') { if (nsfwTagId) filterConditions.push(`tags.id != "${nsfwTagId}"`); if (extremeTagId) filterConditions.push(`tags.id != "${extremeTagId}"`); }
+          if (filterMode === 'sfw') { if (nsfwTagId) filterConditions.push(`tags !~ "${nsfwTagId}"`); if (extremeTagId) filterConditions.push(`tags !~ "${extremeTagId}"`); }
           else if (filterMode === 'nsfw') {
               // Parentheses are MANDATORY: conditions are joined with ' && ', and in PB filters (as
               // in SQL) && binds tighter than ||. Without them `A || B && format` became `A || (B
@@ -668,7 +673,7 @@ const extremeTagId = useMemo(() => {
               if (extremeTagId) conditions.push(`tags ~ "${extremeTagId}"`);
               filterConditions.push(conditions.length ? `(${conditions.join(' || ')})` : '1=0');
           }
-          if (blockedTags.length > 0) filterConditions.push(...blockedTags.map(t => `tags.id != "${t.id}"`));
+          if (blockedTags.length > 0) filterConditions.push(...blockedTags.map(t => `tags !~ "${t.id}"`));
 
           if (formatFilter !== 'all') {
              filterConditions.push(`img_or_link = "${formatFilter}"`);

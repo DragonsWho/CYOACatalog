@@ -676,7 +676,7 @@
         "help": "",
         "hidden": false,
         "id": "text1997877400",
-        "max": 0,
+        "max": 100000,
         "min": 0,
         "name": "code",
         "pattern": "",
@@ -1680,7 +1680,9 @@
       }
     ],
     "id": "o3hkcq30y3a4hut",
-    "indexes": [],
+    "indexes": [
+      "CREATE INDEX `idx_comments_game_created` ON `comments` (`game`, `created`)"
+    ],
     "listRule": "",
     "name": "comments",
     "system": false,
@@ -2840,7 +2842,9 @@
       }
     ],
     "id": "xn0cuoc6bfvz7xy",
-    "indexes": [],
+    "indexes": [
+      "CREATE INDEX `idx_game_tag_votes_game_tag` ON `game_tag_votes` (`gameId`, `tagId`)"
+    ],
     "listRule": "",
     "name": "game_tag_votes",
     "system": false,
@@ -5305,6 +5309,123 @@
       {
         "help": "",
         "hidden": false,
+        "id": "number2524893523",
+        "max": null,
+        "min": 1,
+        "name": "seq",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number165162695",
+        "max": null,
+        "min": 0,
+        "name": "rev",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json2918445923",
+        "maxSize": 1048576,
+        "name": "data",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_2201680866",
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_notebook_chunks_ugs` ON `notebook_chunks` (`user`, `game`, `seq`)"
+    ],
+    "listRule": null,
+    "name": "notebook_chunks",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation2375276105",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "user",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text590033292",
+        "max": 15,
+        "min": 15,
+        "name": "game",
+        "pattern": "^[a-z0-9]{15}$",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
         "id": "json2918445923",
         "maxSize": 2097152,
         "name": "data",
@@ -5519,7 +5640,9 @@
       }
     ],
     "id": "pbc_2301922722",
-    "indexes": [],
+    "indexes": [
+      "CREATE INDEX `idx_notifications_recipient_read` ON `notifications` (`recipient`, `read`)"
+    ],
     "listRule": "@request.auth.id != \"\" && recipient = @request.auth.id",
     "name": "notifications",
     "system": false,

@@ -129,6 +129,29 @@ const Header: React.FC<HeaderProps> = ({
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const isBelow400px = useMediaQuery('(max-width:399px)');
 
+  // Title vs logo: show the round logo when "CYOA.CAFE" would not fit in full.
+  // Room = title box + flex spacer (both absorb the free space), so it does not flip-flop.
+  const titleBoxRef = useRef<HTMLAnchorElement>(null);
+  const titleTextRef = useRef<HTMLSpanElement>(null);
+  const titleSpacerRef = useRef<HTMLDivElement>(null);
+  const [titleFits, setTitleFits] = useState(true);
+  useEffect(() => {
+    const box = titleBoxRef.current;
+    const text = titleTextRef.current;
+    const spacer = titleSpacerRef.current;
+    if (!box || !text || !spacer || typeof ResizeObserver === 'undefined') return;
+    const check = () => {
+      const room = box.getBoundingClientRect().width + spacer.getBoundingClientRect().width;
+      setTitleFits(text.scrollWidth <= room + 0.5);
+    };
+    const ro = new ResizeObserver(check);
+    ro.observe(box);
+    ro.observe(spacer);
+    ro.observe(text);
+    check();
+    return () => ro.disconnect();
+  }, []);
+
   const [searchOpen, setSearchOpen] = useState(false);
   // Filters collected as chips (by name). A game-page tag/author tap or a typeahead pick adds one;
   // "Search" commits them (SearchPage reads ?tags=…&authors=…).
@@ -582,30 +605,52 @@ const Header: React.FC<HeaderProps> = ({
           sx={{ display: 'flex', alignItems: 'center', pl: 1.75, pr: 1, gap: 0.25, minHeight: 54 }}
         >
           <Typography
+            ref={titleBoxRef}
             component={Link}
             to="/"
             onClick={handleLogoClick}
+            aria-label={SITE_TITLE}
             sx={{
+              position: 'relative',
+              display: 'flex',
+              alignItems: 'center',
               color: theme.palette.primary.main,
               textDecoration: 'none',
               fontWeight: 800,
               letterSpacing: '.5px',
-              // Fluid title width: the right cluster is fixed-width; the title takes what's left
-              // and never clips into "CYOA.CA…".
               fontSize: 'clamp(0.95rem, 4.2vw, 1.35rem)',
               '&:hover': { color: theme.palette.primary.light },
-              // Last-resort shrink: protect the right-hand cluster from clipping.
+              // Shrinks to protect the right-hand cluster; when the full title can't fit,
+              // the logo replaces it (titleFits) instead of an ellipsis.
               flex: '0 1 auto',
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
+              minWidth: titleFits ? 0 : 38,
               whiteSpace: 'nowrap',
             }}
           >
-            {SITE_TITLE}
+            {/* Kept in the DOM (out of flow when hidden) to measure its natural width. */}
+            <Box
+              component="span"
+              ref={titleTextRef}
+              aria-hidden
+              sx={
+                titleFits
+                  ? { display: 'block' }
+                  : { position: 'absolute', left: 0, top: 0, visibility: 'hidden', pointerEvents: 'none' }
+              }
+            >
+              {SITE_TITLE}
+            </Box>
+            {!titleFits && (
+              <Box
+                component="img"
+                src="/favicon.svg"
+                alt=""
+                sx={{ display: 'block', width: 38, height: 38, flexShrink: 0 }}
+              />
+            )}
           </Typography>
 
-          <Box sx={{ flexGrow: 1 }} />
+          <Box ref={titleSpacerRef} sx={{ flexGrow: 1 }} />
 
           <Box sx={{ flexShrink: 0 }}>
             <FilterSwitch

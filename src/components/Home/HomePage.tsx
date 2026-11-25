@@ -56,7 +56,9 @@ import { SEARCH_HOME_EVENT, requestSearchOpen } from '../../utils/searchTagBus';
 import FeedModeControls from './FeedModeControls';
 import { pickFeedSeed } from '../../prepaint/feedSeed';
 import AnnouncementBanner from '../Announcements/AnnouncementBanner';
-import { readPeriod, readSeed } from './feedParams';
+import { RELEASE_SORT, readPeriod, readSeed, readYear, yearRange } from './feedParams';
+import { releaseLabelsFor } from '../ReleaseDate/releaseDate';
+
 import type { DirKey, FormatKey, PeriodKey, SeedKey, SortKey } from './feedParams';
 import type { FilterMode } from '../../types';
 
@@ -82,6 +84,7 @@ const SORT_FIELD: Record<SortKey, string> = {
   fresh: 'created',
   top: 'upvotes_count',
   talk: 'comments_count',
+  released: 'release_date',
 };
 
 const sortExpr = (key: SortKey, dir: DirKey): string => {
@@ -104,6 +107,34 @@ const cutoffFor = (period: PeriodKey): string | null => {
 };
 
 // PB returns expand as object or array — normalize to array (as in SearchPage).
+// The first fetch after the HTML snapshot seed only reconciles cards already on screen: skip their
+// blur placeholders (≈60% of the payload) and reuse the seed's; fetch base64 just for ids the seed
+// lacked, before publishing, so the swapped-in cards are identical and nothing flickers.
+const FIELDS_NO_B64 = CATALOG_GAME_FIELDS.split(',').filter((f) => f !== 'image_base64').join(',');
+type SeedB64 = Map<string, { image?: string; b64: string }>;
+
+async function fillPlaceholders(items: Record<string, unknown>[], seed: SeedB64): Promise<void> {
+  const missing: Record<string, unknown>[] = [];
+  for (const it of items) {
+    const s = seed.get(it.id as string);
+    if (s && s.image === it.image) it.image_base64 = s.b64;
+    else missing.push(it);
+  }
+  if (!missing.length) return;
+  let b64 = new Map<string, string>();
+  try {
+    const res = await gamesCollectionPublic.getList(1, missing.length, {
+      filter: missing.map((it) => `id="${it.id as string}"`).join(' || '),
+      fields: 'id,image_base64',
+      skipTotal: true,
+    });
+    b64 = new Map(res.items.map((g) => [g.id, (g as { image_base64?: string }).image_base64 ?? '']));
+  } catch {
+    // placeholder only: the card still renders, just without blur-up
+  }
+  for (const it of missing) it.image_base64 = b64.get(it.id as string) ?? '';
+}
+
 const processGameData = (items: Record<string, unknown>[]): Game[] =>
   items.map((item) => {
     const rawExpand = item['expand'] as Record<string, unknown> | undefined;
@@ -174,6 +205,10 @@ export default function HomePage({
   // Seed mode is driven by content: text in the "by meaning" field = semantic mode. No separate
   // toggle.
   const seed: SeedKey = readSeed(searchParams);
+  // "By release date": only games with a known date, optional release-year filter; the catalog
+  // period (added this month/year) doesn't apply to an age order.
+  const byRelease = RELEASE_SORT && sort === 'released';
+  const year = byRelease ? readYear(searchParams) : '';
 
   // Header tags/authors add to URL tags — one surface.
   const activeTags = useMemo(
@@ -370,6 +405,13 @@ export default function HomePage({
     };
   });
   const [games, setGames] = useState<Game[]>(() => snapSeed?.games ?? []);
+  // Placeholders the seed already painted; consumed by the first reconcile fetch only.
+  const seedB64Ref = useRef<SeedB64 | null>(
+    snapSeed
+      ? new Map([...snapSeed.games, ...snapSeed.pins]
+          .map((g) => [g.id, { image: g.image, b64: g.image_base64 ?? '' }]))
+      : null,
+  );
   // Pin order belongs to the displayed result, not the requested URL mode. Keep it until the
   // replacement cards arrive (also on errors).
   const [gamesShowPins, setGamesShowPins] = useState(() => snapSeed !== null);
@@ -440,8 +482,13 @@ export default function HomePage({
       else pos.forEach((ids) => c.push(`(${ids.map((id) => `tags ~ "${id}"`).join(' || ')})`));
       neg.flat().forEach((id) => c.push(`tags !~ "${id}"`));
 
-      const cutoff = cutoffFor(period);
+      const cutoff = byRelease ? null : cutoffFor(period);
       if (cutoff) c.push(`created >= "${cutoff}"`);
+      if (byRelease) {
+        c.push('release_date != ""');
+        const yr = yearRange(year);
+        if (yr) c.push(`release_date >= "${yr[0]}" && release_date < "${yr[1]}"`);
+      }
       if (format !== 'all') c.push(`img_or_link = "${format}"`);
       // Substring match on the raw relation column: no join, no id list. The old list of
       // `id = "..."` ORs broke past ~150 likes (PB rejects the filter with 400 → empty feed).
@@ -452,7 +499,7 @@ export default function HomePage({
     },
     [
       filterMode, nsfwTagId, extremeTagId, blockedTags, q, activeAuthors, activeTags,
-      idsByName, period, format, liked, userId,
+      idsByName, period, format, liked, userId, byRelease, year,
     ],
   );
 
@@ -501,6 +548,9 @@ export default function HomePage({
       // Only a reset starts a new generation; an append reuses it, so a late infinite-scroll fetch
       // can't make the reset's response look stale (filter change landed on the old feed).
       const gen = reset ? ++generationRef.current : generationRef.current;
+      const seedB64 = reset && pageNum === 1 ? seedB64Ref.current : null;
+      seedB64Ref.current = null;
+      const fields = seedB64 ? FIELDS_NO_B64 : CATALOG_GAME_FIELDS;
       setLoading(true);
       setError(null);
       try {
@@ -510,7 +560,7 @@ export default function HomePage({
             sort: sortExpr(sort, dir),
             expand: 'authors,tags',
             filter: buildFilter({ withUserFilters: true }).join(' && '),
-            fields: CATALOG_GAME_FIELDS,
+            fields,
             // hasMore comes from a full page; the total was an unused COUNT(*) per request (~27% of
             // server CPU in the 2026-11-23 profile together with other lists).
             skipTotal: true,
@@ -519,18 +569,23 @@ export default function HomePage({
             const cutoff = new Date(Date.now() - PINNED_ORIGINAL_DAYS * ONE_DAY_IN_MS)
               .toISOString().replace('T', ' ').substring(0, 19);
             const result = await gamesCollectionPublic.getList(1, 10, {
-              sort: '-created', expand: 'authors,tags', fields: CATALOG_GAME_FIELDS,
+              sort: '-created', expand: 'authors,tags', fields,
               filter: ['original_release = true', `created >= "${cutoff}"`,
                 ...buildFilter({ withUserFilters: false })].join(' && '),
               skipTotal: true,
             });
-            const items = processGameData(result.items as unknown as Record<string, unknown>[]);
+            const raw = result.items as unknown as Record<string, unknown>[];
+            if (seedB64) await fillPlaceholders(raw, seedB64);
+            const items = processGameData(raw);
             const seen = await loadPinnedSeen(items.map((game) => game.id));
             return { items, seen };
           })() : Promise.resolve(null),
         ]);
         if (gen !== generationRef.current) return;
-        const items = processGameData(res.items as unknown as Record<string, unknown>[]);
+        const raw = res.items as unknown as Record<string, unknown>[];
+        if (seedB64) await fillPlaceholders(raw, seedB64);
+        if (gen !== generationRef.current) return;
+        const items = processGameData(raw);
         setGames((prev) => {
           if (reset) return items;
           const seen = new Set(prev.map((g) => g.id));
@@ -621,7 +676,7 @@ export default function HomePage({
       const filter = conditions.join(' && ');
       // Sort arrays so equivalent filter combinations resume the same deck. Do not include the
       // moving timestamp of relative date filters in the key.
-      const key = JSON.stringify({ userId, period, format, liked, q,
+      const key = JSON.stringify({ userId, period, byRelease, year, format, liked, q,
         activeTags: [...activeTags].sort(), activeAuthors: [...activeAuthors].sort(),
         filterMode, nsfwTagId, extremeTagId,
         blocked: blockedTags.map((t) => t.id).sort(),
@@ -682,12 +737,13 @@ export default function HomePage({
     } finally {
       if (gen === generationRef.current) setLoading(false);
     }
-  }, [buildFilter, userId, blockedGameSet, blockedAuthorSet, blockedGameIds, blockedAuthorIds, period, format,
+  }, [buildFilter, userId, blockedGameSet, blockedAuthorSet, blockedGameIds, blockedAuthorIds, period, byRelease, year, format,
     liked, q, activeTags, activeAuthors, filterMode, nsfwTagId, extremeTagId, blockedTags]);
 
   // One entry for all three modes: key changes → refetch from scratch.
+  // `year` is a filter too: without it here a year pick changed the URL but never refetched.
   const stateKey = JSON.stringify({
-    seed, sort, dir, period, format, liked, q, sem, activeTags, activeAuthors,
+    seed, sort, dir, period, year, format, liked, q, sem, activeTags, activeAuthors,
     filterMode, blocked: blockedTags.map((t) => t.id), user: userId, filterReady,
     randomBlocks: seed === 'random' ? [blockedGameIds, blockedAuthorIds] : null,
   });
@@ -760,6 +816,12 @@ export default function HomePage({
         ? [...visiblePinned, ...visibleGames.filter((g) => !pinnedIds.has(g.id))]
         : visibleGames,
     [gamesShowPins, visibleGames, visiblePinned, pinnedIds],
+  );
+
+  // Year chips on cards only in the release order (elsewhere the corner belongs to Fresh/Bump).
+  const releaseLabels = useMemo(
+    () => (byRelease && seed === 'none' ? releaseLabelsFor(feedGames) : undefined),
+    [byRelease, seed, feedGames],
   );
 
   const setTags = (next: string[]) => patchParams({ tags: next.join(',') || null });
@@ -1100,7 +1162,7 @@ export default function HomePage({
       )}
 
       {cardsLive || !prepaintGrid
-        ? <GameGrid games={feedGames} scores={scores.size ? scores : undefined} lastElementRef={lastItemRef} />
+        ? <GameGrid games={feedGames} scores={scores.size ? scores : undefined} lastElementRef={lastItemRef} releaseLabels={releaseLabels} />
         : <div aria-hidden="true" dangerouslySetInnerHTML={{ __html: prepaintGrid }} />}
 
       {loading && (

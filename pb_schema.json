@@ -2976,7 +2976,7 @@
         "help": "",
         "hidden": false,
         "id": "file3135176583",
-        "maxSelect": 99,
+        "maxSelect": 300,
         "maxSize": 524288000,
         "mimeTypes": [
           "image/png",
@@ -2998,7 +2998,7 @@
         "help": "",
         "hidden": false,
         "id": "file1950770516",
-        "maxSelect": 99,
+        "maxSelect": 300,
         "maxSize": 5242880,
         "mimeTypes": [],
         "name": "cyoa_pages_preview",
@@ -3060,6 +3060,64 @@
         "required": false,
         "system": false,
         "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date3882452845",
+        "max": "",
+        "min": "",
+        "name": "release_date",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text113734281",
+        "max": 4000,
+        "min": 0,
+        "name": "version_notes",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "json3458814037",
+        "maxSize": 262144,
+        "name": "cyoa_pages_meta",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
       }
     ],
     "id": "pbc_4058550710",
@@ -3575,11 +3633,98 @@
         "required": false,
         "system": false,
         "type": "date"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text159089901",
+        "max": 60,
+        "min": 0,
+        "name": "version_label",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text113734281",
+        "max": 4000,
+        "min": 0,
+        "name": "version_notes",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select803401380",
+        "maxSelect": 1,
+        "name": "release_date_precision",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "day",
+          "month",
+          "half",
+          "before"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2431122696",
+        "max": 32,
+        "min": 0,
+        "name": "release_date_source",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "exceptDomains": null,
+        "help": "",
+        "hidden": false,
+        "id": "url4267942583",
+        "name": "release_date_ref",
+        "onlyDomains": null,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "url"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date2805139318",
+        "max": "",
+        "min": "",
+        "name": "latest_version_date",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
       }
     ],
     "id": "5kxdvx071c10s2t",
     "indexes": [
-      "CREATE UNIQUE INDEX `idx_games_slug` ON `games` (`slug`) WHERE `slug` != ''"
+      "CREATE UNIQUE INDEX `idx_games_slug` ON `games` (`slug`) WHERE `slug` != ''",
+      "CREATE INDEX `idx_games_release_date` ON `games` (`release_date`)"
     ],
     "listRule": "hidden != true",
     "name": "games",

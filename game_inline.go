@@ -23,12 +23,14 @@ var gameDetailFields = []string{
 	"id", "collectionId", "slug", "title", "description", "image", "image_base64", "aliases",
 	"img_or_link", "iframe_url", "cyoa_pages", "cyoa_pages_preview", "language", "upvotes_count", "comments_count",
 	"uploader", "created", "bumped_at", "game_updated_at", "original_link", "release_date", "original_release",
-	"cyoa_pages_meta", // page sizes + chapters (beta exact pages); null until the field exists
+	"cyoa_pages_meta",                // page sizes + chapters (beta exact pages); null until the field exists
+	"version_label", "version_notes", // version switcher (CyoaPage/versions.ts); omitted until the fields exist
 }
 
 var gameVariantFields = []string{
 	"id", "collectionId", "language", "version_label", "title", "description",
 	"img_or_link", "iframe_url", "cyoa_pages", "cyoa_pages_preview", "image", "image_base64",
+	"release_date", "version_notes", "cyoa_pages_meta", // versions; omitted until the fields exist
 }
 
 var gameRelFields = []string{

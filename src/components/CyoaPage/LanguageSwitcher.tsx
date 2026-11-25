@@ -25,7 +25,7 @@ export default function LanguageSwitcher({
   if (options.length < 2) return null;
 
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 0.75, mb: 1 }}>
+    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 0.75 }}>
       <TranslateIcon fontSize="small" sx={{ color: 'text.secondary' }} />
       <ToggleButtonGroup
         size="small"

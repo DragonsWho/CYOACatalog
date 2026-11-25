@@ -594,14 +594,14 @@ func buildCatalogScriptTag(app core.App) (string, error) {
 		}
 	}
 
-	sfwJSON, err := buildCatalogItemsJSON(app, filter, params, "-bumped_at,-created", catalogSnapshotSize, tagCategory)
+	sfwItems, err := buildCatalogItems(app, filter, params, "-bumped_at,-created", catalogSnapshotSize, tagCategory)
 	if err != nil {
 		return "", fmt.Errorf("sfw snapshot: %w", err)
 	}
 
 	// ALL array (the 'all' filter-mode view). Blur thumbnails are ~1px so no meaningful imagery in
 	// source; the inline script uses it only when the cyoa_filter_mode cookie isn't 'sfw'.
-	allJSON, err := buildCatalogItemsJSON(app, "", dbx.Params{}, "-bumped_at,-created", catalogSnapshotSize, tagCategory)
+	allItems, err := buildCatalogItems(app, "", dbx.Params{}, "-bumped_at,-created", catalogSnapshotSize, tagCategory)
 	if err != nil {
 		return "", fmt.Errorf("all snapshot: %w", err)
 	}
@@ -619,14 +619,26 @@ func buildCatalogScriptTag(app core.App) (string, error) {
 	if filter != "" {
 		sfwPinFilter += " && " + filter
 	}
-	sfwPinsJSON, err := buildCatalogItemsJSON(app, sfwPinFilter, pinParams, "-created", catalogPinnedMax, tagCategory)
+	sfwPins, err := buildCatalogItems(app, sfwPinFilter, pinParams, "-created", catalogPinnedMax, tagCategory)
 	if err != nil {
 		return "", fmt.Errorf("sfw pins: %w", err)
 	}
-	allPinsJSON, err := buildCatalogItemsJSON(app, pinClause, dbx.Params{"pincut": cutoff}, "-created", catalogPinnedMax, tagCategory)
+	allPins, err := buildCatalogItems(app, pinClause, dbx.Params{"pincut": cutoff}, "-created", catalogPinnedMax, tagCategory)
 	if err != nil {
 		return "", fmt.Errorf("all pins: %w", err)
 	}
+
+	// The four arrays overlap heavily (SFW ⊂ ALL head, pins may sit in the feed): each game is
+	// emitted in full once, later occurrences as its bare id string. feedSeed.resolveCatalogSnapshot
+	// swaps the ids back before anyone reads the arrays. Emission order = resolution pool order.
+	seen := map[string]bool{}
+	var arrays [4]string
+	for i, items := range [][]map[string]any{sfwItems, allItems, sfwPins, allPins} {
+		if arrays[i], err = marshalCatalogItems(items, seen); err != nil {
+			return "", fmt.Errorf("marshal snapshot: %w", err)
+		}
+	}
+	sfwJSON, allJSON, sfwPinsJSON, allPinsJSON := arrays[0], arrays[1], arrays[2], arrays[3]
 
 	// Newest announcement: the banner sits above the grid, so fetching it after paint shifted the
 	// whole catalog down (CLS 0.4 on /search). null when there is none.
@@ -653,7 +665,7 @@ const (
 
 // Default json.Marshal escapes <, >, & and U+2028/2029, so the payload is safe inside <script> (no
 // </script> breakout from description HTML).
-func buildCatalogItemsJSON(app core.App, filter string, params dbx.Params, sort string, limit int, tagCategory map[string]string) (string, error) {
+func buildCatalogItems(app core.App, filter string, params dbx.Params, sort string, limit int, tagCategory map[string]string) ([]map[string]any, error) {
 	// Direct DB read bypasses the listRule ('hidden != true'): exclude soft-hidden games explicitly or
 	// they leak into the snapshot. Sort mirrors the frontend "new" tab (-bumped_at).
 	if filter != "" {
@@ -663,7 +675,7 @@ func buildCatalogItemsJSON(app core.App, filter string, params dbx.Params, sort 
 	}
 	records, err := app.FindRecordsByFilter("games", filter, sort, limit, 0, params)
 	if err != nil {
-		return "", fmt.Errorf("load games: %w", err)
+		return nil, fmt.Errorf("load games: %w", err)
 	}
 	if errs := app.ExpandRecords(records, []string{"authors", "tags"}, nil); len(errs) > 0 {
 		log.Printf("Warn: catalog snapshot expand had %d errors", len(errs))
@@ -712,10 +724,24 @@ func buildCatalogItemsJSON(app core.App, filter string, params dbx.Params, sort 
 		item["expand"] = expand
 		items = append(items, item)
 	}
+	return items, nil
+}
 
-	payload, err := json.Marshal(items)
+// marshalCatalogItems writes a game already in `seen` as its id string instead of the full object.
+func marshalCatalogItems(items []map[string]any, seen map[string]bool) (string, error) {
+	out := make([]any, len(items))
+	for i, item := range items {
+		id, _ := item["id"].(string)
+		if seen[id] {
+			out[i] = id
+			continue
+		}
+		seen[id] = true
+		out[i] = item
+	}
+	payload, err := json.Marshal(out)
 	if err != nil {
-		return "", fmt.Errorf("marshal: %w", err)
+		return "", err
 	}
 	return string(payload), nil
 }
@@ -2067,7 +2093,8 @@ func main() {
 				// Game pages: the game's data + cover preload ride along (game_inline.go).
 				if m := gamePathRe.FindStringSubmatch(p); m != nil && !notFound {
 					if rec := findGameByURLKey(app, m[1]); rec != nil {
-						withPreload := !strings.Contains(c.Request.URL.RawQuery, "lang=")
+						// ?lang= / ?v= may switch the cover to a variant's
+						withPreload := !strings.Contains(c.Request.URL.RawQuery, "lang=") && !c.Request.URL.Query().Has("v")
 						doc = strings.Replace(doc, "</head>", buildGameInline(app, rec, withPreload)+"</head>", 1)
 					}
 				}

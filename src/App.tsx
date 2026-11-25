@@ -67,6 +67,8 @@ const NotebookLab = lazy(() => import('./components/Notebook/NotebookLab'));
 const NotebookLab2 = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/NotebookLab2')) : null;
 // Game page lab (notebook + static viewer v2 bundle + card suggestions): dev server only.
 const GameLab = import.meta.env.DEV ? lazy(() => import('./components/GameLab/GameLab')) : null;
+// Release date backfill preview (catalog by release date over local data): dev server only.
+const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/ReleaseDate/ReleaseLab')) : null;
 const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup-lab: dev, and beta testers on the live site
 
 import {
@@ -653,6 +655,7 @@ export default function App() {
                 <Route path="/translate/mod" element={<TrModeratorPage />} />
                 <Route path="/translate/requests" element={<TrRequestsPage />} />
                 <Route path="/translate/:key" element={<TranslateDesk filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />
+                {ReleaseLab && <Route path="/release-lab" element={<ReleaseLab />} />}
                 {TranslateLab && <Route path="/translate-lab" element={<TranslateLab />} />}
                 {TranslateLab && <Route path="/translate-lab/:key" element={<TranslateLab />} />}
                 <Route path="/chat-lab" element={<Navigate to="/chat" replace />} />

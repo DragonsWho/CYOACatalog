@@ -56,11 +56,13 @@ interface OverviewItem {
   pages: number; previews: number; created: string;
   rework?: { note?: string; by?: string; at?: string };
   split_plan: boolean; version?: string; archive_dir?: string;
+  markup?: { at?: string; pages?: number; cards?: number };  // card markup done (laptop Sol shift)
 }
 
 type View = 'all' | 'static' | 'interactive' | 'split';
-type Flag = 'community' | 'dedup' | 'discussed' | 'reworked';
+type Flag = 'marked' | 'community' | 'dedup' | 'discussed' | 'reworked';
 const FLAG_LABEL: Record<Flag, string> = {
+  marked: '✓ Cards marked',
   community: 'Suggested by users',
   dedup: 'Possible duplicate',
   discussed: 'Discussed',
@@ -183,6 +185,7 @@ export default function PipelineReviewPanel() {
     [overview],
   );
   const hasFlag = useCallback((it: ReviewItem, f: Flag) => {
+    if (f === 'marked') return !!overview[it.id]?.markup;
     if (f === 'community') return it.community;
     if (f === 'dedup') return (it.review_reasons?.length ?? 0) > 0 || !!it.dedup_note;
     if (f === 'discussed') return (noteCounts[it.id]?.n ?? 0) > 0 || !!it.moderator_note;
@@ -201,9 +204,13 @@ export default function PipelineReviewPanel() {
     }
     if (sort !== 'default') {
       out = [...out].sort((a, b) => (a.created < b.created ? -1 : 1) * (sort === 'newest' ? -1 : 1));
+    } else {
+      // stable: server order (community first), then games with card markup above the rest
+      const rank = (it: ReviewItem) => (it.community ? 0 : overview[it.id]?.markup ? 1 : 2);
+      out = [...out].sort((a, b) => rank(a) - rank(b));
     }
     return out;
-  }, [items, search, view, flags, sort, isStatic, hasFlag]);
+  }, [items, search, view, flags, sort, isStatic, hasFlag, overview]);
 
   const counts = useMemo(() => {
     const c = { all: items.length, static: 0, interactive: 0, split: splitItems.length } as Record<View, number>;
@@ -405,7 +412,7 @@ export default function PipelineReviewPanel() {
             SelectProps={{ native: true }}
             sx={{ ml: 'auto', '& select': { color: '#e0e0e0', py: 0.5 }, '& fieldset': { borderColor: '#666' } }}
           >
-            <option value="default">Community first</option>
+            <option value="default">Community, then marked first</option>
             <option value="oldest">Oldest first</option>
             <option value="newest">Newest first</option>
           </TextField>
@@ -495,6 +502,10 @@ export default function PipelineReviewPanel() {
               label={it.type || (it.nsfw ? 'NSFW' : 'type not set')}
               color={it.type === 'NSFW' || it.nsfw ? 'error' : it.type === 'SFW' ? 'success' : 'warning'}
             />
+            {ov?.markup && (
+              <Chip size="small" color="success" variant="outlined"
+                label={`✓ cards marked${ov.markup.cards ? ` · ${ov.markup.cards}` : ''}`} />
+            )}
             {it.publish_mode && it.publish_mode !== 'create' && (
               <Chip size="small" variant="outlined" color="info" label={`mode: ${it.publish_mode}`} />
             )}

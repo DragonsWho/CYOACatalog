@@ -43,6 +43,7 @@ import TouchAppIcon from '@mui/icons-material/TouchApp';
 import AppsIcon from '@mui/icons-material/Apps';
 import FilterNoneIcon from '@mui/icons-material/FilterNone';
 
+import { resolveCatalogSnapshot } from '../../prepaint/feedSeed';
 import { Game, gamesCollectionPublic, Tag, authorsCollectionPublic, AuthContext, CATALOG_GAME_FIELDS, PINNED_ORIGINAL_DAYS, loadPinnedSeen } from '../../pocketbase/pocketbase';
 import type { FilterMode } from '../../types';
 import GameGrid from './GameGrid';
@@ -468,6 +469,7 @@ const extremeTagId = useMemo(() => {
       if (filterMode !== 'sfw' && filterMode !== 'all') return;
       if (headerSelectedTags.length || headerSelectedAuthors.length || blockedTags.length) return;
       if (searchParams.get('q') || searchParams.get('tags') || searchParams.get('authors') || searchParams.get('similar')) return;
+      resolveCatalogSnapshot();
       const win = window as unknown as { __CATALOG__?: unknown; __CATALOG_ALL__?: unknown };
       const seed = filterMode === 'sfw' ? win.__CATALOG__ : win.__CATALOG_ALL__;
       if (!Array.isArray(seed) || seed.length === 0) return;

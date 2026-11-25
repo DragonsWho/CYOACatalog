@@ -13,6 +13,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import CloseIcon from '@mui/icons-material/Close';
 import { authedFetch, Game, GameVariant, gameVariantsCollectionPublic, VARIANT_FIELDS } from '../../pocketbase/pocketbase';
+import { VERSIONS_UI } from '../CyoaPage/versions';
 
 interface VariantDraft {
   language: string;
@@ -20,9 +21,13 @@ interface VariantDraft {
   title: string;
   description: string;
   iframeUrl: string;
+  releaseDate: string; // versions: YYYY-MM-DD
+  versionNotes: string;
 }
 
-const EMPTY_DRAFT: VariantDraft = { language: '', versionLabel: '', title: '', description: '', iframeUrl: '' };
+const EMPTY_DRAFT: VariantDraft = {
+  language: '', versionLabel: '', title: '', description: '', iframeUrl: '', releaseDate: '', versionNotes: '',
+};
 
 async function extractError(res: Response, fallback: string): Promise<string> {
   try {
@@ -80,6 +85,8 @@ export default function GameVariantsEditor({ game, disabled }: GameVariantsEdito
       title: v.title || '',
       description: v.description || '',
       iframeUrl: v.iframe_url || '',
+      releaseDate: (v.release_date || '').slice(0, 10),
+      versionNotes: v.version_notes || '',
     });
     setFormError(null);
   };
@@ -121,6 +128,11 @@ export default function GameVariantsEditor({ game, disabled }: GameVariantsEdito
         description: draft.description.trim(),
         iframe_url: draft.iframeUrl.trim(),
       };
+      // versions (game-versions-spec): the server rejects a value while the field is not in the schema
+      if (VERSIONS_UI) {
+        payload.release_date = draft.releaseDate.trim();
+        payload.version_notes = draft.versionNotes.trim();
+      }
       const path = editingId
         ? `/api/custom/games/${game.id}/variants/${editingId}/edit`
         : `/api/custom/games/${game.id}/variants`;
@@ -259,6 +271,35 @@ export default function GameVariantsEditor({ game, disabled }: GameVariantsEdito
           disabled={disabled || submitting}
           helperText="Empty = use the original description"
         />
+        {VERSIONS_UI && (
+          <>
+            <Typography variant="caption" color="text.secondary">
+              Older version of this game: language = the original's ({game.language || 'en'}) + a version label.
+              The newest version stays on the card itself.
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
+              <TextField
+                label="Version date"
+                type="date"
+                value={draft.releaseDate}
+                onChange={(e) => setDraft((d) => ({ ...d, releaseDate: e.target.value }))}
+                size="small"
+                sx={{ width: 180 }}
+                disabled={disabled || submitting}
+                InputLabelProps={{ shrink: true }}
+              />
+              <TextField
+                label="What changed"
+                value={draft.versionNotes}
+                onChange={(e) => setDraft((d) => ({ ...d, versionNotes: e.target.value }))}
+                size="small"
+                sx={{ flex: 1, minWidth: 200 }}
+                disabled={disabled || submitting}
+                inputProps={{ maxLength: 4000 }}
+              />
+            </Box>
+          </>
+        )}
         {formError && <Alert severity="error">{formError}</Alert>}
         <Box>
           <Button

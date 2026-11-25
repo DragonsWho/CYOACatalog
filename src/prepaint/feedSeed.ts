@@ -36,11 +36,30 @@ export interface FeedSeed {
 
 const RATING = new Set(['nsfw', 'extreme']);
 
+const SNAPSHOT_KEYS = ['__CATALOG__', '__CATALOG_ALL__', '__CATALOG_PINS__', '__CATALOG_PINS_ALL__'];
+
+// Go emits each game in full once across the four arrays; repeats are its bare id string
+// (main.go marshalCatalogItems). Swap them back in place. Idempotent; unresolvable ids are dropped.
+export function resolveCatalogSnapshot(): void {
+  const w = window as unknown as Record<string, unknown>;
+  const pool = new Map<string, SeedGame>();
+  for (const k of SNAPSHOT_KEYS) {
+    const a = w[k];
+    if (Array.isArray(a)) for (const g of a) if (g && typeof g === 'object') pool.set((g as SeedGame).id, g as SeedGame);
+  }
+  for (const k of SNAPSHOT_KEYS) {
+    const a = w[k];
+    if (!Array.isArray(a) || !a.some((g) => typeof g === 'string')) continue;
+    w[k] = a.map((g) => (typeof g === 'string' ? pool.get(g) : g)).filter(Boolean);
+  }
+}
+
 function arr(v: unknown): SeedGame[] | null {
   return Array.isArray(v) && v.length ? (v as SeedGame[]) : null;
 }
 
 export function pickFeedSeed(mode: FeedMode, blocks: SeedBlocks, seenPins: Set<string>): FeedSeed | null {
+  resolveCatalogSnapshot();
   const w = window as unknown as Record<string, unknown>;
   const sfw = mode === 'sfw';
   const feed = arr(w[sfw ? '__CATALOG__' : '__CATALOG_ALL__']);

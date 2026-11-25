@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 const variantsColl = "game_variants"
@@ -53,6 +54,24 @@ type variantPayload struct {
 	Description  *string `json:"description"`
 	IframeURL    *string `json:"iframe_url"`
 	ImgOrLink    *string `json:"img_or_link"`
+	// Versions (wiki game-versions-spec): date + changelog of this version. Rejected while the
+	// fields are not in the schema yet (pb_scripts/2026-11-24_game_versions_fields.py).
+	ReleaseDate  *string `json:"release_date"`
+	VersionNotes *string `json:"version_notes"`
+}
+
+const maxVersionNotesLen = 4000
+
+// setIfField writes a field that may not exist in production yet; an empty value is a no-op then.
+func setIfField(c *core.RequestEvent, rec *core.Record, name string, value any, empty bool) error {
+	if rec.Collection().Fields.GetByName(name) == nil {
+		if empty {
+			return nil
+		}
+		return c.BadRequestError(name+" is not available yet (schema)", nil)
+	}
+	rec.Set(name, value)
+	return nil
 }
 
 func applyVariantFields(c *core.RequestEvent, variant *core.Record, p *variantPayload) error {
@@ -99,6 +118,26 @@ func applyVariantFields(c *core.RequestEvent, variant *core.Record, p *variantPa
 			return c.BadRequestError("img_or_link must be 'img' or 'link'", nil)
 		}
 		variant.Set("img_or_link", *p.ImgOrLink)
+	}
+	if p.ReleaseDate != nil {
+		v := strings.TrimSpace(*p.ReleaseDate)
+		if v != "" {
+			if _, err := types.ParseDateTime(v); err != nil {
+				return c.BadRequestError("release_date must be a date (YYYY-MM-DD)", nil)
+			}
+		}
+		if err := setIfField(c, variant, "release_date", v, v == ""); err != nil {
+			return err
+		}
+	}
+	if p.VersionNotes != nil {
+		v := strings.TrimSpace(*p.VersionNotes)
+		if len(v) > maxVersionNotesLen {
+			return c.BadRequestError("version_notes is too long", nil)
+		}
+		if err := setIfField(c, variant, "version_notes", v, v == ""); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -178,7 +217,7 @@ func registerGameVariants(app *pocketbase.PocketBase) {
 			if err := c.BindBody(payload); err != nil {
 				return c.BadRequestError("Invalid request body", err)
 			}
-			variantFields := []string{"language", "version_label", "title", "description", "iframe_url"}
+			variantFields := []string{"language", "version_label", "title", "description", "iframe_url", "release_date", "version_notes"}
 			before := modSnapshot(variant, variantFields...)
 			if err := applyVariantFields(c, variant, payload); err != nil {
 				return err

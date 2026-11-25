@@ -9,6 +9,12 @@
 // - Note (data.mod_note) → PRIVATE note for the night pipeline agent (distinct from the decline
 // reason).
 // Edits save instantly via POST /suggestions/{id}/update and ride the record through the pipeline.
+// - Fix link: users sometimes post a forum thread; the moderator pastes the game link instead
+//   (source_url/original_url; the submitted link stays in data.submitted_url).
+// - Uploaded static packs (source_url upload://…, pages in cyoa_pages): previews instead of the fake
+//   link; approve sends them to the worker as usual (static_download reads the record's files).
+// - To translation: approve (state "queued", or the worker's ingest skips the row) and hand the
+//   link to the translation desk (POST /api/tr/admin/import, same as /translate/mod New games).
 
 import { useState, useEffect, useCallback } from 'react';
 import {
@@ -16,11 +22,14 @@ import {
   TextField,
 } from '@mui/material';
 import { authedFetch } from '../../pocketbase/pocketbase';
+import { ApiError, trApi } from '../Translate/api';
 
 interface Suggestion {
   id: string;
   slug: string;
   url: string;
+  submitted_url: string;  // the link the user posted, set once the moderator fixed it
+  pages: string[];  // uploaded page files (cyoa_pages) of an upload://… pack
   type: string;
   note: string;
   mod_note: string;  // private moderator note, seen by the night agent
@@ -33,6 +42,19 @@ interface Suggestion {
 }
 
 const RATINGS = ['SFW', 'Ecchi', 'NSFW', 'Extreme'] as const;
+const UPLOAD_PREFIX = 'upload://';
+const pageUrl = (id: string, name: string, thumb = false) =>
+  `/api/files/game_pipeline_state/${id}/${encodeURIComponent(name)}${thumb ? '?thumb=100x100' : ''}`;
+const PREVIEW_PAGES = 12;
+
+// Same submitter, same page count, earlier in the list: a re-sent pack (the form was submitted twice).
+function resentOf(s: Suggestion, all: Suggestion[]): Suggestion | undefined {
+  if (!s.url.startsWith(UPLOAD_PREFIX) || !s.pages?.length) return undefined;
+  return all.find((o) => o.id !== s.id && o.url.startsWith(UPLOAD_PREFIX) && o.submitter === s.submitter &&
+    (o.pages?.length || 0) === s.pages.length && o.created < s.created);
+}
+
+const TR_SRC_LANGS = ['ko', 'ja', 'zh', 'ru'] as const;
 type Rating = (typeof RATINGS)[number];
 
 function ratingColor(r: string): 'success' | 'warning' | 'error' | 'default' {
@@ -52,6 +74,9 @@ export default function SuggestionsPanel() {
   const [patchingId, setPatchingId] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [urlEdit, setUrlEdit] = useState<{ id: string; value: string } | null>(null);
+  const [trOpen, setTrOpen] = useState<{ id: string; src: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -111,6 +136,7 @@ export default function SuggestionsPanel() {
             type: typeof data.type === 'string' ? data.type : s.type,
             original: typeof data.original === 'boolean' ? data.original : s.original,
             mod_note: typeof data.mod_note === 'string' ? data.mod_note : s.mod_note,
+            url: typeof data.url === 'string' && data.url ? data.url : s.url,
           }
           : s)));
         return true;
@@ -133,6 +159,55 @@ export default function SuggestionsPanel() {
     }
   };
 
+  const saveUrl = async (s: Suggestion) => {
+    if (!urlEdit || urlEdit.id !== s.id) return;
+    const v = urlEdit.value.trim();
+    if (!v || v === s.url) { setUrlEdit(null); return; }
+    const ok = await patch(s.id, { source_url: v });
+    if (ok) {
+      setUrlEdit(null);
+      load(); // refresh the possible-duplicate hint for the new link
+    }
+  };
+
+  // Approve first: the desk's ingest reuses this row by its link and runs no step on a "suggested" one.
+  const sendToTranslation = async (s: Suggestion, src: string) => {
+    setBusy(s.id);
+    setError('');
+    setInfo('');
+    try {
+      const note = `Sent to the translation desk (${src} → en).` + (s.mod_note ? `\n${s.mod_note}` : '');
+      await authedFetch(`/api/pipeline/suggestions/${s.id}/update`, {
+        method: 'POST',
+        body: JSON.stringify({ mod_note: note.slice(0, 1000) }),
+      }).catch(() => undefined);
+      const res = await authedFetch(`/api/pipeline/suggestions/${s.id}/approve`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.message || 'approve failed');
+        return;
+      }
+      setItems((prev) => prev.filter((x) => x.id !== s.id));
+      setTrOpen(null);
+      try {
+        const f = new FormData();
+        f.set('game', s.url);
+        f.set('src', src);
+        f.set('dst', 'en');
+        const r = await trApi.importGame(f);
+        setInfo(`Sent to the translation desk as ${r.project.key}` +
+          (r.workers_online ? ' – the home worker is on it.' : ' – the home worker is offline, it starts when it is back.'));
+      } catch (e) {
+        setError(`Approved, but the desk import failed: ${e instanceof ApiError ? e.message : String(e)}. ` +
+          'Add the link by hand in /translate/mod → New games.');
+      }
+    } catch {
+      setError('Network error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <Box sx={{ maxWidth: 900, mx: 'auto', width: '100%' }}>
       <Typography variant="h5" sx={{ mb: 2 }}>
@@ -140,6 +215,7 @@ export default function SuggestionsPanel() {
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {info && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setInfo('')}>{info}</Alert>}
 
       {loading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
@@ -165,14 +241,54 @@ export default function SuggestionsPanel() {
                 justifyContent="space-between"
               >
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap' }}>
-                    <Link href={s.url} target="_blank" rel="noopener noreferrer" sx={{ wordBreak: 'break-all', fontWeight: 600 }}>
-                      {s.url}
-                    </Link>
-                    {s.kind === 'static' && (
-                      <Chip size="small" label="static" color="info" variant="outlined" />
-                    )}
-                  </Stack>
+                  {urlEdit?.id === s.id ? (
+                    <Stack direction="row" spacing={1} alignItems="flex-start">
+                      <TextField
+                        value={urlEdit.value}
+                        onChange={(ev) => setUrlEdit({ id: s.id, value: ev.target.value })}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter') saveUrl(s);
+                          if (ev.key === 'Escape') setUrlEdit(null);
+                        }}
+                        placeholder="Link to the game itself…"
+                        size="small"
+                        fullWidth
+                        autoFocus
+                        disabled={rowBusy}
+                      />
+                      <Button size="small" variant="contained" disabled={rowBusy} onClick={() => saveUrl(s)} sx={{ flexShrink: 0 }}>
+                        Save
+                      </Button>
+                      <Button size="small" disabled={rowBusy} onClick={() => setUrlEdit(null)} sx={{ flexShrink: 0 }}>
+                        Cancel
+                      </Button>
+                    </Stack>
+                  ) : (
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap' }}>
+                      {s.url.startsWith(UPLOAD_PREFIX) ? (
+                        <Typography sx={{ fontWeight: 600 }}>
+                          Uploaded pack · {s.pages?.length || 0} {(s.pages?.length || 0) === 1 ? 'page' : 'pages'}
+                        </Typography>
+                      ) : (
+                      <Link href={s.url} target="_blank" rel="noopener noreferrer" sx={{ wordBreak: 'break-all', fontWeight: 600 }}>
+                        {s.url}
+                      </Link>
+                      )}
+                      {s.kind === 'static' && (
+                        <Chip size="small" label="static" color="info" variant="outlined" />
+                      )}
+                      {s.url.startsWith('http') && (
+                        <Button size="small" variant="text" disabled={rowBusy} onClick={() => setUrlEdit({ id: s.id, value: s.url })} sx={{ minWidth: 0, py: 0 }}>
+                          Fix link
+                        </Button>
+                      )}
+                    </Stack>
+                  )}
+                  {s.submitted_url && s.submitted_url !== s.url && (
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.25, wordBreak: 'break-all' }}>
+                      submitted: {s.submitted_url}
+                    </Typography>
+                  )}
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
                     {s.submitter ? `by ${s.submitter}` : 'submitter unknown'}
                     {s.created && ` · ${new Date(s.created).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
@@ -183,6 +299,36 @@ export default function SuggestionsPanel() {
                       “{s.note}”
                     </Typography>
                   )}
+                  {s.url.startsWith(UPLOAD_PREFIX) && (s.pages?.length ? (
+                    <Stack direction="row" spacing={0.75} sx={{ mt: 1, flexWrap: 'wrap', rowGap: 0.75 }}>
+                      {s.pages.slice(0, PREVIEW_PAGES).map((name, i) => (
+                        <Link key={name} href={pageUrl(s.id, name)} target="_blank" rel="noopener noreferrer" title={`Page ${i + 1}: ${name}`}>
+                          <Box
+                            component="img"
+                            src={pageUrl(s.id, name, true)}
+                            alt={`page ${i + 1}`}
+                            loading="lazy"
+                            sx={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 1, display: 'block', border: 1, borderColor: 'divider' }}
+                          />
+                        </Link>
+                      ))}
+                      {s.pages.length > PREVIEW_PAGES && (
+                        <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                          +{s.pages.length - PREVIEW_PAGES} more
+                        </Typography>
+                      )}
+                    </Stack>
+                  ) : (
+                    <Alert severity="info" sx={{ mt: 1, py: 0 }}>No pages arrived with this upload – nothing to publish.</Alert>
+                  ))}
+                  {(() => {
+                    const first = resentOf(s, items);
+                    return first ? (
+                      <Alert severity="warning" sx={{ mt: 1, py: 0 }}>
+                        Looks like a re-sent pack: same user and page count as {first.slug}.
+                      </Alert>
+                    ) : null;
+                  })()}
                   {s.dup_game_id && (
                     <Alert severity="warning" sx={{ mt: 1, py: 0 }}>
                       Possible duplicate:{' '}
@@ -248,9 +394,33 @@ export default function SuggestionsPanel() {
                       Save
                     </Button>
                   </Stack>
+
+                  {trOpen?.id === s.id && (
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1, flexWrap: 'wrap', rowGap: 0.75 }}>
+                      <Typography variant="caption" color="text.secondary">Game language:</Typography>
+                      {TR_SRC_LANGS.map((l) => (
+                        <Chip
+                          key={l}
+                          label={l}
+                          size="small"
+                          color="primary"
+                          variant={trOpen.src === l ? 'filled' : 'outlined'}
+                          onClick={() => setTrOpen({ id: s.id, src: l })}
+                          sx={{ cursor: 'pointer' }}
+                        />
+                      ))}
+                      <Typography variant="caption" color="text.secondary">→ en</Typography>
+                      <Button size="small" variant="contained" disabled={busy === s.id} onClick={() => sendToTranslation(s, trOpen.src)}>
+                        Send to the desk
+                      </Button>
+                      <Button size="small" disabled={busy === s.id} onClick={() => setTrOpen(null)}>
+                        Cancel
+                      </Button>
+                    </Stack>
+                  )}
                 </Box>
 
-                <Stack direction="row" spacing={1} sx={{ flexShrink: 0, pt: { sm: 0.25 } }}>
+                <Stack direction="row" spacing={1} sx={{ flexShrink: 0, pt: { sm: 0.25 }, flexWrap: 'wrap', rowGap: 1 }}>
                   <Button
                     variant="contained"
                     color="success"
@@ -269,6 +439,16 @@ export default function SuggestionsPanel() {
                   >
                     Decline
                   </Button>
+                  {s.kind !== 'static' && s.url.startsWith('http') && (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      disabled={busy === s.id}
+                      onClick={() => setTrOpen(trOpen?.id === s.id ? null : { id: s.id, src: 'ko' })}
+                    >
+                      To translation
+                    </Button>
+                  )}
                 </Stack>
               </Stack>
             </Paper>

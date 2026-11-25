@@ -6,13 +6,11 @@
 // while variants are few; at hundreds, switch to fetching by visible ids.
 
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Game,
-  GameVariant,
-  gameVariantsCollectionPublic,
-  VARIANT_FIELDS,
-} from '../pocketbase/pocketbase';
+import { Game, GameVariant, gameVariantsCollectionPublic } from '../pocketbase/pocketbase';
 import { getPrefLang } from './langPref';
+
+// Only what the card swap reads; the full VARIANT_FIELDS (pages, iframe, base64) is for the game page.
+const CARD_VARIANT_FIELDS = 'id,game,language,version_label,title,description';
 
 // lang → (canonGameId → variant). Lives for the page session.
 const variantCache = new Map<string, Map<string, GameVariant>>();
@@ -37,11 +35,12 @@ export function useLocalizedGames(games: Game[]): Game[] {
     gameVariantsCollectionPublic
       .getFullList<GameVariant>({
         filter: `language = "${pref}"`,
-        fields: `${VARIANT_FIELDS},game`,
+        fields: CARD_VARIANT_FIELDS,
       })
       .then((rows) => {
         const m = new Map<string, GameVariant>();
-        for (const r of rows) if (!m.has(r.game)) m.set(r.game, r);
+        // the current build of the language (no version_label) wins over older versions
+        for (const r of rows) if (!m.has(r.game) || (m.get(r.game)?.version_label && !r.version_label)) m.set(r.game, r);
         variantCache.set(pref, m);
         if (alive) setVariantMap(m);
       })
@@ -58,7 +57,8 @@ export function useLocalizedGames(games: Game[]): Game[] {
     let changed = false;
     const out = games.map((g) => {
       const v = variantMap.get(g.id);
-      if (!v) return g;
+      // a row in the game's own language is an older version (game-versions-spec), not a translation
+      if (!v || (g.language || 'en').toLowerCase() === pref.toLowerCase()) return g;
       const title = v.title || g.title;
       // `||` not `??`: an empty string in a variant means "not translated", not "empty description"
       // — `??` once wiped the original.

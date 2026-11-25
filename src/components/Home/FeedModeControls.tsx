@@ -13,6 +13,8 @@ import {
   Box,
   Chip,
   Divider,
+  MenuItem,
+  Select,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
@@ -29,9 +31,10 @@ import AppsIcon from '@mui/icons-material/Apps';
 import ImageIcon from '@mui/icons-material/Image';
 import TouchAppIcon from '@mui/icons-material/TouchApp';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import EventIcon from '@mui/icons-material/Event';
 
 import { AuthContext } from '../../pocketbase/pocketbase';
-import { PERIOD_SHORT, SORT_TIP, defaultPeriod, readPeriod, readSeed } from './feedParams';
+import { OLD_BEFORE, PERIOD_SHORT, RELEASE_SORT, SORT_TIP, defaultPeriod, readPeriod, readSeed, readYear } from './feedParams';
 import type { DirKey, FormatKey, PeriodKey, SortKey } from './feedParams';
 
 interface Props {
@@ -54,6 +57,8 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
   const seed = readSeed(searchParams);
+  const year = readYear(searchParams);
+  const released = RELEASE_SORT && sort === 'released' && seed === 'none';
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams);
@@ -141,7 +146,11 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
             }
             // Entering or leaving "Most liked" resets the period: it always opens on the month,
             // all-time is a choice made each time (author's call), never carried over.
-            const resetPeriod = (next: string): Record<string, null> => (next === 'top' || sort === 'top' ? { period: null } : {});
+            // Leaving "by release date" drops its year filter (it means nothing in other orders).
+            const resetPeriod = (next: string): Record<string, null> => ({
+              ...(next === 'top' || sort === 'top' ? { period: null } : {}),
+              ...(next !== 'released' ? { year: null } : {}),
+            });
             if (v) {
               patchParams({ sort: v, dir: null, seed: null, ...resetPeriod(v) });
               return;
@@ -156,8 +165,8 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
           sx={orderGroupSx}
           aria-label="Order"
         >
-          {(['fresh', 'top', 'talk'] as Exclude<SortKey, 'feed'>[]).map((key) => {
-            const Icon = key === 'fresh' ? NewReleasesIcon : key === 'top' ? EmojiEventsIcon : CommentIcon;
+          {((RELEASE_SORT ? ['fresh', 'released', 'top', 'talk'] : ['fresh', 'top', 'talk']) as Exclude<SortKey, 'feed'>[]).map((key) => {
+            const Icon = key === 'fresh' ? NewReleasesIcon : key === 'released' ? EventIcon : key === 'top' ? EmojiEventsIcon : CommentIcon;
             const flipped = seed === 'none' && sort === key && dir === 'asc';
             const tip = SORT_TIP[key][flipped ? 1 : 0];
             return (
@@ -188,7 +197,44 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
 
       {divider}
 
-      {/* Period is a real filter, not a "Top" suffix: applies to any sort and any seed. */}
+      {/*
+        Period is a real filter, not a "Top" suffix: applies to any sort and any seed. In the
+        "by release date" order it is replaced by the release year: "added this month" next to an
+        age order reads as a contradiction.
+      */}
+      {released ? (
+        <Tooltip
+          title={!year ? 'Release year: any' : year === 'old' ? `Released before ${OLD_BEFORE}` : `Released in ${year}`}
+          enterDelay={400}
+        >
+        <Select
+          size="small"
+          value={year || 'any'}
+          onChange={(e) => patchParams({ year: e.target.value === 'any' ? null : String(e.target.value) })}
+          aria-label="Release year"
+          // Icons-first controls: the value only ("2026", "<2016"), the words live in the tooltip.
+          renderValue={(v) => (v === 'any' ? 'Any' : v === 'old' ? `<${OLD_BEFORE}` : v)}
+          MenuProps={{ PaperProps: { sx: { maxHeight: 360 } } }}
+          sx={{
+            borderRadius: '10px',
+            fontSize: '0.875rem',
+            minWidth: 76,
+            bgcolor: year ? alpha(theme.palette.primary.main, 0.15) : alpha(theme.palette.primary.main, 0.05),
+            color: year ? theme.palette.text.primary : theme.palette.text.secondary,
+            fontWeight: year ? 600 : 400,
+            '& .MuiOutlinedInput-notchedOutline': { border: 0 },
+            '& .MuiSelect-select': { py: '5px' },
+            '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.1) },
+          }}
+        >
+          <MenuItem value="any">Any year</MenuItem>
+          {Array.from({ length: new Date().getFullYear() - OLD_BEFORE + 1 }, (_, i) => String(new Date().getFullYear() - i)).map((y) => (
+            <MenuItem key={y} value={y}>{y}</MenuItem>
+          ))}
+          <MenuItem value="old">Before {OLD_BEFORE}</MenuItem>
+        </Select>
+        </Tooltip>
+      ) : (
       <ToggleButtonGroup
         exclusive
         size="small"
@@ -205,6 +251,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
         <ToggleButton value="year">{PERIOD_SHORT.year}</ToggleButton>
         <ToggleButton value="all">{PERIOD_SHORT.all}</ToggleButton>
       </ToggleButtonGroup>
+      )}
 
       {divider}
 

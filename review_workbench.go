@@ -164,6 +164,8 @@ type rwOverviewItem struct {
 	SplitPlan  bool           `json:"split_plan"`
 	Version    string         `json:"version,omitempty"`
 	ArchiveDir string         `json:"archive_dir,omitempty"`
+	// data.sol_markup {at, pages, cards, model}: card markup v3 done on the laptop (sol_shift.py)
+	Markup map[string]any `json:"markup,omitempty"`
 }
 
 func rwOverview(app core.App, c *core.RequestEvent) error {
@@ -187,6 +189,9 @@ func rwOverview(app core.App, c *core.RequestEvent) error {
 			}
 			if sp, ok := data["split_plan"].(map[string]any); ok && len(sp) > 0 {
 				it.SplitPlan = true
+			}
+			if mk, ok := data["sol_markup"].(map[string]any); ok {
+				it.Markup = mk
 			}
 			if si, ok := data["static_info"].(map[string]any); ok {
 				it.Version, _ = si["version"].(string)

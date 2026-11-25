@@ -987,6 +987,7 @@ routerAdd("GET", "/api/pipeline/suggestions", (e) => {
       let modNote = "";
       let isOriginal = false;
       let dataKind = "";
+      let submittedUrl = "";
       try {
         const raw = r.get("data");
         if (raw) {
@@ -999,10 +1000,17 @@ routerAdd("GET", "/api/pipeline/suggestions", (e) => {
           modNote = String((d && d.mod_note) || "");
           isOriginal = !!(d && d.original);
           dataKind = String((d && d.kind) || "");
+          submittedUrl = String((d && d.submitted_url) || "");
         }
       } catch (_) {}
       let created = "";
       try { created = String(r.get("created") || ""); } catch (_) {}
+      // Uploaded static pack (/add-next, source_url upload://…): file names for the panel's previews.
+      let pageNames = [];
+      try {
+        const pv = r.get("cyoa_pages");
+        if (pv) for (let k = 0; k < pv.length; k++) pageNames.push(String(pv[k]));
+      } catch (_) { pageNames = []; }
 
       // Possible catalog duplicate hint: same check as submit, but the catalog may have grown since
       // (race with the nightly conveyor).
@@ -1056,6 +1064,8 @@ routerAdd("GET", "/api/pipeline/suggestions", (e) => {
         id: r.id,
         slug: r.get("slug") || "",
         url: r.get("source_url") || "",
+        submitted_url: submittedUrl,
+        pages: pageNames,
         type: r.get("type") || "",
         note: note,
         mod_note: modNote,
@@ -1240,12 +1250,50 @@ routerAdd("POST", "/api/pipeline/suggestions/{id}/update", (e) => {
       if (!newType) return e.json(400, { message: "bad type (SFW/Ecchi/NSFW/Extreme)" });
     }
 
+    // Link fix: users sometimes post a forum thread instead of the game. Same checks and canonical
+    // form as /api/pipeline/submit; original_url is unique, so a link already in the queue is refused.
+    let newUrl = "";
+    let newCanon = "";
+    if (typeof body.source_url === "string" && body.source_url.trim()) {
+      newUrl = body.source_url.trim();
+      if (!/^https?:\/\//i.test(newUrl) || newUrl.length > 2000) {
+        return e.json(400, { message: "Please paste a valid http(s) link." });
+      }
+      const hm = newUrl.match(/^https?:\/\/([^/:?#]+)/i);
+      const rawHost = hm ? hm[1].toLowerCase() : "";
+      if (!rawHost || rawHost.indexOf(".") === -1 || rawHost === "localhost" ||
+          rawHost.slice(-6) === ".local" || /^[0-9.]+$/.test(rawHost) || rawHost.indexOf("[") !== -1) {
+        return e.json(400, { message: "That link doesn't look like a public website URL." });
+      }
+      newCanon = newUrl.replace(/^https?:\/\/web\.archive\.org\/web\/[^/]+\//i, "");
+      newCanon = newCanon.replace(/[#?].*$/, "");
+      newCanon = newCanon.replace(/\/index\.(html?|php|aspx?)$/i, "");
+      newCanon = newCanon.replace(/\/+$/, "");
+      newCanon = newCanon.replace(/^(https?:\/\/[^/]+)/i, function (mm) { return mm.toLowerCase(); });
+      let other = null;
+      try {
+        const dups = $app.findAllRecords(
+          "game_pipeline_state",
+          $dbx.exp(
+            "id != {:id} AND (LOWER(original_url) = {:c} OR LOWER(RTRIM(source_url, '/')) = {:c})",
+            { id: r.id, c: newCanon.toLowerCase() }
+          )
+        );
+        other = dups && dups.length ? dups[0] : null;
+      } catch (_) { other = null; }
+      if (other) {
+        return e.json(409, {
+          message: "This link is already in the pipeline as " + other.get("slug") + " (state=" + other.get("state") + ").",
+        });
+      }
+    }
+
     // Edits go to data(JSON) AND the denormalized `type` column: pipeline loads entries from data
     // but `type` is in _PROMOTED and wins (state_pb), while queue_audit reads data.type directly —
     // keep both in sync.
     const hasOrig = Object.prototype.hasOwnProperty.call(body, "original");
     const hasNote = Object.prototype.hasOwnProperty.call(body, "mod_note");
-    if (newType || hasOrig || hasNote) {
+    if (newType || hasOrig || hasNote || newUrl) {
       let d = null;
       try {
         const raw = r.get("data");
@@ -1256,6 +1304,13 @@ routerAdd("POST", "/api/pipeline/suggestions/{id}/update", (e) => {
       if (newType) { d.type = newType; r.set("type", newType); }
       if (hasOrig) d.original = (body.original === true || body.original === "true" || body.original === 1);
       if (hasNote) d.mod_note = String(body.mod_note || "").slice(0, 1000);
+      if (newUrl) {
+        // the submitted link is kept for the record; source_url/original_url are what the pipeline reads
+        if (!d.submitted_url) d.submitted_url = String(r.get("source_url") || "");
+        d.source_url = newUrl;
+        r.set("source_url", newUrl);
+        r.set("original_url", newCanon);
+      }
       r.set("data", d);
     }
 
@@ -1270,7 +1325,7 @@ routerAdd("POST", "/api/pipeline/suggestions/{id}/update", (e) => {
       if (d2) { outOrig = !!d2.original; outNote = String(d2.mod_note || ""); }
     } catch (_) {}
     console.log("[pipeline/suggestions/update]", r.get("slug"), "type=", r.get("type"), "orig=", outOrig, "note?", outNote ? "y" : "n");
-    return e.json(200, { ok: true, type: r.get("type") || "", original: outOrig, mod_note: outNote });
+    return e.json(200, { ok: true, type: r.get("type") || "", original: outOrig, mod_note: outNote, url: r.get("source_url") || "" });
   } catch (err) {
     console.log("[pipeline/suggestions/update] failed —", String(err));
     return e.json(500, { message: "update failed: " + String(err) });

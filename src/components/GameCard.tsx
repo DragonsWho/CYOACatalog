@@ -33,9 +33,13 @@ interface GameCardProps {
   // First-screen cards below row one: no lazy/IntersectionObserver either, but normal priority
   // (don't multiply high-priority requests).
   eager?: boolean;
+  // Release year chip ("2019", "~2019", "≤2020") — shown in the "by release date" order, where it
+  // replaces Fresh/Bump (the order is about age, not catalog activity).
+  releaseLabel?: string;
+  releaseTip?: string;
 }
 
-function GameCard({ game, variant = 'standard', relevanceScore, priority = false, eager = false }: GameCardProps) {
+function GameCard({ game, variant = 'standard', relevanceScore, priority = false, eager = false, releaseLabel, releaseTip }: GameCardProps) {
   const theme = useTheme();
   const cardRef = useRef<HTMLDivElement>(null);
   // Global tagId → categoryName map (replaces the per-game tags.tag_categories_via_tags expand
@@ -281,7 +285,28 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
             "Original release" badge shares the top-right slot with the relevance chip; relevance
             wins on search pages.
           */}
-          {isOriginal && relevanceScore === undefined && (
+          {releaseLabel && relevanceScore === undefined && (
+            <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
+              <Tooltip title={releaseTip || ''} placement="top" arrow disableHoverListener={!releaseTip}>
+                <Chip
+                  label={releaseLabel}
+                  size="small"
+                  sx={{
+                    // Neutral like Bump!, but solid: the year is the point of this order.
+                    backgroundColor: 'rgba(0, 0, 0, 0.62)',
+                    color: '#fff',
+                    fontWeight: 'bold',
+                    letterSpacing: '0.02em',
+                    fontVariantNumeric: 'tabular-nums',
+                    border: '1px solid rgba(255,255,255,0.22)',
+                    boxShadow: '0 2px 4px rgba(0,0,0,0.4)',
+                  }}
+                />
+              </Tooltip>
+            </Box>
+          )}
+
+          {isOriginal && relevanceScore === undefined && !releaseLabel && (
             <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
               <Chip
                 label="Fresh"
@@ -302,7 +327,7 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
             "Bump!" shares the top-right slot; Fresh takes priority (a game can't be both:
             isFreshBump requires bumped_at past created).
           */}
-          {isBumped && !isOriginal && relevanceScore === undefined && (
+          {isBumped && !isOriginal && relevanceScore === undefined && !releaseLabel && (
             <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
               <Chip
                 label={isUpdated ? 'Updated' : 'Bump!'}
@@ -515,5 +540,6 @@ export default React.memo(GameCard, (prevProps, nextProps) => {
            prevProps.game.comments_count === nextProps.game.comments_count &&
            prevProps.priority === nextProps.priority &&
            prevProps.eager === nextProps.eager &&
-           prevProps.relevanceScore === nextProps.relevanceScore;
+           prevProps.relevanceScore === nextProps.relevanceScore &&
+           prevProps.releaseLabel === nextProps.releaseLabel;
 });

@@ -5,7 +5,24 @@
 // Three independent axes. `feed` = nothing pressed: activity feed with bumps and updates. The other
 // sorts are explicit user choices; once chosen, bumps leave the ordering (they asked about
 // something else).
-export type SortKey = 'feed' | 'fresh' | 'top' | 'talk';
+export type SortKey = 'feed' | 'fresh' | 'top' | 'talk' | 'released';
+
+// "By release date" order + year filter. Off in production until release dates are backfilled
+// into PocketBase (wiki: release-date-spec); on in dev so the button can be tried.
+export const RELEASE_SORT = true; // dates backfilled to PB 24.11 (author OK)
+
+// Release-year filter (`year` param), only with sort=released: a year, or `old` = before OLD_BEFORE.
+export const OLD_BEFORE = 2016;
+export const readYear = (params: URLSearchParams): string => {
+  const y = params.get('year') || '';
+  return y === 'old' || /^20\d\d$/.test(y) ? y : '';
+};
+// [from, to) bounds for the PB filter / client filter; null = no year filter.
+export const yearRange = (year: string): [string, string] | null => {
+  if (!year) return null;
+  if (year === 'old') return ['0000-01-01', `${OLD_BEFORE}-01-01`];
+  return [`${year}-01-01`, `${Number(year) + 1}-01-01`];
+};
 export type PeriodKey = 'all' | 'week' | 'month' | 'year';
 export type FormatKey = 'all' | 'img' | 'link';
 // Seed: while active, sort doesn't apply — the order IS the answer.
@@ -23,6 +40,7 @@ export const SORT_TIP: Record<Exclude<SortKey, 'feed'>, [string, string]> = {
   fresh: ['Newest in the catalogue — no bumps', 'Oldest in the catalogue'],
   top: ['Most liked', 'Least liked'],
   talk: ['Discussed', 'Least discussed'],
+  released: ['Release date — newest games first', 'Release date — classics first'],
 };
 
 // Reads the same URL params as the catalog page.

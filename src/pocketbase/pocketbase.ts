@@ -265,6 +265,16 @@ export type Game = RecordModel & {
   language?: string;
   original_link?: string;
   release_date?: string;
+  // Backfill metadata (proposed fields, see components/ReleaseDate/releaseDate.ts): precision
+  // month | half | before, source of the first mention, last meaningful update.
+  release_date_precision?: string;
+  release_date_source?: string;
+  release_date_ref?: string;
+  latest_version_date?: string;
+  // Label/changelog of the inline (newest) version; older versions are game_variants rows with
+  // version_label (CyoaPage/versions.ts). Absent until the fields exist.
+  version_label?: string;
+  version_notes?: string;
   created?: string;
   // Catalog sort key ("new" = -bumped_at,-created): seeded = created, moved forward by owner/mod
   // bump (game_edits.go).
@@ -359,6 +369,9 @@ export const CATALOG_GAME_FIELDS = [
   // created + original_release: home pin and "New" badge. bumped_at: "Bump!" badge (isFreshBump).
   // Cheap scalars replacing an expand.tags scan for the Original tag.
   'created', 'original_release', 'bumped_at', 'game_updated_at',
+  // Year chip in the "by release date" order (precision: "~2019" / "≤2020"); absent until the
+  // backfill fields exist.
+  'release_date', 'release_date_precision', 'release_date_source', 'release_date_ref',
   'expand.authors.id', 'expand.authors.name',
   'expand.tags.id', 'expand.tags.name',
 ].join(',');
@@ -384,6 +397,10 @@ export const GAME_DETAIL_FIELDS = [
   // Card management (owner/mod): owner, self-delete window (created), bump cooldown, edit-form
   // prefill. All light scalars.
   'uploader', 'created', 'bumped_at', 'game_updated_at', 'original_link', 'release_date',
+  // Release line under the title (ReleaseDate/ReleaseLine); absent until the fields exist.
+  'release_date_precision', 'release_date_source', 'release_date_ref', 'latest_version_date',
+  // Version switcher: label/changelog of the inline version; absent until the fields exist.
+  'version_label', 'version_notes',
   // original_release: lets the detail page mark the release seen (markPinnedSeen) and hide "New"
   // after expiry.
   'original_release',
@@ -409,6 +426,11 @@ export type GameVariant = RecordModel & {
   cyoa_pages_preview?: string[];
   image?: string;  // empty → games.image
   image_base64?: string;
+  // Versions (CyoaPage/versions.ts): date + changelog of this version, page sizes of a static one.
+  // Absent until the fields exist.
+  release_date?: string;
+  version_notes?: string;
+  cyoa_pages_meta?: PagesMeta | null;
 };
 
 export const gameVariantsCollectionPublic =
@@ -420,6 +442,8 @@ export const VARIANT_FIELDS = [
   'id', 'collectionId', 'language', 'version_label', 'title', 'description',
   'img_or_link', 'iframe_url', 'cyoa_pages', 'cyoa_pages_preview',
   'image', 'image_base64',
+  // versions: absent until the fields exist (PB drops unknown names from `fields`)
+  'release_date', 'version_notes', 'cyoa_pages_meta',
 ].join(',');
 
 // ── Pretty game URLs ── A game lives at /game/<slug>. Old /game/<record-id> links and retired

@@ -69,6 +69,28 @@ function glLog(): Plugin {
   };
 }
 
+// Dev only: the release-date lab (/release-lab, ReleaseDate/) reads backfill results that are not in
+// PocketBase yet. Served from the harvester output; $RELEASE_DATES_JSON overrides the path.
+function releaseLabData(): Plugin {
+  return {
+    name: 'release-lab-data',
+    apply: 'serve',
+    async configureServer(server) {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const file = process.env.RELEASE_DATES_JSON
+        || path.resolve(process.cwd(), '../CYOA Harvester/data/release_dates/fused.json');
+      server.middlewares.use('/__lab/release-dates.json', (_req, res) => {
+        fs.readFile(file, (err, buf) => {
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(err ? '{"games":{}}' : buf);
+        });
+      });
+    },
+  };
+}
+
 function inlineEntryCss(): Plugin {
   return {
     name: 'inline-entry-css',
@@ -95,7 +117,7 @@ export default defineConfig({
     // (e.g. @mui/icons-material/X) re-optimizes deps and the in-flight chunk fails with 504.
     entries: ["index.html", "src/**/*.tsx"],
   },
-  plugins: [react(), prepaint(), inlineEntryCss(), glLog()],
+  plugins: [react(), prepaint(), inlineEntryCss(), glLog(), releaseLabData()],
   define: {
     'global': 'window', 
   },

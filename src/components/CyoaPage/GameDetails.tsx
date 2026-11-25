@@ -11,6 +11,8 @@ import GameContent from './GameContent';
 import GameAbout from './GameAbout';
 import GameAdditionalInfo from './GameAdditionalInfo';
 import LanguageSwitcher, { LangOption } from './LanguageSwitcher';
+import VersionSwitcher from './VersionSwitcher';
+import { LATEST, VERSION_PARAM, VERSIONS_UI, pickVariant, previewVariantFromGame, versionOptions } from './versions';
 import {
   AuthContext,
   Game,
@@ -18,6 +20,7 @@ import {
   gameRelationshipsCollection,
   GameVariant,
   gameVariantsCollectionPublic,
+  gamesCollectionPublic,
   VARIANT_FIELDS,
   isFreshOriginal,
   markPinnedSeen,
@@ -59,6 +62,7 @@ const ModReuploadDialog = lazy(() => import('../Hosting/ModReuploadDialog'));
 import { cfImage, cfImageSrcSet } from '../../utils/cfImage';
 import { recordGameView } from '../../utils/gameViews';
 import { splitGameAliases } from '../../utils/aliases';
+import ReleaseLine from '../ReleaseDate/ReleaseLine';
 
 // Detail cover sits in a half-width column (md+) inside maxWidth="lg" (1200px), full width below
 // md. Candidate widths + sizes let the browser pick; DETAIL_IMG_WIDTH is the plain `src` fallback
@@ -210,15 +214,41 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   // stays on the canonical record; only content changes.
   const originalLang = (game?.language || 'en').toLowerCase();
 
+  // Dev-only merge preview (versions.ts previewVariantFromGame): ?vpreview=<dupId>&vlabel=v2[&vcur=v3]
+  // shows another card as an older version of this one, as the merge tool would make it. Read-only.
+  const previewId = import.meta.env.DEV ? searchParams.get('vpreview') : null;
+  const previewLabel = (searchParams.get('vlabel') || 'Older').trim();
+  const previewCur = import.meta.env.DEV ? (searchParams.get('vcur') || '').trim() : '';
+  const [previewVariant, setPreviewVariant] = useState<GameVariant | null>(null);
+  useEffect(() => {
+    if (!previewId || !/^[a-z0-9]{15}$/.test(previewId)) { setPreviewVariant(null); return; }
+    let alive = true;
+    gamesCollectionPublic.getOne<Game>(previewId)
+      .then((dup) => { if (alive) setPreviewVariant(previewVariantFromGame(dup, originalLang, previewLabel)); })
+      .catch(() => { if (alive) setPreviewVariant(null); });
+    return () => { alive = false; };
+  }, [previewId, previewLabel, originalLang]);
+  // The record as it would be after the merge: inline label set, version suffix gone from the title.
+  const versionGame: Game | null = useMemo(() => {
+    if (!game || !previewCur) return game;
+    const suffix = ` ${previewCur}`.toLowerCase();
+    const title = game.title.toLowerCase().endsWith(suffix) ? game.title.slice(0, -suffix.length) : game.title;
+    return { ...game, title, version_label: previewCur };
+  }, [game, previewCur]);
+  const allVariants = useMemo(
+    () => (previewVariant ? [...variants, previewVariant] : variants),
+    [variants, previewVariant],
+  );
+
   const langOptions: LangOption[] = useMemo(() => {
     if (!game) return [];
     const langs = [originalLang];
-    for (const v of variants) {
+    for (const v of allVariants) {
       const l = (v.language || '').toLowerCase();
       if (l && !langs.includes(l)) langs.push(l);
     }
     return langs.map((l) => ({ key: l, label: langLabel(l) }));
-  }, [game, variants, originalLang]);
+  }, [game, allVariants, originalLang]);
 
   // Priority: URL ?lang= → saved preference → original language. A pill click writes both pref and
   // ?lang.
@@ -232,15 +262,29 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
     return originalLang;
   }, [langOptions, urlLang, originalLang]);
 
-  // Active variant (null = original). For a language with several versions take the version-less
-  // one, else the first (MVP: no version switching in UI).
-  const activeVariant: GameVariant | null = useMemo(() => {
-    if (!game || activeLang === originalLang) return null;
-    const matches = variants.filter((v) => (v.language || '').toLowerCase() === activeLang);
-    return matches.find((v) => !v.version_label) || matches[0] || null;
-  }, [game, variants, activeLang, originalLang]);
+  // Versions of the active language, newest first (versions.ts). Without the flag: none, and the
+  // variant pick below behaves as before (current build of the language).
+  const versionOpts = useMemo(
+    () => (VERSIONS_UI ? versionOptions(versionGame, allVariants, activeLang, originalLang) : []),
+    [versionGame, allVariants, activeLang, originalLang],
+  );
+  const urlVersion = searchParams.get(VERSION_PARAM) || LATEST;
+  const activeVersion = versionOpts.some((o) => o.key === urlVersion) ? urlVersion : LATEST;
+  const handleSelectVersion = (key: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (key === LATEST) next.delete(VERSION_PARAM);
+    else next.set(VERSION_PARAM, key);
+    setSearchParams(next, { replace: true });
+  };
 
-  const displayTitle = activeVariant?.title || game?.title || 'Untitled Game';
+  // Active variant (null = the inline record): (language, version).
+  const activeVariant: GameVariant | null = useMemo(() => {
+    if (!game) return null;
+    if (!VERSIONS_UI && activeLang === originalLang) return null;
+    return pickVariant(allVariants, activeLang, activeVersion, originalLang);
+  }, [game, allVariants, activeLang, activeVersion, originalLang]);
+
+  const displayTitle = activeVariant?.title || versionGame?.title || 'Untitled Game';
   const sanitizedDescription = useMemo(() => {
     const html = activeVariant?.description || game?.description;
     return html ? DOMPurify.sanitize(html) : '';
@@ -273,6 +317,8 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
       iframe_url: activeVariant.iframe_url || '',
       cyoa_pages: activeVariant.cyoa_pages || [],
       cyoa_pages_preview: activeVariant.cyoa_pages_preview || [],
+      // page sizes belong to the pages shown: the canonical's meta keys other files
+      cyoa_pages_meta: activeVariant.cyoa_pages_meta ?? null,
     };
   }, [game, activeVariant]);
 
@@ -699,7 +745,13 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         </Box>
         {gl('mkCredits') && <MarkupCredits game={game.id} />}
 
-        <LanguageSwitcher options={langOptions} activeKey={activeLang} onSelect={handleSelectLang} />
+        {/* Language and version switchers share one row (each renders nothing with <2 options). */}
+        {(langOptions.length > 1 || versionOpts.length > 1) && (
+          <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', columnGap: 2.5, rowGap: 1, mb: 1 }}>
+            <LanguageSwitcher options={langOptions} activeKey={activeLang} onSelect={handleSelectLang} />
+            <VersionSwitcher options={versionOpts} activeKey={activeVersion} onSelect={handleSelectVersion} />
+          </Box>
+        )}
 
         <Grid2 container spacing={3}>
           <Grid2 size={{ xs: 12, md: 6 }}>
@@ -761,6 +813,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
                 Also known as: {altTitles.join(' · ')}
               </Typography>
             )}
+            <ReleaseLine game={game} />
             {game.expand?.tags?.length && game.expand.tags?.length > 0 && (
               <Box>
                 <TagDisplay

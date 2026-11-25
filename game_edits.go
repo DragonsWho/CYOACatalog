@@ -209,6 +209,9 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 			Authors       *[]string `json:"authors"`
 			ImageBase64   *string   `json:"image_base64"`
 			CyoaPagesKeep *[]string `json:"cyoa_pages_keep"`
+			// Inline (newest) version's label/changelog (wiki game-versions-spec).
+			VersionLabel *string `json:"version_label"`
+			VersionNotes *string `json:"version_notes"`
 		}
 		g.POST("/games/{id}/edit", func(c *core.RequestEvent) error {
 			game, err := app.FindRecordById("games", c.Request.PathValue("id"))
@@ -255,10 +258,19 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 				{payload.IframeURL, "iframe_url", maxLinkLen, true},
 				{payload.ImgOrLink, "img_or_link", 8, true},
 				{payload.Aliases, "aliases", maxAliasesLen, true},
+				{payload.VersionLabel, "version_label", maxVariantLabelLen, false},
+				{payload.VersionNotes, "version_notes", maxVersionNotesLen, false},
 			}
 			for _, s := range scalars {
 				if s.val == nil {
 					continue
+				}
+				// fields not in the production schema yet (versions): empty = no-op, a value = error
+				if game.Collection().Fields.GetByName(s.field) == nil {
+					if strings.TrimSpace(*s.val) == "" {
+						continue
+					}
+					return c.BadRequestError("Field "+s.field+" is not available yet (schema)", nil)
 				}
 				if s.modOnly && !isModOrSuper(c) {
 					return apis.NewForbiddenError("Field "+s.field+" is moderator-only", nil)

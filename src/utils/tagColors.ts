@@ -29,6 +29,8 @@ export const TAG_SPECIFIC_COLORS: Record<string, Record<string, string>> = {
     'Interactive': 'rgba(243, 179, 62, 0.6)',
     'Interactive Port': 'rgba(243, 179, 62, 0.6)',
     'Interactive Other': 'rgba(123, 31, 162, 0.6)',
+    // static pages made tappable here (card markup bundle); replaces Static on the card
+    'Clickable Static': 'rgba(0, 150, 136, 0.65)',
   },
 };
 

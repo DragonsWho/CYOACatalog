@@ -11,7 +11,8 @@ export type SortKey = 'feed' | 'fresh' | 'top' | 'talk' | 'released';
 // into PocketBase (wiki: release-date-spec); on in dev so the button can be tried.
 export const RELEASE_SORT = true; // dates backfilled to PB 24.11 (author OK)
 
-// Release-year filter (`year` param), only with sort=released: a year, or `old` = before OLD_BEFORE.
+// Release-year filter (`year` param): a year, or `old` = before OLD_BEFORE. Works with every order
+// and seed ("most liked of 2023", "random from 2018"). While set, it replaces the period.
 export const OLD_BEFORE = 2016;
 export const readYear = (params: URLSearchParams): string => {
   const y = params.get('year') || '';
@@ -52,10 +53,12 @@ export const readSeed = (params: URLSearchParams): SeedKey => {
 
 // Period when the URL names none. "Most liked" defaults to the month: all-time top is the same
 // handful of old games forever. An explicit `period=all` keeps all-time.
+// A release year replaces the period: "liked this month" inside "released in 2023" is ~empty.
 export const defaultPeriod = (params: URLSearchParams): PeriodKey =>
-  params.get('sort') === 'top' && readSeed(params) === 'none' ? 'month' : 'all';
+  params.get('sort') === 'top' && readSeed(params) === 'none' && !readYear(params) ? 'month' : 'all';
 
 export const readPeriod = (params: URLSearchParams): PeriodKey => {
+  if (readYear(params)) return 'all';
   const p = params.get('period');
   return p === 'all' || p === 'week' || p === 'month' || p === 'year' ? p : defaultPeriod(params);
 };

@@ -71,9 +71,12 @@ export async function sendAction(game: string, ops: MkOp[]): Promise<Record<stri
 export const isRequest = (op: MkOp) => op.op === 'ask' || op.op === 'mech';
 
 // game null = the whole site; state '' = every state; kind: requests only / edits only; old = oldest first
-export async function fetchFeed(game: string | null, cursor = '', state = '', kind: '' | 'ask' | 'edit' = '', old = false): Promise<{ items: SrvRow[]; next: string } | null> {
+// who: one participant's account id, or 'me' = the viewer's own (a guest's too, by its key)
+export async function fetchFeed(game: string | null, cursor = '', state = '', kind: '' | 'ask' | 'edit' = '', old = false, who = ''): Promise<{ items: SrvRow[]; next: string } | null> {
   const url = game ? `${bundleBase(game)}/markup/edits` : '/api/custom/markup/feed';
   const q = new URLSearchParams();
+  if (who === 'me') q.set('mine', '1');
+  else if (who) q.set('user', who);
   if (cursor) q.set('cursor', cursor);
   if (state) q.set('state', state);
   if (kind) q.set('kind', kind);
@@ -98,6 +101,14 @@ async function post(path: string, body: object): Promise<{ state?: SrvState; err
 export const voteEdit = (game: string, sid: string, v: number, text = '') => post(`${bundleBase(game)}/markup/edits/${sid}/vote`, { v, text });
 export const withdrawEdit = (game: string, sid: string) => post(`${bundleBase(game)}/markup/edits/${sid}/withdraw`, {});
 export const decideEdit = (game: string, sid: string, accept: boolean, why: string) => post(`${bundleBase(game)}/markup/edits/${sid}/decide`, { accept, why });
+// moderators: every live or waiting edit of the author of `sid` – in this game, or on the whole site
+export async function rollbackAuthor(game: string, sid: string, why: string, site: boolean): Promise<{ changed?: number; error?: string }> {
+  try {
+    const res = await authedFetch(`${bundleBase(game)}/markup/rollback`, { method: 'POST', body: JSON.stringify({ edit: sid, why, site }) });
+    const j = await res.json().catch(() => ({})) as { changed?: number; error?: string };
+    return res.ok ? j : { error: j.error ?? `error ${res.status}` };
+  } catch { return { error: 'no connection' }; }
+}
 
 let meCache: { at: number; auth: string; level: Level } | null = null;
 export async function myLevel(): Promise<Level> {

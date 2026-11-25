@@ -437,6 +437,10 @@ func mkFieldKey(o markupOp) (fine, coarse string) {
 		return "§" + o.str("g"), ""
 	case "look":
 		return "§look", ""
+	case "style":
+		return "§style|" + o.str("st"), ""
+	case "shape":
+		return c + "|shape", c + ":box"
 	case "add":
 		return c + "|add", ""
 	}
@@ -1331,13 +1335,15 @@ func (s *markupSvc) username(cache map[string]string, uid string) string {
 
 // mkFeedQ: what a feed shows. Kind "ask" = requests only (ask / mech), "edit" = no requests. Old = oldest first
 // (the queue of what waits longest, with no night agent to sweep it); Cursor = "created" of the last row seen.
+// User = one participant's account (the desk's "edits by X"); Mine = the viewer's own, a guest's by its key.
 type mkFeedQ struct {
-	State, Card, Kind, Cursor string
-	Old                       bool
+	State, Card, Kind, Cursor, User string
+	Old, Mine                       bool
 }
 
 func feedQ(q url.Values) mkFeedQ {
-	return mkFeedQ{State: q.Get("state"), Card: q.Get("card"), Kind: q.Get("kind"), Cursor: q.Get("cursor"), Old: q.Get("order") == "old"}
+	return mkFeedQ{State: q.Get("state"), Card: q.Get("card"), Kind: q.Get("kind"), Cursor: q.Get("cursor"),
+		User: q.Get("user"), Old: q.Get("order") == "old", Mine: q.Get("mine") == "1"}
 }
 
 // feed: actions newest first (or oldest, f.Old); game "" = the whole site.
@@ -1355,6 +1361,19 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 	}
 	if f.Card != "" {
 		q = q.AndWhere(dbx.HashExp{"card": f.Card})
+	}
+	if f.User != "" {
+		q = q.AndWhere(dbx.HashExp{"user": f.User})
+	}
+	if f.Mine {
+		switch {
+		case viewer.User != "":
+			q = q.AndWhere(dbx.HashExp{"user": viewer.User})
+		case viewer.Guest != "":
+			q = q.AndWhere(dbx.HashExp{"user": "", "guest": viewer.Guest})
+		default:
+			return []mkRow{}, ""
+		}
 	}
 	switch f.Kind {
 	case "ask":
@@ -1474,7 +1493,7 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 					}
 					out[p.row].WasG = g
 				}
-			case "add", "look":
+			case "add", "look", "style":
 			default:
 				out[p.row].Was = st.card(p.head.str("card"))
 			}

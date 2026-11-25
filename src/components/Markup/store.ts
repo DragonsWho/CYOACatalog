@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import { BundleManifest, fetchBundleJson } from '../StaticViewer/bundle';
 import { MkCard, MkCtx, MkGroup, MkOp, MkRule, NewOp, Price, Px, applyOps, groupAt, mkCtx, mkId } from './model';
+import { CardStyle, OFF_DEF, OFF_PRESETS, PICK_DEF, PICK_PRESETS, cleanStyle, presetOf } from './looks';
 import { SrvRow, Sync, Transient, loadSync, saveSync, sendAction, withdrawEdit } from './sync';
 
 export interface MkPrefs {
@@ -15,10 +16,14 @@ export interface MkPrefs {
   unmet: 'take' | 'lock';                 // a tap on a card whose requirement is unmet / whose group is full (lock: grey, a tap does nothing)
   flBar: boolean;                         // numbers rise over the points while the build's list is out of sight
   flOpen: boolean;                        // …and while it is on screen (there the new line shows itself)
+  // the look library (lab cardStyles): 'game' = the game's own look, a preset id, or 'mine' = my fine-tuned one
+  pk: string; pkS?: CardStyle;            // picked cards
+  of: string; ofS?: CardStyle;            // cards that do not fit
+  chk: boolean;                           // a check mark on a picked card
   v: number;
 }
-const PREFS_V = 3; // 2: rule marks became opt-in – an older save's 'badge' was the default, not a choice; 3: 'ask' is gone
-const PREFS_DEF: MkPrefs = { frames: 'touch', picked: 'tint', rules: 'off', byTrust: false, unmet: 'lock', flBar: true, flOpen: false, v: PREFS_V };
+const PREFS_V = 4; // 2: rule marks became opt-in – an older save's 'badge' was the default, not a choice; 3: 'ask' is gone; 4: the look library
+const PREFS_DEF: MkPrefs = { frames: 'touch', picked: 'tint', rules: 'off', byTrust: false, unmet: 'lock', flBar: true, flOpen: false, pk: 'game', of: 'game', chk: false, v: PREFS_V };
 
 export interface MkUi {
   mode: 'play' | 'markup';
@@ -52,6 +57,20 @@ export interface MkState {
   sync: Record<string, Sync>;     // my shared ops on the server, by op id (this browser)
   checked: boolean;               // the game's shared markup is all checked by people (the patch says so)
   look: string;                   // the game's frame colour: shared patch, then my own edits
+  gstyle: GameStyle;              // the game's look of picked / unavailable cards: shared patch, then my own edits
+}
+
+export interface GameStyle { pick?: CardStyle; off?: CardStyle }
+type StyleOp = { op: string; st?: string; s?: unknown };
+const styleOf = (ops: StyleOp[], was: GameStyle): GameStyle => ops.reduce<GameStyle>((g, o) => (o.op === 'style' && (o.st === 'pick' || o.st === 'off')
+  ? { ...g, [o.st]: cleanStyle(o.s, o.st === 'pick' ? PICK_DEF : OFF_DEF) } : g), was);
+
+// what a card wears: my choice, the game's look, or the default
+export function cardLook(prefs: MkPrefs, g: GameStyle, which: 'pick' | 'off'): CardStyle {
+  const [id, mine, list, def] = which === 'pick' ? [prefs.pk, prefs.pkS, PICK_PRESETS, PICK_DEF] : [prefs.of, prefs.ofS, OFF_PRESETS, OFF_DEF];
+  if (id === 'game') return g[which] ?? def;
+  if (id === 'mine') return mine ? cleanStyle(mine, def) : def;
+  return presetOf(list, id)?.s ?? def;
 }
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -63,6 +82,7 @@ function loadPrefs(): MkPrefs {
     const had = JSON.parse(lsGet('mk.prefs') ?? '{}') as Partial<MkPrefs>;
     if ((had.v ?? 1) < 2 && had.rules === 'badge') delete had.rules;
     if ((had.unmet as string) === 'ask') delete had.unmet;
+    if ((had.v ?? 1) < 4 && had.picked && had.picked !== 'tint') { had.pk = had.picked === 'outline' ? 'outline' : 'thin'; had.chk = had.picked === 'check'; }
     return { ...PREFS_DEF, ...had, v: PREFS_V };
   } catch { return PREFS_DEF; }
 }
@@ -70,9 +90,10 @@ function loadPrefs(): MkPrefs {
 let auto: MkCard[] = [];
 let autoGroups: MkGroup[] = [];
 let autoLook = '';
+let autoStyle: GameStyle = {};
 export const LOOK_DEF = '#ffffff';
 const lookOf = (ops: { op: string; col?: string }[], was: string) => ops.reduce((c, o) => (o.op === 'look' && o.col ? o.col : c), was);
-const NONE = { look: LOOK_DEF, ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
+const NONE = { gstyle: {} as GameStyle, look: LOOK_DEF, ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
 let state: MkState = {
   sync: {}, checked: false,
   game: null, manifest: null, ready: false, ...NONE, prefs: loadPrefs(), ui: UI_DEF,
@@ -88,13 +109,13 @@ export const mkState = () => state;
 
 const timesOf = (taken: Map<string, Taken>) => new Map([...taken].map(([id, t]) => [id, t.times]));
 
-function rebuild(ops: MkOp[]): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx' | 'look'> {
+function rebuild(ops: MkOp[]): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx' | 'look' | 'gstyle'> {
   const { cards, groups } = applyOps(auto, autoGroups, ops);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const n = state.manifest?.pages.length ?? 0;
   const byPage: MkCard[][] = Array.from({ length: n }, () => []);
   for (const c of cards) byPage[c.page]?.push(c);
-  return { ops, cards, byId, byPage, groups, look: lookOf(ops, autoLook || LOOK_DEF), ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
+  return { ops, cards, byId, byPage, groups, look: lookOf(ops, autoLook || LOOK_DEF), gstyle: styleOf(ops, autoStyle), ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
 }
 
 // same as the notebook's suggestions: a card's key is its page + its name without punctuation
@@ -111,7 +132,7 @@ const NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, fou
 const PICK = /\b(?:pick|choose|select|take)\s+(?:only\s+|just\s+|exactly\s+|up\s+to\s+)?(an?|one|two|three|four|five|six|\d+)\b/i;
 const pickOf = (name: string): number => { const m = PICK.exec(name); return m ? (NUM[m[1].toLowerCase()] ?? Number(m[1])) || 0 : 0; };
 
-async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: MkGroup[]; checked: boolean; look?: string }> {
+async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: MkGroup[]; checked: boolean; look?: string; style?: GameStyle }> {
   const cards: MkCard[] = [];
   const groups: MkGroup[] = [];
   const pages = await Promise.all(m.pages.map((p) => (p.markup ? fetchBundleJson<RawPage>(m.key, p.markup).catch(() => null) : null)));
@@ -170,7 +191,7 @@ async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: M
   const r = applyOps(cards, groups, ops);
   for (const c of r.cards) if (c.from === 'mine' || c.edited.length || c.gone) { c.shared = true; c.from = 'auto'; c.edited = []; }
   for (const g of r.groups) if (g.from === 'mine' || g.edited || g.gone) { g.shared = true; g.from = 'auto'; g.edited = false; }
-  return { ...r, checked, look: lookOf(patch.ops, '') };
+  return { ...r, checked, look: lookOf(patch.ops, ''), style: styleOf(patch.ops as StyleOp[], {}) };
 }
 
 // Edits saved by an earlier build of this demo, where a card had one group ("its group is g") and a group's limit
@@ -193,13 +214,13 @@ function upgrade(ops: MkOp[]): MkOp[] {
 
 export function mkOpen(game: string, manifest: BundleManifest) {
   if (state.game === game && state.manifest === manifest) return;
-  auto = []; autoGroups = []; autoLook = '';
+  auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
   let ops: MkOp[] = [];
   try { ops = JSON.parse(lsGet(opsKey(game)) ?? '[]') as MkOp[]; } catch { /* a broken save: start clean */ }
   set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), checked: false });
   loadAuto(manifest).then((a) => {
     if (state.game !== game || state.manifest !== manifest) return;
-    auto = a.cards; autoGroups = a.groups; autoLook = a.look ?? '';
+    auto = a.cards; autoGroups = a.groups; autoLook = a.look ?? ''; autoStyle = a.style ?? {};
     const ops = upgrade(state.ops);
     if (ops !== state.ops) lsSet(opsKey(game), JSON.stringify(ops));
     set({ ready: true, checked: a.checked, ...rebuild(ops) });
@@ -210,7 +231,7 @@ export function mkOpen(game: string, manifest: BundleManifest) {
   }).catch(() => {});
 }
 export function mkClose() {
-  auto = []; autoGroups = []; autoLook = '';
+  auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
   set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, checked: false });
 }
 

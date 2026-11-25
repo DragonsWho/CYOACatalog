@@ -45,6 +45,7 @@ type mkCard struct {
 	Rules []any    `json:"rules"`
 	Gs    []string `json:"gs"`
 	Gone  bool     `json:"gone"`
+	Sh    []any    `json:"sh,omitempty"` // polygon in % of the frame (op shape)
 }
 
 type mkGroup struct {
@@ -245,6 +246,8 @@ func (s *markupState) apply(o markupOp) {
 		c.C = o["c"]
 	case "takes":
 		c.Takes = o["takes"]
+	case "shape":
+		c.Sh, _ = o["sh"].([]any)
 	case "rule":
 		rid := o.ruleID()
 		for i, r := range c.Rules {

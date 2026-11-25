@@ -9,12 +9,13 @@ export type GlFlag =
   | 'panelTop'
   | 'ocrSugg' | 'screenSugg' | 'tabHint' | 'aiNames'
   | 'cards' | 'ptsFloat' | 'cardDtap' | 'cardFixAsk' | 'fixChips' | 'frameTools' | 'frameNav' | 'grpSwap' | 'rePrice' | 'mkCredits'
+  | 'cardStyles' | 'cardShapes' | 'grpLeft'
   | 'ownZoom' | 'barCenter' | 'chatLock' | 'zoomCenter' | 'edgeSnap' | 'edgeArc' | 'barHold' | 'arcLog' | 'edgeSticky';
 
-// The live site's testers (cyoa.cafe/?beta=1): static game pages run with the lab's default set (all but the
-// lazy edge snap and the scroll recorder), without the lab's panel. See BetaLab in App.tsx.
+// The live site (everyone since 2026-11-25; ?beta=0 opts a browser out): static game pages run with the lab's
+// default set (all but the lazy edge snap and the scroll recorder), without the lab's panel. See BetaLab in App.tsx.
 export const TESTER_FLAGS: ReadonlySet<GlFlag> = new Set<GlFlag>([
-  'bundlePages', 'textLayer', 'overlay', 'peek', 'autoLang', 'panelTop', 'ocrSugg', 'screenSugg', 'tabHint', 'aiNames', 'cards', 'ptsFloat', 'cardDtap', 'cardFixAsk', 'fixChips', 'frameTools', 'frameNav', 'grpSwap', 'rePrice', 'mkCredits', 'ownZoom', 'barCenter', 'chatLock', 'zoomCenter', 'edgeArc', 'barHold', 'edgeSticky',
+  'bundlePages', 'textLayer', 'overlay', 'peek', 'autoLang', 'panelTop', 'ocrSugg', 'screenSugg', 'tabHint', 'aiNames', 'cards', 'ptsFloat', 'cardDtap', 'cardFixAsk', 'fixChips', 'frameTools', 'frameNav', 'grpSwap', 'rePrice', 'mkCredits', 'cardStyles', 'cardShapes', 'grpLeft', 'ownZoom', 'barCenter', 'chatLock', 'zoomCenter', 'edgeArc', 'barHold', 'edgeSticky',
 ]);
 
 export const GameLabContext = createContext<ReadonlySet<GlFlag> | null>(null);

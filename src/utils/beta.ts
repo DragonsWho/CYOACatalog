@@ -1,16 +1,17 @@
-// The live site's beta for testers: cyoa.cafe/?beta=1 (any page) turns it on in this browser, ?beta=0 off; the
-// parameter leaves the address at once. Static game pages then carry the new notebook (Notebook/v2) with the chapter
-// bar and exact-size pages instead of the old CYOA Calc. Imported by App, so the parameter works on any page.
+// The new static game page (released to everyone 2026-11-25): the notebook (Notebook/v2) with the chapter bar,
+// exact-size pages and the card markup instead of the old CYOA Calc. It was a testers' beta (?beta=1); now it is
+// on for everyone. A hidden way back stays for a broken game: ?beta=0 turns it off in this browser, ?beta=1 on
+// again (the parameter leaves the address at once). Imported by App, so the parameter works on any page.
 
 import { useSyncExternalStore } from 'react';
 
-const KEY = 'cafe.beta';
+const KEY = 'cafe.beta'; // '0' = this browser opted out; anything else (or nothing) = on
 const subs = new Set<() => void>();
-const read = (): boolean => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } };
-let on = typeof window !== 'undefined' ? read() : false;
+const read = (): boolean => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } };
+let on = typeof window !== 'undefined' ? read() : true;
 
 export function setBeta(v: boolean) {
-  try { if (v) localStorage.setItem(KEY, '1'); else localStorage.removeItem(KEY); } catch { /* storage off: this tab only */ }
+  try { if (v) localStorage.removeItem(KEY); else localStorage.setItem(KEY, '0'); } catch { /* storage off: this tab only */ }
   on = v;
   subs.forEach((f) => f());
 }
@@ -29,5 +30,5 @@ if (typeof window !== 'undefined') {
 
 export const isBeta = () => on;
 export function useBeta(): boolean {
-  return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => on, () => false);
+  return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => on, () => true);
 }

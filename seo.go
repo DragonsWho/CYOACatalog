@@ -185,6 +185,7 @@ var knownAppPaths = map[string]bool{
 	"game":             true,
 	"hosting":          true,
 	"log":              true,
+	"markup":           true,
 	"login":            true,
 	"moderator":        true,
 	"privacy-policy":   true,

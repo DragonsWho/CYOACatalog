@@ -411,6 +411,7 @@ func badgesFor(app core.App, rec *core.Record) string {
 		[2]string{"interactive", "Interactive"},
 		[2]string{"interactive port", "Interactive"},
 		[2]string{"interactive other", "Interactive"},
+		[2]string{"clickable static", "Clickable Static"},
 		[2]string{"static", "Static"},
 	)
 	if itx == "" {

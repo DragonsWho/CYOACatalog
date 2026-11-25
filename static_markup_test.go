@@ -634,3 +634,24 @@ func TestMarkupDeskWithoutAgent(t *testing.T) {
 		}
 	}
 }
+
+// the desk's filters: one participant's edits, and "mine" for an account and for a guest key
+func TestMarkupFeedByParticipant(t *testing.T) {
+	env := newMkEnv(t)
+	g := guest(1)
+	env.send(g, mkOp("name", "0:bow", "n", "Crossbow"))
+	tr := env.trusted("Tina")
+	env.send(tr, mkOp("takes", "0:bow", "takes", 2))
+	if rows, _ := env.s.feed(mkGameKey, mkFeedQ{User: tr.User}, mkActor{}); len(rows) != 1 || rows[0].ByID != tr.User {
+		t.Fatalf("by user: %+v", rows)
+	}
+	if rows, _ := env.s.feed("", mkFeedQ{Mine: true}, g); len(rows) != 1 || !rows[0].Mine {
+		t.Fatalf("guest mine: %+v", rows)
+	}
+	if rows, _ := env.s.feed("", mkFeedQ{Mine: true}, tr); len(rows) != 1 || !rows[0].Mine {
+		t.Fatalf("account mine: %+v", rows)
+	}
+	if rows, _ := env.s.feed("", mkFeedQ{Mine: true}, mkActor{}); len(rows) != 0 {
+		t.Fatalf("nobody's mine: %+v", rows)
+	}
+}

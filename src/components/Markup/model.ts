@@ -6,6 +6,8 @@
 // formulas were JS strings; here a rule is data only – anyone may edit it, so nothing of it is ever run as code.
 // No React, no storage.
 
+import type { CardStyle } from './looks';
+
 export type Px = [number, number, number, number]; // x0, y0, x1, y1 in page px
 export type Price = [number, string | null];       // delta (minus = spend), unit as the game writes it
 
@@ -44,6 +46,7 @@ export interface MkCard {
   edited: MkField[];      // what my layer changed
   gone: boolean;          // "not a card" in my layer
   shared?: boolean;       // changed by the shared (accepted) patch
+  sh?: [number, number][]; // its outline as a polygon, in % of the frame (Brew's shapePoints); none = the frame itself
 }
 
 // A group is a list of cards, not a zone: the auto layer makes one per heading, people regroup by tapping cards.
@@ -92,6 +95,8 @@ export type MkOp = OpBase & (
   | { op: 'ask'; text: string }           // in words, for a moderator or an agent to turn into a rule
   | { op: 'mech'; text: string }          // "the game needs a mechanic the list lacks" – goes to the site's author
   | { op: 'look'; col: string }           // the game's frame colour for everyone (#rrggbb, card '')
+  | { op: 'shape'; sh: [number, number][] } // the card's outline as a polygon in % of its frame; [] = the frame again
+  | { op: 'style'; st: 'pick' | 'off'; s: CardStyle } // the game's look of picked / unavailable cards (card '')
 );
 // Omit over the union's members (a plain Omit would collapse it)
 export type NewOp = MkOp extends infer T ? (T extends MkOp ? Omit<T, 'id' | 'at'> : never) : never;
@@ -184,6 +189,7 @@ export function applyOps(auto: MkCard[], autoGroups: MkGroup[], ops: MkOp[]): { 
       case 'name': c.n = o.n; mark(c, 'name'); break;
       case 'cost': c.c = o.c; mark(c, 'cost'); break;
       case 'takes': c.takes = o.takes; mark(c, 'takes'); break;
+      case 'shape': c.sh = o.sh.length >= 3 ? o.sh : undefined; mark(c, 'box'); break;
       case 'rule': {
         const i = c.rules.findIndex((r) => r.id === o.rule.id);
         if (i >= 0) c.rules[i] = o.rule; else c.rules.push(o.rule);
@@ -418,6 +424,8 @@ export function opText(o: MkOp): string {
     case 'ask': return `in words: ${o.text}`;
     case 'mech': return `new mechanic asked: ${o.text}`;
     case 'look': return `frame colour ${o.col}`;
+    case 'shape': return o.sh.length >= 3 ? `shape: ${o.sh.length} corners` : 'shape: plain frame';
+    case 'style': return o.st === 'pick' ? 'look of picked cards' : 'look of cards that do not fit';
     default: return '';
   }
 }

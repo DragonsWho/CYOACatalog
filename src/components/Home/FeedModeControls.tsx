@@ -57,8 +57,8 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
   const seed = readSeed(searchParams);
-  const year = readYear(searchParams);
   const released = RELEASE_SORT && sort === 'released' && seed === 'none';
+  const year = RELEASE_SORT ? readYear(searchParams) : '';
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams);
@@ -145,12 +145,10 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
               return;
             }
             // Entering or leaving "Most liked" resets the period: it always opens on the month,
-            // all-time is a choice made each time (author's call), never carried over.
-            // Leaving "by release date" drops its year filter (it means nothing in other orders).
-            const resetPeriod = (next: string): Record<string, null> => ({
-              ...(next === 'top' || sort === 'top' ? { period: null } : {}),
-              ...(next !== 'released' ? { year: null } : {}),
-            });
+            // all-time is a choice made each time (author's call), never carried over. The release
+            // year survives order changes: it is a filter in every order ("most liked of 2023").
+            const resetPeriod = (next: string): Record<string, null> =>
+              next === 'top' || sort === 'top' ? { period: null } : {};
             if (v) {
               patchParams({ sort: v, dir: null, seed: null, ...resetPeriod(v) });
               return;
@@ -198,11 +196,35 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
       {divider}
 
       {/*
-        Period is a real filter, not a "Top" suffix: applies to any sort and any seed. In the
-        "by release date" order it is replaced by the release year: "added this month" next to an
-        age order reads as a contradiction.
+        Period is a real filter, not a "Top" suffix: applies to any sort and any seed. Hidden in the
+        "by release date" order: "added this month" next to an age order reads as a contradiction.
+        The release year sits next to it and works everywhere; the two are one time axis, so
+        picking one clears the other.
       */}
-      {released ? (
+      {!released && (
+      <ToggleButtonGroup
+        exclusive
+        size="small"
+        // A release year replaces the period: none lit while it is set; a period click drops the year.
+        value={year ? null : period}
+        onChange={(_, v: PeriodKey | null) => {
+          if (!v) return;
+          if (year) patchParams({ year: null, period: v === 'all' || (v === 'month' && sort === 'top' && seed === 'none') ? null : v });
+          else patchParams({ period: v === defaultPeriod(searchParams) ? null : v });
+        }}
+        sx={toggleGroupSx}
+        aria-label="Period"
+      >
+        {/*
+          No week: too few games in 7 days, the slice is almost always empty. Minimum meaningful
+          period is a month.
+        */}
+        <ToggleButton value="month">{PERIOD_SHORT.month}</ToggleButton>
+        <ToggleButton value="year">{PERIOD_SHORT.year}</ToggleButton>
+        <ToggleButton value="all">{PERIOD_SHORT.all}</ToggleButton>
+      </ToggleButtonGroup>
+      )}
+      {RELEASE_SORT && (
         <Tooltip
           title={!year ? 'Release year: any' : year === 'old' ? `Released before ${OLD_BEFORE}` : `Released in ${year}`}
           enterDelay={400}
@@ -210,7 +232,8 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
         <Select
           size="small"
           value={year || 'any'}
-          onChange={(e) => patchParams({ year: e.target.value === 'any' ? null : String(e.target.value) })}
+          // The year replaces the period, so a stale `period` param is dropped with it.
+          onChange={(e) => patchParams({ year: e.target.value === 'any' ? null : String(e.target.value), period: null })}
           aria-label="Release year"
           // Icons-first controls: the value only ("2026", "<2016"), the words live in the tooltip.
           renderValue={(v) => (v === 'any' ? 'Any' : v === 'old' ? `<${OLD_BEFORE}` : v)}
@@ -234,23 +257,6 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
           <MenuItem value="old">Before {OLD_BEFORE}</MenuItem>
         </Select>
         </Tooltip>
-      ) : (
-      <ToggleButtonGroup
-        exclusive
-        size="small"
-        value={period}
-        onChange={(_, v: PeriodKey | null) => v && patchParams({ period: v === defaultPeriod(searchParams) ? null : v })}
-        sx={toggleGroupSx}
-        aria-label="Period"
-      >
-        {/*
-          No week: too few games in 7 days, the slice is almost always empty. Minimum meaningful
-          period is a month.
-        */}
-        <ToggleButton value="month">{PERIOD_SHORT.month}</ToggleButton>
-        <ToggleButton value="year">{PERIOD_SHORT.year}</ToggleButton>
-        <ToggleButton value="all">{PERIOD_SHORT.all}</ToggleButton>
-      </ToggleButtonGroup>
       )}
 
       {divider}

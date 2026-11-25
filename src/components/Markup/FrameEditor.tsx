@@ -5,7 +5,10 @@
 // fingers; the wheel zooms at the pointer. A mouse drags the card it pressed; Ctrl + drag drags a copy (Alt + drag
 // too, where the desktop does not take it to move the window – Linux does), Shift keeps the drag on one line. PC also gets a navigator (the page in small, the part on screen boxed) and the Brew
 // editor's keys – WASD / arrows, Shift ×10, E mode, Q or Ctrl+D duplicate, R / T split, F zoom, Tab next, Z + drag new.
-// Done turns the difference into operations (box / add / del) on the player's own layer.
+// Done turns the difference into operations (box / add / del / shape) on the player's own layer.
+// Shape (lab cardShapes, Brew's polygon editor): the selected card's outline as a polygon – a click inside the frame
+// puts a corner on the nearest side, corners are dragged, a right click or a double tap takes one away; the points are
+// kept in % of the frame, so moving or resizing the frame keeps the shape.
 
 import { CSSProperties, PointerEvent as RPointerEvent, ReactElement, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, ButtonBase, Typography } from '@mui/material';
@@ -27,6 +30,8 @@ import NavigateNext from '@mui/icons-material/NavigateNext';
 import RedoIcon from '@mui/icons-material/Redo';
 import UndoIcon from '@mui/icons-material/Undo';
 import VerticalSplitOutlined from '@mui/icons-material/VerticalSplitOutlined';
+import PentagonOutlined from '@mui/icons-material/PentagonOutlined';
+import CropSquare from '@mui/icons-material/CropSquare';
 import FitScreenOutlined from '@mui/icons-material/FitScreenOutlined';
 import PanToolOutlined from '@mui/icons-material/PanToolOutlined';
 import ZoomIn from '@mui/icons-material/ZoomIn';
@@ -40,7 +45,8 @@ import { PageTiles } from './PageCanvas';
 import { mkEdit, mkUi, mkUndo, useMk } from './store';
 import { ACCENT, BAD, Btn, DIM, Label, OK, Seg } from './ui';
 
-interface FBox { id: string; b: Px; n: string; fresh?: boolean }
+type Sh = [number, number][];
+interface FBox { id: string; b: Px; n: string; fresh?: boolean; sh?: Sh }
 type Mode = 'move' | 'grow' | 'shrink';
 type Part = 'm' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 interface View { s: number; x: number; y: number } // screen = page px * s + (x, y)
@@ -69,7 +75,9 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
   const m = mk.manifest!;
   const p = m.pages[page];
   const orig = useMemo(() => (mk.byPage[page] ?? []).filter((c) => !c.gone), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [boxes, setBoxes] = useState<FBox[]>(() => orig.map((c) => ({ id: c.id, b: [...c.b] as Px, n: c.n })));
+  const [boxes, setBoxes] = useState<FBox[]>(() => orig.map((c) => ({ id: c.id, b: [...c.b] as Px, n: c.n, sh: c.sh })));
+  const shapeOk = gl('cardShapes');
+  const [shape, setShape] = useState(false); // the selected card's corners are edited
   const [sel, setSel] = useState<string | null>(first);
   const [mode, setMode] = useState<Mode>('move');
   const [big, setBig] = useState(false);
@@ -175,6 +183,37 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
     return [x0, y0, x1, y1];
   };
   const patch = (id: string, b: Px) => setBoxes((bs) => bs.map((x) => (x.id === id ? { ...x, b: clampBox(b) } : x)));
+  const patchSh = (id: string, sh: Sh | undefined) => setBoxes((bs) => bs.map((x) => (x.id === id ? { ...x, sh } : x)));
+  // a point in % of the frame, from page px
+  const pct = (bx: FBox, wx: number, wy: number): [number, number] => [
+    Math.round(Math.max(0, Math.min(100, ((wx - bx.b[0]) / (bx.b[2] - bx.b[0])) * 100)) * 10) / 10,
+    Math.round(Math.max(0, Math.min(100, ((wy - bx.b[1]) / (bx.b[3] - bx.b[1])) * 100)) * 10) / 10,
+  ];
+  // a new corner goes onto the side it is nearest to (any click order makes a clean outline)
+  const addPoint = (bx: FBox, pt: [number, number]): number => {
+    const sh = bx.sh ? [...bx.sh] : [];
+    let at = sh.length;
+    if (sh.length >= 3) {
+      let best = Infinity;
+      for (let i = 0; i < sh.length; i++) {
+        const [a, b] = [sh[i], sh[(i + 1) % sh.length]];
+        const dx = b[0] - a[0]; const dy = b[1] - a[1];
+        const t = Math.max(0, Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(a[0] + t * dx - pt[0], a[1] + t * dy - pt[1]);
+        if (d < best) { best = d; at = i + 1; }
+      }
+    }
+    sh.splice(at, 0, pt);
+    patchSh(bx.id, sh);
+    return at;
+  };
+  const dropPoint = (i: number) => {
+    const bx = boxesRef.current.find((b) => b.id === selRef.current);
+    if (!bx?.sh) return;
+    keep();
+    const sh = bx.sh.filter((_, j) => j !== i);
+    patchSh(bx.id, sh.length ? sh : undefined);
+  };
   // the Brew editor's rules: grow pushes the named side out, shrink pulls it in
   const nudge = (dx: number, dy: number) => {
     const c = boxesRef.current.find((b) => b.id === selRef.current);
@@ -256,6 +295,12 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
     }
     const fresh = boxes.filter((b) => b.fresh);
     for (const b of fresh) ops.push({ op: 'add', card: b.id, page, b: b.b, n: '', c: [], why: 'Missing card', share });
+    // shapes: a polygon needs 3 corners; fewer = the plain frame
+    const was = new Map(orig.map((c) => [c.id, c.sh]));
+    for (const b of boxes) {
+      const sh = b.sh && b.sh.length >= 3 ? b.sh : [];
+      if (JSON.stringify(sh) !== JSON.stringify(was.get(b.id) ?? [])) ops.push({ op: 'shape', card: b.id, page, sh, why: 'Card shape', share });
+    }
     const made = mkEdit(...ops);
     // a single new card goes straight to its sheet: it needs a name and a price
     mkUi({ frame: null, fix: fresh.length === 1 ? fresh[0].id : mk.ui.fix });
@@ -269,7 +314,8 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
     | { k: 'pinch'; d: number; cx: number; cy: number; v: View }
     | { k: 'box'; id: string; part: Part; b: Px; x: number; y: number; moved: boolean }
     | { k: 'draw'; id: string; wx: number; wy: number }
-    | { k: 'split'; x: number; y: number; at: number };
+    | { k: 'split'; x: number; y: number; at: number }
+    | { k: 'pt'; id: string; i: number };
   const g = useRef<G | null>(null);
   const zHeld = useRef(false);
   const world = (sx: number, sy: number): [number, number] => {
@@ -287,6 +333,16 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
       return;
     }
     const t = e.target as HTMLElement;
+    // the shape: a corner is dragged, a click inside the frame adds one; elsewhere the page moves
+    const sc = shape && e.button === 0 && !spaceRef.current && !hand ? boxesRef.current.find((b) => b.id === selRef.current) : undefined;
+    if (sc) {
+      const ptEl = t.closest<HTMLElement>('[data-pt]');
+      const [wx, wy] = world(e.clientX, e.clientY);
+      if (ptEl) { keep(); g.current = { k: 'pt', id: sc.id, i: Number(ptEl.dataset.pt) }; return; }
+      if (wx >= sc.b[0] && wx <= sc.b[2] && wy >= sc.b[1] && wy <= sc.b[3]) { keep(); g.current = { k: 'pt', id: sc.id, i: addPoint(sc, pct(sc, wx, wy)) }; return; }
+      g.current = { k: 'pan', x: e.clientX, y: e.clientY, v: viewRef.current, moved: false, hit: undefined };
+      return;
+    }
     // the hand – the middle button, Space held, the Hand tool: the page moves, whatever is under the pointer
     if (e.button === 1 || spaceRef.current || hand) {
       const tap = e.button === 0 && !spaceRef.current ? t.closest<HTMLElement>('[data-fb]')?.dataset.fb : undefined; // the tool still selects by a tap
@@ -341,6 +397,15 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
       return;
     }
     const v = viewRef.current;
+    if (s.k === 'pt') {
+      const bx = boxesRef.current.find((b) => b.id === s.id);
+      if (!bx?.sh) return;
+      const [wx, wy] = world(e.clientX, e.clientY);
+      const sh = [...bx.sh];
+      sh[s.i] = pct(bx, wx, wy);
+      patchSh(s.id, sh);
+      return;
+    }
     if (s.k === 'draw') {
       const [wx, wy] = world(e.clientX, e.clientY);
       patch(s.id, [Math.min(s.wx, wx), Math.min(s.wy, wy), Math.max(s.wx, wx), Math.max(s.wy, wy)]);
@@ -514,7 +579,7 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
                 }} />
               );
             })}
-            {cur && !split && (
+            {cur && !split && !shape && (
               <div style={{ position: 'absolute', left: cur.b[0], top: cur.b[1], width: bw, height: bh, pointerEvents: 'none' }}>
                 <div style={{ position: 'absolute', inset: 0, pointerEvents: 'auto' }} data-fb={cur.id} />
                 {/* sides first, corners over them */}
@@ -526,6 +591,25 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
                 {handle('ne', { right: -grab / 2, top: -grab / 2, width: grab, height: grab, pointerEvents: 'auto' }, { width: hs, height: hs })}
                 {handle('sw', { left: -grab / 2, bottom: -grab / 2, width: grab, height: grab, pointerEvents: 'auto' }, { width: hs, height: hs })}
                 {handle('se', { right: -grab / 2, bottom: -grab / 2, width: grab, height: grab, pointerEvents: 'auto' }, { width: hs, height: hs })}
+              </div>
+            )}
+            {shapeOk && boxes.filter((b) => b.sh && b.sh.length >= 2 && (b.id !== sel || !shape)).map((b) => (
+              <svg key={`sh-${b.id}`} style={{ position: 'absolute', left: b.b[0], top: b.b[1], width: b.b[2] - b.b[0], height: b.b[3] - b.b[1], overflow: 'visible', pointerEvents: 'none' }} viewBox="0 0 100 100" preserveAspectRatio="none">
+                <polygon points={b.sh!.map(([x, y]) => `${x},${y}`).join(' ')} fill="rgba(255,179,0,.12)" stroke="#ffb300" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray="5 4" />
+              </svg>
+            ))}
+            {cur && shape && (
+              <div style={{ position: 'absolute', left: cur.b[0], top: cur.b[1], width: bw, height: bh, cursor: 'crosshair' }}>
+                <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }} viewBox="0 0 100 100" preserveAspectRatio="none">
+                  {cur.sh && cur.sh.length >= 2 && <polygon points={cur.sh.map(([x, y]) => `${x},${y}`).join(' ')} fill="rgba(255,179,0,.18)" stroke="#ffb300" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />}
+                </svg>
+                {(cur.sh ?? []).map(([x, y], i) => (
+                  <div key={i} data-pt={i} title="Drag; right click or double tap removes it"
+                    onContextMenu={(e) => { e.preventDefault(); dropPoint(i); }} onDoubleClick={() => dropPoint(i)}
+                    style={{ position: 'absolute', left: `${x}%`, top: `${y}%`, width: grab, height: grab, transform: 'translate(-50%,-50%)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'move' }}>
+                    <div style={{ width: hs * 0.8, height: hs * 0.8, borderRadius: '50%', background: '#ffb300', border: `${1.5 * k}px solid #111`, pointerEvents: 'none' }} />
+                  </div>
+                ))}
               </div>
             )}
             {cur && split && (
@@ -540,15 +624,16 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
             )}
           </div>
           {/* what the next drag does */}
-          {(draw || split || hand) && (
+          {(draw || split || hand || (shape && cur)) && (
             <Box sx={{ position: 'absolute', left: '50%', top: 10, transform: 'translateX(-50%)', px: 1.25, height: 28, display: 'flex', alignItems: 'center', borderRadius: '7px', bgcolor: BAR, border: `1px solid ${BD}`, fontSize: 12.5, fontWeight: 600, pointerEvents: 'none', whiteSpace: 'nowrap', maxWidth: 'calc(100% - 16px)' }}>
-              {draw ? 'Drag a frame around the card (or just tap its middle)' : split ? 'Move the red line, then Cut' : 'Hand: a drag moves the page'}
+              {draw ? 'Drag a frame around the card (or just tap its middle)' : split ? 'Move the red line, then Cut' : hand ? 'Hand: a drag moves the page' : 'Shape: tap inside the frame to add a corner, drag corners, right click / double tap removes one'}
             </Box>
           )}
           {!showTools && (
             <Box data-nopan sx={{ position: 'absolute', right: 10, bottom: 'calc(env(safe-area-inset-bottom) + 10px)', display: 'flex', gap: 0.6, p: 0.5, borderRadius: '10px', bgcolor: BAR, border: `1px solid ${BD}` }}>
               {handBtn}
               {cur && <Btn kind="danger" icon={<DeleteOutline />} onClick={remove} label="Remove this frame (Delete)" />}
+              {shapeOk && cur && <Btn icon={<PentagonOutlined />} onClick={() => setShape(!shape)} on={shape} label="The card's shape: corners of a polygon">Shape</Btn>}
               <Btn icon={<AddIcon />} onClick={() => setDraw(!draw)} on={draw} label="Draw a new card (hold Z and drag)">New card</Btn>
             </Box>
           )}
@@ -610,6 +695,11 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
                 <Btn icon={<VerticalSplitOutlined />} onClick={() => startSplit('v')} off={!cur} label="Split down (T, then R to cut)" />
                 <Btn kind="danger" icon={<DeleteOutline />} onClick={remove} off={!cur} label="Remove the frame (Delete)" />
               </TRow>
+              {shapeOk && <TRow label="Shape">
+                <Btn icon={<PentagonOutlined />} onClick={() => setShape(!shape)} on={shape} off={!cur} label="Edit the card's outline as a polygon: tap inside to add corners">Corners</Btn>
+                <Btn icon={<CropSquare />} onClick={() => { if (cur?.sh) { keep(); patchSh(cur.id, undefined); } }} off={!cur?.sh} label="Back to the plain frame">Plain</Btn>
+                {cur?.sh && <Typography noWrap sx={{ fontSize: 11.5, color: DIM, ml: 0.5 }}>{cur.sh.length} corners{cur.sh.length < 3 ? ' – needs 3' : ''}</Typography>}
+              </TRow>}
               <TRow label="History">
                 <Btn icon={<UndoIcon />} onClick={undo} off={!past.current.length} label="Undo (Ctrl+Z)" />
                 <Btn icon={<RedoIcon />} onClick={redo} off={!future.current.length} label="Redo (Ctrl+Shift+Z)" />

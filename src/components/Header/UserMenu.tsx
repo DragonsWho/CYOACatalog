@@ -5,6 +5,7 @@ import Cookies from 'js-cookie';
 import { pb, User, AuthContext } from '../../pocketbase/pocketbase';
 import { openTicketCount } from '../Moderation/modRequestsApi';
 import { FORUM_SSO_URL} from './externalLinks';
+import { useBeta } from '../../utils/beta';
 
 interface UserMenuProps {
   currentUser: User | null;
@@ -13,6 +14,7 @@ interface UserMenuProps {
 }
 
 const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px }) => {
+  const beta = useBeta();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const navigate = useNavigate();
   const { isModerator, hasModPerm } = useContext(AuthContext);
@@ -90,6 +92,8 @@ const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px
         <MenuItem component={RouterLink} to="/profile" onClick={() => setAnchorEl(null)}>Profile</MenuItem>
         <MenuItem component={RouterLink} to="/hosting" onClick={() => setAnchorEl(null)}>Hosting</MenuItem>
         <MenuItem component={RouterLink} to="/roulette" onClick={() => setAnchorEl(null)}>🎲 Bump roulette</MenuItem>
+        {/* the crowd's card fixes of static games (off only for a browser that opted out with ?beta=0) */}
+        {beta && <MenuItem component={RouterLink} to="/markup" onClick={() => setAnchorEl(null)}>Card edits</MenuItem>}
         {/*
           External community links: out of the header nav row; this menu is their home for
           signed-in users, guests use the header ⋮ menu.

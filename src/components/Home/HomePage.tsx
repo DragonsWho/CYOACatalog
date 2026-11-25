@@ -205,10 +205,11 @@ export default function HomePage({
   // Seed mode is driven by content: text in the "by meaning" field = semantic mode. No separate
   // toggle.
   const seed: SeedKey = readSeed(searchParams);
-  // "By release date": only games with a known date, optional release-year filter; the catalog
-  // period (added this month/year) doesn't apply to an age order.
+  // "By release date": only games with a known date; the catalog period (added this month/year)
+  // doesn't apply to an age order. The release-year filter works in every order and seed
+  // (readPeriod returns 'all' while it is set).
   const byRelease = RELEASE_SORT && sort === 'released';
-  const year = byRelease ? readYear(searchParams) : '';
+  const year = RELEASE_SORT ? readYear(searchParams) : '';
 
   // Header tags/authors add to URL tags — one surface.
   const activeTags = useMemo(
@@ -484,11 +485,9 @@ export default function HomePage({
 
       const cutoff = byRelease ? null : cutoffFor(period);
       if (cutoff) c.push(`created >= "${cutoff}"`);
-      if (byRelease) {
-        c.push('release_date != ""');
-        const yr = yearRange(year);
-        if (yr) c.push(`release_date >= "${yr[0]}" && release_date < "${yr[1]}"`);
-      }
+      if (byRelease) c.push('release_date != ""');
+      const yr = yearRange(year);
+      if (yr) c.push(`release_date >= "${yr[0]}" && release_date < "${yr[1]}"`);
       if (format !== 'all') c.push(`img_or_link = "${format}"`);
       // Substring match on the raw relation column: no join, no id list. The old list of
       // `id = "..."` ORs broke past ~150 likes (PB rejects the filter with 400 → empty feed).
@@ -508,6 +507,7 @@ export default function HomePage({
     (list: Game[]): Game[] => {
       const cutoff = cutoffFor(period);
       const cutoffMs = cutoff ? new Date(cutoff.replace(' ', 'T') + 'Z').getTime() : null;
+      const yr = yearRange(year);
       const pos: string[] = [];
       const neg: string[] = [];
       activeTags.forEach((raw) => {
@@ -521,6 +521,10 @@ export default function HomePage({
         if (neg.some((n) => names.includes(n))) return false;
         if (format !== 'all' && (g as unknown as { img_or_link?: string }).img_or_link !== format) return false;
         if (cutoffMs && g.created && new Date(g.created).getTime() < cutoffMs) return false;
+        if (yr) {
+          const rd = (g.release_date || '').slice(0, 10);
+          if (!rd || rd < yr[0] || rd >= yr[1]) return false;
+        }
         if (activeAuthors.length) {
           const authors = (g.expand?.authors ?? []).map((a) => a.name.toLowerCase());
           if (!activeAuthors.some((a) => authors.includes(a.toLowerCase()))) return false;
@@ -531,7 +535,7 @@ export default function HomePage({
         return true;
       });
     },
-    [activeTags, activeAuthors, period, format, q],
+    [activeTags, activeAuthors, period, year, format, q],
   );
 
   const fetchFeed = useCallback(

@@ -234,10 +234,10 @@ function header(mode: FeedMode, user: AuthRecord | null): string {
 function modeControls(signedIn: boolean): string {
   const ib = (n: string, on = false) => `<div class="pp-b${on ? ' on' : ''}">${icon(n)}</div>`;
   const tb = (t: string, on = false) => `<div class="pp-b t${on ? ' on' : ''}">${t}</div>`;
-  // Default feed: no order button lit, period "All", format "All formats".
+  // Default feed: no order button lit, period "All", release year "Any", format "All formats".
   return `<div class="pp-mc">`
     + `<div class="pp-g">${ib('newest')}${ib('top')}${ib('comment')}${ib('shuffle')}</div><div class="pp-dv"></div>`
-    + `<div class="pp-g">${tb('Month')}${tb('Year')}${tb('All', true)}</div><div class="pp-dv"></div>`
+    + `<div class="pp-g">${tb('Month')}${tb('Year')}${tb('All', true)}</div>${tb('Any')}<div class="pp-dv"></div>`
     + `<div class="pp-g">${ib('apps', true)}${ib('image')}${ib('touch')}</div>`
     // "Only what I liked" (signed-in only), standalone after the format group.
     + (signedIn ? ib('favorite') : '') + `</div>`;

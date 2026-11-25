@@ -69,7 +69,7 @@ const NotebookLab2 = import.meta.env.DEV ? lazy(() => import('./components/Noteb
 const GameLab = import.meta.env.DEV ? lazy(() => import('./components/GameLab/GameLab')) : null;
 // Release date backfill preview (catalog by release date over local data): dev server only.
 const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/ReleaseDate/ReleaseLab')) : null;
-const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup-lab: dev, and beta testers on the live site
+const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup (old /markup-lab): the crowd's card edits
 
 import {
   AuthContext,
@@ -647,6 +647,7 @@ export default function App() {
                 {NotebookLab2 && <Route path="/notebook-lab2" element={<NotebookLab2 />} />}
                 {GameLab && <Route path="/game-lab" element={<GameLab filterMode={filterMode} />} />}
                 {GameLab && <Route path="/game-lab/:id" element={<GameLab filterMode={filterMode} />} />}
+                <Route path="/markup" element={<MarkupDesk />} />
                 <Route path="/markup-lab" element={<MarkupDesk />} />
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}
                 <Route path="/translate" element={<TranslateHub filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />

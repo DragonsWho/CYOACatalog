@@ -20,6 +20,7 @@ import ThumbUpOutlined from '@mui/icons-material/ThumbUpOutlined';
 import TuneOutlined from '@mui/icons-material/TuneOutlined';
 import UndoIcon from '@mui/icons-material/Undo';
 import { AuthContext } from '../../pocketbase/pocketbase';
+import LookPicker from './LookPicker';
 import { useGameLab } from '../GameLab/flags';
 import { nbHost } from '../Notebook/v2/bridge';
 import { BAR_BG, FG, MENU_BG, PANEL_BD, PANEL_BG, Z } from '../Notebook/v2/look';
@@ -94,6 +95,16 @@ const CSS = `
 .mk-pointing .mk-c{outline:1.5px dashed rgba(100,181,246,.9);box-shadow:none}
 .mk-layer .mk-c.mk-pointed{outline:3px solid #64b5f6;background:rgba(100,181,246,.24)}
 .mk-check.mk-check-pt{background:#64b5f6}
+.mk-layer .mk-c.mk-off2{cursor:default}
+.mk-poly{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.mk-poly polygon{fill:none;stroke:transparent;stroke-width:3px;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.mk-f-always .mk-shp .mk-poly polygon{stroke:rgba(255,255,255,.55)}
+@media (hover:hover){.mk-f-touch .mk-shp:hover .mk-poly polygon{stroke:var(--mk,#fff)}}
+.mk-markup .mk-poly polygon{stroke:#ffb300;stroke-dasharray:6 4}
+.mk-left{position:absolute;z-index:2;transform:translate(6px,-50%);display:flex;align-items:center;gap:3px;height:20px;padding:0 7px 0 5px;border-radius:10px;background:rgba(12,12,14,.86);color:#e0e0e0;border:1px solid rgba(255,255,255,.25);font:700 11.5px/1 system-ui,sans-serif;white-space:nowrap;pointer-events:none;box-shadow:0 1px 5px rgba(0,0,0,.45)}
+.mk-left svg{font-size:13px}
+.mk-left.mk-left-full{color:#111;background:var(--mk,#81c784);border-color:transparent}
+.mk-left.mk-left-over{color:#fff;background:#ef5350;border-color:transparent}
 .mk-flash{position:absolute;inset:0;border-radius:6px;border:3px solid #ffb300;animation:mkFlash 1.8s ease-out forwards;pointer-events:none}
 @keyframes mkFlash{0%{opacity:1}70%{opacity:1}100%{opacity:0}}
 `;
@@ -133,6 +144,26 @@ export default function MarkupRoot({ game, manifest, wide }: { game: string; man
     return () => { off(); mkSignal({ live: false, mode: 'play' }); };
   }, [live]);
   useEffect(() => { if (live) mkSignal({ mode: mk.ui.mode }); }, [live, mk.ui.mode]);
+  // ?mk=<page>~<card id> (the desk's "Show the place"): scroll to that page, then flash the card once it is drawn
+  useEffect(() => {
+    if (!live) return undefined;
+    const u = new URL(window.location.href);
+    const at = u.searchParams.get('mk');
+    if (!at) return undefined;
+    u.searchParams.delete('mk');
+    window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+    const cut = at.indexOf('~');
+    const p = Number(cut < 0 ? at : at.slice(0, cut));
+    const id = cut < 0 ? '' : at.slice(cut + 1);
+    document.querySelectorAll<HTMLElement>('[data-game-pages] > [data-page]')[p]?.scrollIntoView({ block: 'start' });
+    if (!id) return undefined;
+    let tries = 0;
+    const t = window.setInterval(() => {
+      const el = document.querySelector(`[data-mk-card="${cssEsc(id)}"]`);
+      if (el || ++tries > 25) { window.clearInterval(t); if (el) showCard(id); }
+    }, 200);
+    return () => window.clearInterval(t);
+  }, [live]);
   // Esc closes what is open, one thing at a time (the frame editor and a card's popover have their own)
   useEffect(() => {
     if (!live) return undefined;
@@ -386,12 +417,20 @@ function GameLook() {
 
 function PrefsPanel({ wide }: { wide: boolean }) {
   const mk = useMk();
+  const lib = useGameLab()('cardStyles');
   const n = mk.cards.filter((c) => !c.gone).length;
   return (
     <Panel wide={wide} title="Cards look" onClose={() => mkUi({ panel: null })}>
       <Choice first k="frames" label="Outlines" sub="where the marked cards are" options={[['off', 'Hidden'], ['touch', 'On touch'], ['always', 'Always']]} />
-      <Choice k="picked" label="Picked cards" sub="a card in your build" options={[['outline', 'Outline'], ['tint', 'Tint'], ['check', 'Check mark']]} />
-      <Choice k="unmet" label="Cards that do not fit" sub="a requirement is unmet, a group is full" options={[['lock', 'Grey, no tap'], ['take', 'Take anyway']]} />
+      {lib ? <>
+        <LookPicker which="pick" />
+        <Check plain on={mk.prefs.chk} onClick={() => mkSetPrefs({ chk: !mk.prefs.chk })} title="Check mark" sub="a tick in the corner of a picked card" />
+        <Choice k="unmet" label="Tap on a card that does not fit" sub="a requirement is unmet, a group is full" options={[['lock', 'Nothing happens'], ['take', 'Take anyway']]} />
+        {mk.prefs.unmet === 'lock' && <LookPicker which="off" />}
+      </> : <>
+        <Choice k="picked" label="Picked cards" sub="a card in your build" options={[['outline', 'Outline'], ['tint', 'Tint'], ['check', 'Check mark']]} />
+        <Choice k="unmet" label="Cards that do not fit" sub="a requirement is unmet, a group is full" options={[['lock', 'Grey, no tap'], ['take', 'Take anyway']]} />
+      </>}
       <GameLook />
       <Choice k="rules" label="Rule marks" sub="icons in a card’s corner" options={[['off', 'Off'], ['badge', 'Badge'], ['dim', 'Dim misfits']]} />
       {mk.prefs.rules === 'dim' && <Check on={mk.prefs.byTrust} onClick={() => mkSetPrefs({ byTrust: !mk.prefs.byTrust })} title="Dim only where people checked the markup" sub="experimental – unchecked games show badges at most" />}
@@ -468,7 +507,7 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const cardsText = moved.length ? ` · ${moved.filter((o) => o.op === 'group' && o.on).length} in${moved.some((o) => o.op === 'group' && !o.on) ? `, ${moved.filter((o) => o.op === 'group' && !o.on).length} out` : ''}` : '';
   const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'group' ? gtext
     : op.op === 'sec' ? `${renamed ? `“${op.n}”` : `${it.wasG ? '' : 'new group, '}${pickText(op)}`}${cardsText}` : opText(op);
-  const title = op.op === 'look' ? 'Game’s colour' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
+  const title = op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
   const show = () => { mkUi({ panel: null }); showCard(isG ? lead?.id ?? '' : op.card); };
   const ref = op.ref;
   // counts without my stored vote, plus the one on screen (accounts and guests are counted apart)
@@ -625,6 +664,10 @@ function EditsPanel({ wide }: { wide: boolean }) {
       {rows.length > 0 && <Label sx={{ py: 1, textTransform: 'none', letterSpacing: 0, fontWeight: 500, fontSize: 11.5 }}>
         {srv ? 'Edits for everyone go out once people check them; the rest stay in this browser.' : 'Your edits are kept in this browser for now.'}
       </Label>}
+      {game && <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2, pb: 1 }}>
+        <ButtonBase component={RouterLink} to={`/markup?game=${game}`} sx={{ fontSize: 12.5, color: '#90caf9' }}>This game on the edits page</ButtonBase>
+        <ButtonBase component={RouterLink} to="/markup" sx={{ fontSize: 12.5, color: '#90caf9' }}>All games</ButtonBase>
+      </Box>}
     </Panel>
   );
 }

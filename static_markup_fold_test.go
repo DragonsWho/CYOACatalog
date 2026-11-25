@@ -73,3 +73,26 @@ func TestFoldMarkupLook(t *testing.T) {
 		t.Fatalf("folded %v", got)
 	}
 }
+
+// a card's shape and the game's two looks: the last value of each survives
+func TestFoldMarkupShapeStyle(t *testing.T) {
+	ops := []markupOp{
+		{"op": "shape", "card": "0:a", "page": float64(0), "sh": []any{}},
+		{"op": "style", "card": "", "page": float64(0), "st": "pick", "s": map[string]any{"bw": float64(1)}},
+		{"op": "style", "card": "", "page": float64(0), "st": "off", "s": map[string]any{"bw": float64(2)}},
+		{"op": "shape", "card": "0:a", "page": float64(0), "sh": []any{[]any{0.0, 0.0}, []any{100.0, 0.0}, []any{50.0, 100.0}}},
+		{"op": "style", "card": "", "page": float64(0), "st": "pick", "s": map[string]any{"bw": float64(3)}},
+	}
+	got := foldMarkupOps(ops)
+	n := map[string]int{}
+	for _, o := range got {
+		k := o.str("op") + o.str("st")
+		n[k]++
+		if k == "shape" && len(o["sh"].([]any)) != 3 || k == "stylepick" && o["s"].(map[string]any)["bw"] != float64(3) {
+			t.Fatalf("kept an old value: %v", o)
+		}
+	}
+	if len(got) != 3 || n["shape"] != 1 || n["stylepick"] != 1 || n["styleoff"] != 1 {
+		t.Fatalf("folded %v", got)
+	}
+}

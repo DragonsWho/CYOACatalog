@@ -42,10 +42,8 @@ import AspectRatio from '@mui/icons-material/AspectRatio';
 import ZoomOutMap from '@mui/icons-material/ZoomOutMap';
 import ContentPaste from '@mui/icons-material/ContentPaste';
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
-import Logout from '@mui/icons-material/Logout';
 import StyleOutlined from '@mui/icons-material/StyleOutlined';
 import { mkAsk, useMkSignal } from '../../Markup/ask';
-import { isBeta, setBeta } from '../../../utils/beta';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import type { BundleManifest } from '../../StaticViewer/bundle';
 import {
@@ -1180,12 +1178,6 @@ function SettingsMenu({ up, pc, win, onHide, onClose }: { up: boolean; pc: boole
             <span>Edits in this game<Box component="span" sx={sub}>everyone’s and yours</Box></span>
           </ButtonBase>
         </Box>
-      )}
-      {isBeta() && (
-        <ButtonBase onClick={() => { setBeta(false); window.location.reload(); }} sx={item}>
-          <Logout sx={{ fontSize: 18 }} />
-          <span>Leave the beta<Box component="span" sx={sub}>the old calculator again; your notebook stays saved</Box></span>
-        </ButtonBase>
       )}
       {onHide && (
         <ButtonBase onClick={() => { onClose(); onHide(); }} sx={item}>

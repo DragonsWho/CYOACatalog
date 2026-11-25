@@ -28,6 +28,11 @@ var markupOpFields = map[string][]string{
 	"add": {"b", "n", "c"}, "del": {}, "undel": {}, "group": {"g", "on"},
 	"sec": {"g", "n", "max", "min", "free", "pool", "by", "t"}, "unsec": {"g"}, "ask": {"text"}, "mech": {"text"},
 	"look": {"col"}, // the game's frame colour for every player (card "")
+	// a card's outline as a polygon: points in % of its frame (0–100), 3–32 of them; [] = a plain rectangle again
+	"shape": {"sh"},
+	// the game's look of picked ("pick") or unavailable ("off") cards for every player: numbers, colours and a
+	// few named patterns only – the client builds the CSS itself, nothing of it is passed through
+	"style": {"st", "s"},
 }
 var markupCommon = map[string]bool{"id": true, "at": true, "card": true, "page": true, "why": true, "ref": true, "share": true, "batch": true, "op": true}
 var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "ref": true}
@@ -171,7 +176,7 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 	hasCard := func(id string) bool { return g.Cards[id] || newCards[id] }
 	hasGroup := func(id string) bool { return g.Groups[id] || newGroups[id] }
 	switch op {
-	case "sec", "unsec", "look":
+	case "sec", "unsec", "look", "style":
 		if card != "" {
 			return fmt.Errorf("a group or game operation has no card")
 		}
@@ -203,7 +208,7 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 			return fmt.Errorf("ref: %w", err)
 		}
 	}
-	field := map[string]string{"box": "box", "name": "name", "cost": "cost", "takes": "takes", "rule": "rules", "unrule": "rules", "group": "group"}[op]
+	field := map[string]string{"box": "box", "shape": "box", "name": "name", "cost": "cost", "takes": "takes", "rule": "rules", "unrule": "rules", "group": "group"}[op]
 	if why, ok := g.Frozen[card+":"+field]; ok && field != "" {
 		return fmt.Errorf("this field is frozen until a moderator looks: %s", why)
 	}
@@ -292,6 +297,70 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 	case "look":
 		if c, _ := o["col"].(string); !reCol.MatchString(c) {
 			return fmt.Errorf("look: col is #rrggbb")
+		}
+	case "shape":
+		return markupShape(o["sh"])
+	case "style":
+		if st := o.str("st"); st != "pick" && st != "off" {
+			return fmt.Errorf("style: st is pick or off")
+		}
+		return markupStyle(o["s"])
+	}
+	return nil
+}
+
+func markupShape(v any) error {
+	a, ok := v.([]any)
+	if !ok || (len(a) != 0 && (len(a) < 3 || len(a) > 32)) {
+		return fmt.Errorf("shape: 3–32 points, or none")
+	}
+	for _, p := range a {
+		xy, ok := p.([]any)
+		if !ok || len(xy) != 2 {
+			return fmt.Errorf("shape: a point is [x, y]")
+		}
+		for _, n := range xy {
+			if f, ok := mkNum(n); !ok || f < 0 || f > 100 {
+				return fmt.Errorf("shape: x and y are 0–100 (%% of the frame)")
+			}
+		}
+	}
+	return nil
+}
+
+// mirror of CardStyle in Markup/looks.ts
+var markupStyleNums = map[string][2]float64{"bw": {0, 8}, "fo": {0, 1}, "gw": {0, 30}, "inset": {0, 30}, "r": {0, 40}, "po": {0, 1}}
+var markupStyleCols = map[string]bool{"bc": true, "fill": true, "glow": true, "ic": true, "pc": true}
+var markupStyleEnums = map[string]map[string]bool{
+	"bs":  {"solid": true, "dashed": true, "dotted": true, "double": true},
+	"pat": {"none": true, "stripes": true, "dots": true, "grid": true, "check": true, "cross": true, "bars": true},
+	"fx":  {"none": true, "gray": true, "blur": true, "dim": true, "sepia": true},
+}
+
+func markupStyle(v any) error {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return fmt.Errorf("style: object expected")
+	}
+	if len(m) != len(markupStyleNums)+len(markupStyleCols)+len(markupStyleEnums) {
+		return fmt.Errorf("style: every field, nothing else")
+	}
+	for k, x := range m {
+		switch {
+		case markupStyleCols[k]:
+			if s, _ := x.(string); s != "game" && !reCol.MatchString(s) {
+				return fmt.Errorf("style: %s is #rrggbb or game", k)
+			}
+		case markupStyleEnums[k] != nil:
+			if s, _ := x.(string); !markupStyleEnums[k][s] {
+				return fmt.Errorf("style: bad %s", k)
+			}
+		default:
+			r, ok := markupStyleNums[k]
+			f, ok2 := mkNum(x)
+			if !ok || !ok2 || f < r[0] || f > r[1] {
+				return fmt.Errorf("style: %s out of range", k)
+			}
 		}
 	}
 	return nil

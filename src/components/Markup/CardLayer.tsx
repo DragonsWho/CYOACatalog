@@ -14,7 +14,8 @@ import CheckIcon from '@mui/icons-material/Check';
 import { useGameLab } from '../GameLab/flags';
 import { CardView, MkCard, MkRule, pickText, priceText, ruleLine, viewCard } from './model';
 import { dropTake, takeCard } from './play';
-import { mkUi, useMk } from './store';
+import { cardLook, mkUi, useMk } from './store';
+import { CardStyle, styleCss } from './looks';
 import { GroupIcon, RuleIcon, hasRuleIcon } from './ui';
 
 const HOLD_MS = 480;
@@ -36,6 +37,12 @@ export default function CardLayer({ page }: { page: number }) {
   const pointing = !!ui.point;
   const floats = gl('ptsFloat');
   const swap = gl('grpSwap');
+  const looks = gl('cardStyles');
+  const shapes = gl('cardShapes');
+  const pickLook = looks ? cardLook(prefs, mk.gstyle, 'pick') : null;
+  const offLook = looks ? cardLook(prefs, mk.gstyle, 'off') : null;
+  const pickCss = pickLook ? styleCss(pickLook, mk.look) : null;
+  const offCss = offLook ? styleCss(offLook, mk.look) : null;
   // byTrust: until people have checked this game's markup (every shared edit looked at), rules never dim
   const rulesLook = prefs.byTrust && prefs.rules === 'dim' && !mk.checked ? 'badge' : prefs.rules;
 
@@ -117,6 +124,12 @@ export default function CardLayer({ page }: { page: number }) {
     return at ? [{ g, at }] : [];
   });
   const open = ui.grp?.cards;
+  // play: a group with a limit shows how much of it is used, at its heading (grpLeft)
+  const left = markup || pointing || !gl('grpLeft') ? [] : mk.groups.flatMap((g) => {
+    const max = mk.ctx.max.get(g.id) ?? g.max;
+    if (g.gone || max <= 0 || !g.b || g.page !== page) return [];
+    return [{ g, n: mk.ctx.inGroup.get(g.id) ?? 0, max }];
+  });
 
   return (
     <div data-mk-layer={page} className={`mk-layer mk-f-${prefs.frames}${markup ? ' mk-markup' : ''}${pointing ? ' mk-pointing' : ''}`} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3, ['--mk' as string]: mk.look }}>
@@ -132,9 +145,15 @@ export default function CardLayer({ page }: { page: number }) {
           width: `${((c.b[2] - c.b[0]) / p.w) * 100}%`, height: `${((c.b[3] - c.b[1]) / p.h) * 100}%`,
         };
         const cls = ['mk-c'];
+        let wear: CardStyle | null = null; // the look this card wears now (picked / does not fit), lab cardStyles
         if (markup) cls.push(c.gone ? 'mk-gone' : c.from === 'mine' ? 'mk-mine' : c.edited.length ? 'mk-edited' : 'mk-auto');
+        else if (t && pickCss) { cls.push('mk-pk'); Object.assign(st, pickCss); wear = pickLook; }
         else if (t) cls.push(`mk-p-${prefs.picked}`);
+        else if (prefs.unmet === 'lock' && !pointing && stuck(v) && offCss) { cls.push('mk-off', 'mk-off2'); Object.assign(st, offCss); wear = offLook; }
         else if (prefs.unmet === 'lock' && !pointing && stuck(v)) cls.push('mk-off');
+        // a polygon card (cardShapes): only the inside takes taps and wears the look; the line is drawn by the svg
+        const poly = shapes && c.sh && c.sh.length >= 3 ? c.sh : null;
+        if (poly && !markup) { st.clipPath = `polygon(${poly.map(([x, y]) => `${x}% ${y}%`).join(',')})`; cls.push('mk-shp'); }
         else if (rulesLook === 'dim' && v.state !== 'ok') cls.push('mk-dim');
         if (sel) cls.push('mk-sel');
         if (markup && gs.length) { cls.push('mk-ing'); (st as Record<string, string>)['--g'] = gs[0].col; }
@@ -153,6 +172,12 @@ export default function CardLayer({ page }: { page: number }) {
             onClick={(e) => onClick(e, c)} onContextMenu={(e) => onMenu(e, c)}
           >
             {ui.flash?.id === c.id && <span key={ui.flash.n} className="mk-flash" />}
+            {poly && (
+              <svg className="mk-poly" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+                <polygon points={poly.map(([x, y]) => `${x},${y}`).join(' ')}
+                  style={wear && wear.bw > 0 ? { stroke: wear.bc === 'game' ? mk.look : wear.bc, strokeWidth: wear.bw * 2, strokeDasharray: wear.bs === 'dashed' ? '8 5' : wear.bs === 'dotted' ? '2 4' : undefined } : undefined} />
+              </svg>
+            )}
             {badge && (
               <span className={`mk-badge mk-b-${t ? (lim?.over ? 'clash' : 'ok') : v.state}`} title={[...v.why, ...lims.map((x) => `${x.g.n || 'Group'}: ${pickText(x.g, x.max)}`), ...c.rules.map(line)].join('\n')}>
                 {lim && <><GroupIcon max={lim.max} />{lim.max > 1 && <b>{lim.taken}/{lim.max}</b>}</>}
@@ -166,7 +191,7 @@ export default function CardLayer({ page }: { page: number }) {
                 <button type="button" aria-label="One more" disabled={full || (prefs.unmet === 'lock' && stuck(v))} onClick={(e) => { e.stopPropagation(); take(c, v, e.clientX, e.clientY); }}><AddIcon /></button>
               </Stepper>
             )}
-            {!markup && t && !many && prefs.picked === 'check' && <span className="mk-check"><CheckIcon /></span>}
+            {!markup && t && !many && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
             {markup && (
               <span className="mk-head">
                 <b>{c.n || 'unnamed'}</b>
@@ -180,6 +205,13 @@ export default function CardLayer({ page }: { page: number }) {
           </div>
         );
       })}
+      {left.map(({ g, n, max }) => (
+        <span key={g.id} className={`mk-left${n > max ? ' mk-left-over' : n >= max ? ' mk-left-full' : ''}`}
+          title={`${g.n || 'Group'}: ${n} of ${max} taken`}
+          style={{ left: `${(Math.min(g.b![2], p.w * 0.86) / p.w) * 100}%`, top: `${(((g.b![1] + g.b![3]) / 2) / p.h) * 100}%` }}>
+          {n === max ? <CheckIcon /> : <GroupIcon max={max} size={12} />}<b>{n}/{max}</b>
+        </span>
+      ))}
       {chips.map(({ g, at }) => (
         <button
           key={g.id} type="button" data-mk-group={g.id} className={`mk-g${at.up ? ' mk-g-up' : ''}${ui.grp?.id === g.id ? ' mk-g-on' : ''}`}

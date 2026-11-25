@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Container, Typography, Paper, CircularProgress } from '@mui/material';
 import { Announcement, announcementsCollectionPublic } from '../../pocketbase/pocketbase';
+import { linkify } from './linkify';
 
 export default function AnnouncementsLog() {
   const [items, setItems] = useState<Announcement[] | null>(null);
@@ -69,7 +70,7 @@ export default function AnnouncementsLog() {
             </Typography>
             {a.body && (
               <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap' }}>
-                {a.body}
+                {linkify(a.body)}
               </Typography>
             )}
           </Paper>

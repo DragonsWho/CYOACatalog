@@ -1,28 +1,14 @@
 // Dismissible homepage strip for the newest `announcements` record; dismissal stores its id in
 // localStorage until a newer one is posted.
 
-import { ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Box, IconButton, Typography, Link as MuiLink } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { Link as RouterLink } from 'react-router-dom';
 import { Announcement, announcementsCollectionPublic } from '../../pocketbase/pocketbase';
+import { linkify } from './linkify';
 
 const DISMISSED_KEY = 'dismissed_announcement_id';
-
-// Bare http(s) URLs in the body become links (same-site ones stay in this tab).
-const URL_RE = /(https?:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?])/g;
-function linkify(text: string): ReactNode[] {
-  return text.split(URL_RE).map((part, i) => {
-    if (i % 2 === 0) return part;
-    const own = /^https?:\/\/(www\.)?cyoa\.cafe(\/|$)/i.test(part);
-    return (
-      <MuiLink key={i} href={part} underline="hover" sx={{ wordBreak: 'break-all' }}
-        {...(own ? {} : { target: '_blank', rel: 'noopener noreferrer nofollow' })}>
-        {part}
-      </MuiLink>
-    );
-  });
-}
 
 // Go inlines the newest announcement into the catalog HTML (main.go buildCatalogScriptTag) so the
 // banner is there on first paint instead of pushing the grid down when a request returns.
@@ -50,6 +36,7 @@ export default function AnnouncementBanner() {
         if (!mounted) return;
         setAnnouncement(latest && localStorage.getItem(DISMISSED_KEY) !== latest.id ? latest : null);
       } catch {
+        /* offline: keep the inlined one */
       }
     })();
     return () => {
@@ -58,6 +45,9 @@ export default function AnnouncementBanner() {
   }, []);
 
   if (!announcement) return null;
+
+  // a long post reads as a column of left-aligned lines; a one-liner stays centred
+  const long = !!announcement.body && (announcement.body.length > 160 || announcement.body.includes('\n'));
 
   const handleDismiss = () => {
     localStorage.setItem(DISMISSED_KEY, announcement.id);
@@ -95,9 +85,12 @@ export default function AnnouncementBanner() {
 
       <Typography
         variant="body2"
-        sx={{ mt: 0.5, textAlign: 'center', color: 'text.primary', whiteSpace: 'pre-line' }}
+        // capped line length: on a wide screen a long post otherwise runs edge to edge
+        sx={{ mt: 0.5, mx: 'auto', maxWidth: '80ch', textAlign: long ? 'left' : 'center', color: 'text.primary', whiteSpace: 'pre-line' }}
       >
-        {announcement.body ? <>{linkify(announcement.body)}{'\n'}</> : ''}
+        {announcement.body ? linkify(announcement.body) : ''}
+      </Typography>
+      <Typography variant="body2" sx={{ mt: long ? 1 : 0, textAlign: 'center' }}>
         <MuiLink component={RouterLink} to="/log" underline="hover" sx={{ whiteSpace: 'nowrap' }}>
           See all updates
         </MuiLink>

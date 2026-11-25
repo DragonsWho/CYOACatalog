@@ -7,12 +7,16 @@ import { useGameLab, useInGameLab } from './flags';
 import type { Game } from '../../pocketbase/pocketbase';
 
 const lsKeyLang = (id: string) => `gl.lang.${id}`;
+// "Text" mode is the reader's habit (they read through a browser translator), not one game's: kept for all games
+const LS_PLAIN = 'gl.plainText';
+const readPlain = () => { try { return localStorage.getItem(LS_PLAIN) === '1'; } catch { return false; } };
 
 export interface BundleView {
   manifest: BundleManifest;
   lang: string | null;   // the overlay's language; null = the original
   text: boolean;         // the invisible text layer (find / select / copy)
   peek: boolean;         // hover over a translated block shows the original under it
+  plain: boolean;        // "Text" mode: the page's own text drawn visibly (select / copy / browser translation)
 }
 
 export interface LabReading {
@@ -21,6 +25,8 @@ export interface LabReading {
   dims: [number, number][] | null;    // exact page sizes from the bundle
   lang: string | null; setLang: (l: string | null) => void;
   shown: boolean; setShown: (v: boolean) => void;   // translation on screen, or the original for a moment
+  hasText: boolean;                                  // the bundle has a text layer (some page was read)
+  plain: boolean; setPlain: (v: boolean) => void;    // "Text" mode (only without a translation)
   fast: boolean; setFast: (v: boolean) => void;     // bundle pages vs the original files
   suggestLang: string | null;                        // autoLang: the browser's language is among the translations
   dismissSuggest: () => void;
@@ -34,6 +40,7 @@ export function useLabBundle(game: Game | null | undefined): LabReading {
   const [shown, setShown] = useState(true);
   const [fast, setFast] = useState(true);
   const [dismissed, setDismissed] = useState(false);
+  const [plainRaw, setPlainRaw] = useState(readPlain);
   const id = game?.id;
   const n = game?.cyoa_pages?.length ?? 0;
 
@@ -51,8 +58,14 @@ export function useLabBundle(game: Game | null | undefined): LabReading {
     return () => { off = true; };
   }, [inLab, id, n]);
 
+  const setPlain = (v: boolean) => {
+    setPlainRaw(v);
+    try { if (v) localStorage.setItem(LS_PLAIN, '1'); else localStorage.removeItem(LS_PLAIN); } catch { /* private mode */ }
+  };
+
   const setLang = (l: string | null) => {
     setLangRaw(l);
+    if (l) setPlain(false);
     setShown(true);
     try { if (id) { if (l) localStorage.setItem(lsKeyLang(id), l); else localStorage.removeItem(lsKeyLang(id)); } } catch { /* private mode */ }
   };
@@ -61,7 +74,9 @@ export function useLabBundle(game: Game | null | undefined): LabReading {
   const overlayLang = on && gl('overlay') && shown ? lang : null;
   const text = gl('textLayer');
   const peek = gl('peek');
-  const view = useMemo<BundleView | null>(() => (on && manifest ? { manifest, lang: overlayLang, text, peek } : null), [on, manifest, overlayLang, text, peek]);
+  const hasText = !!manifest?.pages.some((p) => p.text);
+  const plain = on && hasText && plainRaw && !lang;
+  const view = useMemo<BundleView | null>(() => (on && manifest ? { manifest, lang: overlayLang, text, peek, plain } : null), [on, manifest, overlayLang, text, peek, plain]);
   const dims = useMemo<[number, number][] | null>(() => (on && manifest ? manifest.pages.map((p) => [p.w, p.h]) : null), [on, manifest]);
   const autoLang = gl('autoLang');
   const suggestLang = useMemo(() => {
@@ -69,5 +84,5 @@ export function useLabBundle(game: Game | null | undefined): LabReading {
     return guessLang(Object.keys(manifest.langs));
   }, [manifest, autoLang, lang, dismissed]);
 
-  return { manifest, view, dims, lang, setLang, shown, setShown, fast, setFast, suggestLang, dismissSuggest: () => setDismissed(true) };
+  return { manifest, view, dims, lang, setLang, shown, setShown, hasText, plain, setPlain, fast, setFast, suggestLang, dismissSuggest: () => setDismissed(true) };
 }

@@ -180,7 +180,7 @@ export default function GameContent({
   // bundle pages: without the text layer (and no translation on) the page gets no text file → no SVG text at all
   const bPages = useMemo<BundlePage[] | null>(() => {
     if (!bundle) return null;
-    const keepText = bundle.text || !!bundle.lang;
+    const keepText = bundle.text || bundle.plain || !!bundle.lang;
     return bundle.manifest.pages.map((p) => (keepText ? p : { ...p, text: undefined }));
   }, [bundle]);
   const svMode: SvMode = viewMode === ImageViewMode.ORIGINAL_SIZE ? 'orig' : fill ? 'wide' : 'fit';
@@ -838,7 +838,7 @@ export default function GameContent({
                   <StaticPage
                     bundleKey={bundle.manifest.key} page={bPages[index]} idx={index} mode={svMode}
                     sizes={svMode === 'orig' ? `${bPages[index].w}px` : svMode === 'wide' ? '100vw' : `min(100vw, ${bPages[index].w}px)`}
-                    lang={bundle.lang} trFile={bundle.lang ? bundle.manifest.langs[bundle.lang]?.files[index] ?? null : null}
+                    lang={bundle.lang} plain={bundle.plain} srcLang={bundle.manifest.srcLang} trFile={bundle.lang ? bundle.manifest.langs[bundle.lang]?.files[index] ?? null : null}
                     patchFor={noPatch} patchVersion={0} peek={bundle.peek} editing={false}
                     selectedPara={null} onSelectPara={noop} onDraft={noop}
                     notes={[]} notesVisible={false} activeNote={null} onNoteClick={noop} drawingNote={false} onNoteRect={noop} highlight={null}

@@ -179,6 +179,38 @@ function layoutFree(
   return [];
 }
 
+// "Text" reading mode: the game's own OCR text as real HTML over the page (readable, selectable, and
+// translatable by the browser). One block per paragraph, wrapping inside its box: a browser translation
+// replaces whole paragraphs and may run longer than the box (it grows downward).
+export interface PlainPara {
+  key: string;
+  b: Box;
+  text: string;
+  f: number;   // font px (original page scale)
+  lh: number;  // line pitch px
+  bg: string;
+  fg: string;
+  align: 'left' | 'center';
+}
+
+export function layoutPlain(text: PageText): PlainPara[] {
+  const out: PlainPara[] = [];
+  for (const p of text.paras) {
+    const t = p.src.trim();
+    if (!t || p.conf < MIN_CONF || !p.lb.length) continue;
+    const lh = median(p.lb.map((b) => b[3] - b[1]));
+    const n = p.lb.length;
+    const pitch = n > 1 ? (p.lb[n - 1][1] - p.lb[0][1]) / (n - 1) : lh;
+    // shrink when our font runs wider than the original lettering (the lines' total width)
+    const cap = p.lb.reduce((s, b) => s + (b[2] - b[0]), 0);
+    let f = lh * 0.82;
+    const need = unitWidth(t.replace(/\n/g, ' ')) * f;
+    if (need > cap * 0.96) f = Math.max(f * 0.6, (f * cap * 0.96) / need);
+    out.push({ key: String(p.id), b: p.b, text: t, f, lh: Math.max(pitch, f * 1.08), bg: p.bg, fg: p.fg, align: alignOf(p.lb) });
+  }
+  return out;
+}
+
 export function layoutPage(
   pageIdx: number,
   pageW: number,

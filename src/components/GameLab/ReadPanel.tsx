@@ -6,6 +6,7 @@ import { Alert, Button, Chip, IconButton, Paper, Stack, ToggleButton, ToggleButt
 import TranslateIcon from '@mui/icons-material/Translate';
 import DownloadIcon from '@mui/icons-material/Download';
 import VisibilityIcon from '@mui/icons-material/Visibility';
+import TextFieldsIcon from '@mui/icons-material/TextFields';
 import { LANG_NAMES, sortLangs } from '../StaticViewer/bundle';
 import { DownloadDialog } from '../StaticViewer/StaticViewer';
 import { setChatPref, useChatPrefs } from '../Chat/chatPrefs';
@@ -30,12 +31,22 @@ function Controls({ r, dense }: { r: LabReading; dense?: boolean }) {
       <Stack direction={dense ? 'column' : 'row'} spacing={1} alignItems={dense ? 'stretch' : 'center'} useFlexGap flexWrap="wrap">
         <Stack direction="row" spacing={0.5} alignItems="center" useFlexGap flexWrap="wrap">
           <TranslateIcon fontSize="small" sx={{ opacity: 0.7, mr: 0.25 }} />
-          {[null, ...langs].map((l) => (
-            <Chip key={l ?? 'orig'} size="small" clickable disabled={!r.fast && !!l} data-lang={l ?? 'orig'}
-              label={l ? langName(l) : `Original${m.srcLang ? ` (${m.srcLang})` : ''}`}
-              color={(r.lang ?? null) === l ? 'primary' : 'default'} variant={(r.lang ?? null) === l ? 'filled' : 'outlined'}
-              onClick={() => r.setLang(l)} />
-          ))}
+          {[null, ...langs].map((l) => {
+            const on = (r.lang ?? null) === l && !(l === null && r.plain);
+            return (
+              <Chip key={l ?? 'orig'} size="small" clickable disabled={!r.fast && !!l} data-lang={l ?? 'orig'}
+                label={l ? langName(l) : `Original${m.srcLang ? ` (${m.srcLang})` : ''}`}
+                color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                onClick={() => { r.setLang(l); r.setPlain(false); }} />
+            );
+          })}
+          {r.hasText && (
+            <Tooltip title="Show the game's text as plain text over the pages: select it, copy it, or let your browser translate the page">
+              <Chip size="small" clickable disabled={!r.fast} data-lang="text" icon={<TextFieldsIcon />} label="Text"
+                color={r.plain ? 'primary' : 'default'} variant={r.plain ? 'filled' : 'outlined'}
+                onClick={() => { if (r.plain) r.setPlain(false); else { r.setLang(null); r.setPlain(true); } }} />
+            </Tooltip>
+          )}
           {meta && !meta.reviewed && <Chip size="small" variant="outlined" color="warning" label="machine translation" />}
         </Stack>
         {r.lang && r.fast && (

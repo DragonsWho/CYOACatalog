@@ -9,7 +9,7 @@ import { Box as MuiBox } from '@mui/material';
 import {
   BundlePage, fetchBundleJson, fileUrl, OverlayPatch, PageText, PageTr,
 } from './bundle';
-import { layoutPage, OVERLAY_FONT, OverlayPara } from './overlay';
+import { layoutPage, layoutPlain, OVERLAY_FONT, OverlayPara } from './overlay';
 import { useLazyTile, useNear } from './useLazyTile';
 import type { PageNote } from './notes';
 
@@ -61,6 +61,9 @@ interface Props {
   mode: ViewMode;
   sizes: string;
   lang: string | null; // null = original
+  // "Text" mode (no translation on): the page's own text drawn as real HTML, above the cards
+  plain?: boolean;
+  srcLang?: string;
   trFile: string | null;
   patchFor: (key: string) => OverlayPatch | undefined;
   patchVersion: number; // bump → relayout
@@ -89,7 +92,7 @@ function pct(v: number, total: number) {
 
 function StaticPage(props: Props) {
   const {
-    bundleKey, page, idx, mode, sizes, lang, trFile, patchFor, patchVersion, peek, editing, onPick,
+    bundleKey, page, idx, mode, sizes, lang, plain = false, srcLang, trFile, patchFor, patchVersion, peek, editing, onPick,
     selectedPara, onSelectPara, onDraft, notes, notesVisible, activeNote, onNoteClick, drawingNote,
     onNoteRect, highlight, pageRef, layer: Layer,
   } = props;
@@ -121,6 +124,8 @@ function StaticPage(props: Props) {
     // patchVersion stands in for patchFor identity changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, tr, lang, trFile, idx, page.w, page.h, patchVersion]);
+
+  const plainParas = useMemo(() => (plain && !lang && text ? layoutPlain(text) : null), [plain, lang, text]);
 
   // ---- editor drag / resize ----
   const drag = useRef<{
@@ -199,7 +204,7 @@ function StaticPage(props: Props) {
         <Tile key={i} bundleKey={bundleKey} page={page} tileIdx={i} eager={idx === 0 && i === 0} sizes={sizes} />
       ))}
 
-      {near && text && (
+      {near && text && !plainParas && (
         <svg
           viewBox={`0 0 ${page.w} ${page.h}`}
           preserveAspectRatio="none"
@@ -269,6 +274,28 @@ function StaticPage(props: Props) {
               </div>
             ),
           )}
+        </div>
+      )}
+
+      {near && plainParas && (
+        // above the card layer (z 3): a tap on the text selects it; the card still takes taps off its text
+        <div lang={srcLang || 'en'} translate="yes" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 4 }}>
+          {plainParas.map((p) => (
+            <div
+              key={p.key}
+              style={{
+                position: 'absolute',
+                left: pct(p.b[0], page.w), top: pct(p.b[1], page.h),
+                width: pct(p.b[2] - p.b[0], page.w), minHeight: pct(p.b[3] - p.b[1], page.h),
+                background: p.bg, color: p.fg, fontFamily: OVERLAY_FONT,
+                fontSize: `${(p.f / page.w) * 100}cqw`, lineHeight: `${(p.lh / page.w) * 100}cqw`,
+                textAlign: p.align, whiteSpace: 'pre-line', overflowWrap: 'anywhere',
+                pointerEvents: 'auto', userSelect: 'text', cursor: 'text', boxSizing: 'border-box',
+              }}
+            >
+              {p.text}
+            </div>
+          ))}
         </div>
       )}
 

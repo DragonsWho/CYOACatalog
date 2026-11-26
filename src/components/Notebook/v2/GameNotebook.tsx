@@ -12,6 +12,7 @@ import { nbWatch } from './sync';
 import { Pos, activeRun, derive, placeOfLine, useNb2 } from './store';
 import type { NbShare } from './ShareUi';
 import type { NbNav } from './GoTo';
+import { gameFind } from './findText';
 import { useHeadHide } from './lab/headHide';
 import { useGameLab } from '../../GameLab/flags';
 import { glowOf, pinLook } from './pins';
@@ -120,8 +121,8 @@ export default function GameNotebook({ game, pagesGame, wide, exact, view, onVie
     const base = `/api/files/${pagesGame.collectionId || 'games'}/${pagesGame.id}`;
     const prev = pagesGame.cyoa_pages_preview ?? [];
     const full = prev.length === files.length;
-    return { pages: files.map((f, i) => ({ thumb: full && prev[i] ? `${base}/${prev[i]}` : cfImage(`${base}/${f}`, { width: 240, quality: 60 }) })), chapters };
-  }, [pagesGame.collectionId, pagesGame.id, pagesGame.cyoa_pages_preview, files, chapters]);
+    return { pages: files.map((f, i) => ({ thumb: full && prev[i] ? `${base}/${prev[i]}` : cfImage(`${base}/${f}`, { width: 240, quality: 60 }) })), chapters, find: gameFind(manifest) };
+  }, [pagesGame.collectionId, pagesGame.id, pagesGame.cyoa_pages_preview, files, chapters, manifest]);
 
   // the open build's picks on the bar (lab barPicks)
   const nbData = useNb2();

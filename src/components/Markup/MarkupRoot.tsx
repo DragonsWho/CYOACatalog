@@ -105,6 +105,8 @@ const CSS = `
 .mk-left svg{font-size:13px}
 .mk-left.mk-left-full{color:#111;background:var(--mk,#81c784);border-color:transparent}
 .mk-left.mk-left-over{color:#fff;background:#ef5350;border-color:transparent}
+.mk-top{display:none}
+[data-sv-plain] .mk-top{display:block}
 .mk-flash{position:absolute;inset:0;border-radius:6px;border:3px solid #ffb300;animation:mkFlash 1.8s ease-out forwards;pointer-events:none}
 @keyframes mkFlash{0%{opacity:1}70%{opacity:1}100%{opacity:0}}
 `;

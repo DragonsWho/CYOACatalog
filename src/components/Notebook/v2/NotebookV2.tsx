@@ -43,7 +43,6 @@ import ZoomOutMap from '@mui/icons-material/ZoomOutMap';
 import ContentPaste from '@mui/icons-material/ContentPaste';
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
 import StyleOutlined from '@mui/icons-material/StyleOutlined';
-import Search from '@mui/icons-material/Search';
 import Checklist from '@mui/icons-material/Checklist';
 import CheckBox from '@mui/icons-material/CheckBox';
 import CheckBoxOutlineBlank from '@mui/icons-material/CheckBoxOutlineBlank';
@@ -695,7 +694,7 @@ function Panel({
   const fit = lab('sheetFit') && !w;
   const glP = useGameLab();
   const md = glP('mdLine'); // notes are half of the build now: always shown, in the copy and the post
-  const bt = glP('buildTools') && receipt; // find in the build, select several (remove / into a section), fold a section
+  const bt = glP('buildTools') && receipt; // select several (remove / into a section), fold a section
   const pinsOn = glP('notePins');
   const pinColor = usePinLook(game.id).color;
   const pts = lab('pointsList') || !!w;
@@ -747,7 +746,7 @@ function Panel({
   const [runMenu, setRunMenu] = useState<HTMLElement | null>(null);
   const [runOpen, setRunOpen] = useState(false);
   const [sharing, setSharing] = useState<'post' | 'paste' | null>(null); // lab postBuild / loadBuild dialogs
-  const [goOpen, setGoOpen] = useState(false); // lab goTo
+  const [goOpen, setGoOpen] = useState<false | 'nav' | 'find'>(false); // lab goTo ('find': opened by Ctrl+F)
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
@@ -796,9 +795,7 @@ function Panel({
     .filter((g) => g.lines.length || g.sec);
   const hasLines = groups.some((g) => g.lines.length);
   const hasPost = groups.some((g) => g.lines.some((l) => !l.note)); // what "Copy as text" would have: notes never go there
-  // buildTools: find (label, comment, note text, section), select (remove / into a section), fold a section (per build)
-  const [findOn, setFindOn] = useState(false);
-  const [q, setQ] = useState('');
+  // buildTools: select several (remove / into a section), fold a section (per build)
   const [selOn, setSelOn] = useState(false);
   const [sel, setSel] = useState<ReadonlySet<string>>(() => new Set());
   const [moveEl, setMoveEl] = useState<HTMLElement | null>(null);
@@ -814,10 +811,8 @@ function Panel({
     setFolds(next);
     lsSet(`nb2.fold.${runId}`, JSON.stringify([...next]));
   };
-  const ql = bt && findOn ? q.trim().toLowerCase() : '';
-  const hit = (l: Line) => [l.label, l.memo, l.sec ?? '', l.adjust ? 'adjustments' : ''].some((t) => t.toLowerCase().includes(ql));
-  const shown = ql ? groups.map((g) => ({ ...g, lines: g.lines.filter(hit) })).filter((g) => g.lines.length) : groups;
-  const shut = (g: Group) => bt && !ql && !!g.title && folds.has(g.title.toLowerCase());
+  const shown = groups;
+  const shut = (g: Group) => bt && !!g.title && folds.has(g.title.toLowerCase());
   const all = shown.flatMap((g) => g.lines);
   const picked = all.filter((l) => sel.has(l.key));
   const movable = picked.filter((l) => !l.roll && !l.adjust);
@@ -861,22 +856,7 @@ function Panel({
       <ButtonBase onClick={endSel} aria-label="Done selecting" sx={{ ...headBtn(false), px: 0, width: 28 }}><Close sx={{ fontSize: 17 }} /></ButtonBase>
     </Stack>
   );
-  const closeFind = () => { setFindOn(false); setQ(''); };
-  const findRow = bt && findOn ? (
-    <Stack data-lab="buildTools" direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5, pl: 0.75, height: 32, borderRadius: '7px', border: `1px solid ${BTN_BD}`, bgcolor: 'rgba(255,255,255,.04)' }}>
-      <Search sx={{ fontSize: 17, color: 'text.secondary' }} />
-      <InputBase autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a card, a comment, a note" autoComplete="off"
-        inputProps={{ 'aria-label': 'Find in the build', enterKeyHint: 'search' }}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeFind(); } }} sx={{ flex: 1, fontSize: 14 }} />
-      {ql && <Typography sx={{ fontSize: 12, color: 'text.secondary', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{all.length}</Typography>}
-      <IconButton size="small" onClick={closeFind} aria-label="Close the search"><Close sx={{ fontSize: 16 }} /></IconButton>
-    </Stack>
-  ) : null;
   const toolBtns = bt ? (<>
-    <Tooltip title="Find in the build">
-      <ButtonBase data-lab="buildTools" onClick={() => { onBrowse(); if (findOn) closeFind(); else setFindOn(true); }} aria-pressed={findOn} aria-label="Find in the build"
-        sx={{ ...headBtn(findOn), px: 0, width: 28 }}><Search sx={{ fontSize: 17 }} /></ButtonBase>
-    </Tooltip>
     <Tooltip title="Select several: remove them, or put them into a section">
       <ButtonBase data-lab="buildTools" onClick={() => { onBrowse(); setRowOpen(null); setSelOn(true); }} aria-label="Select entries"
         sx={{ ...headBtn(false), px: 0, width: 28 }}><Checklist sx={{ fontSize: 17 }} /></ButtonBase>
@@ -959,8 +939,8 @@ function Panel({
             </Tooltip>
           )}
           {nav && lab('goTo') && (
-            <Tooltip title="Go to a page or chapter">
-              <IconButton data-lab="goTo" size="small" onClick={() => { onBrowse(); setGoOpen(true); }} aria-label="Go to a page or chapter" sx={{ color: 'text.secondary', flexShrink: 0 }}>
+            <Tooltip title={nav.find ? 'Go to a page or chapter, find text in the game (Ctrl+F)' : 'Go to a page or chapter'}>
+              <IconButton data-lab="goTo" size="small" onClick={() => { onBrowse(); setGoOpen('nav'); }} aria-label={nav.find ? 'Go to, or find in the game' : 'Go to a page or chapter'} sx={{ color: 'text.secondary', flexShrink: 0 }}>
                 <AutoStoriesOutlined fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -1109,7 +1089,6 @@ function Panel({
             {toolBtns}
           </Stack>
           )}
-          {findRow}
           </Box>
         )}
         {head && view === 'journal' && (
@@ -1144,9 +1123,6 @@ function Panel({
             </ButtonBase>
           ))
         )}
-        {ql && view === 'build' && !all.length && (
-          <Typography sx={{ px: 0.5, py: 1, fontSize: 13.5, color: 'text.secondary' }}>Nothing matches “{q.trim()}”</Typography>
-        )}
         {view === 'build' && !empty && !hasLines && noteCount > 0 && !showNotes && (
           <ButtonBase data-lab="buildNotes" onClick={() => { onBrowse(); setNbPrefs({ hideNotes: false }); }}
             sx={{ display: 'block', width: '100%', textAlign: 'left', px: 0.5, py: 1, borderRadius: 1, fontSize: 13.5, color: 'text.secondary' }}>
@@ -1156,7 +1132,20 @@ function Panel({
         {(head || receipt) && view === 'build' && hasLines && <Box sx={{ height: 6 }} />}
       </Box>
   );
-  const goEl = goOpen && nav ? <GoToDialog nav={nav} current={getPos()?.page ?? null} onJump={(p) => { onClose?.(); onJump(p); }} onClose={() => setGoOpen(false)} /> : null;
+  const goEl = goOpen && nav ? <GoToDialog nav={nav} current={getPos()?.page ?? null} findFirst={goOpen === 'find'} onJump={(p, box) => { onClose?.(); onJump(p, box ? { box } : undefined); }} onClose={() => setGoOpen(false)} /> : null;
+  // Ctrl+F: the browser's find sees only the pages near the screen – the first press opens "Find in the game",
+  // a second one (the dialog open) is the browser's again
+  const findKeys = !!nav?.find && lab('goTo');
+  useEffect(() => {
+    if (!findKeys) return undefined;
+    const h = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f' || goOpen) return;
+      e.preventDefault();
+      setGoOpen('find');
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [findKeys, goOpen]);
   const shareEl = sharing === 'post' && st ? <PostDialog st={st} rolls={showRolls} notes={showNotes} share={share} onClose={() => setSharing(null)} toast={toast} />
     : sharing === 'paste' ? <PasteDialog game={game.id} gameTitle={game.title} onClose={() => setSharing(null)} toast={toast} /> : null;
   const lineMenuEl = (
@@ -1570,7 +1559,7 @@ function Empty2({ curs, journal, pts, notes, md, onTry }: { curs: Cur[]; journal
     [`[Telepathy] 20${u}`, `a card, spend 20${u} – tapping it in the game writes this for you`],
     [`[Lazy] +5${u}`, `a card that gives 5${u}`],
     ['[Human]', 'a free card'],
-    ['Ask about the **dog** later', 'anything else is a note (markdown works) – a dot marks it on the page'],
+    ['Pet the **dog**', 'any other text is a note (markdown), with a dot on the page'],
   ] : [
     [`Telepathy 20${u}`, `spend 20${u} – no sign means spend`],
     [`Lazy +5${u}`, `get 5${u}`],
@@ -1582,9 +1571,10 @@ function Empty2({ curs, journal, pts, notes, md, onTry }: { curs: Cur[]; journal
     <Box data-lab="sheetFit" sx={{ px: 0.5, py: 1 }}>
       <Typography sx={{ fontWeight: 700, fontSize: 14.5, mb: 0.5, px: 0.5 }}>{md ? 'Tap cards in the game, write anything here' : 'Write what you take – one line each'}</Typography>
       {ex.map(([t, dsc]) => (
-        <ButtonBase key={t} onClick={() => onTry(t)} sx={{ display: 'flex', width: '100%', justifyContent: 'flex-start', alignItems: 'center', gap: 1.25, py: 0.5, px: 0.5, borderRadius: 1, textAlign: 'left', '@media (hover: hover)': { '&:hover': { bgcolor: BTN_BG } } }}>
-          <Box component="code" sx={{ fontFamily: 'ui-monospace, monospace', fontSize: 13.5, color: FG, bgcolor: BTN_BG, border: `1px solid ${BTN_BD}`, borderRadius: '6px', px: 0.75, py: '2px', whiteSpace: 'nowrap', flexShrink: 0 }}>{t}</Box>
-          <Typography sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.3 }}>{dsc}</Typography>
+        // a narrow sheet: the explanation goes under the example, not into a thin column beside it
+        <ButtonBase key={t} onClick={() => onTry(t)} sx={{ display: 'flex', flexWrap: 'wrap', width: '100%', justifyContent: 'flex-start', alignItems: 'center', columnGap: 1.25, rowGap: 0.25, py: 0.5, px: 0.5, borderRadius: 1, textAlign: 'left', '@media (hover: hover)': { '&:hover': { bgcolor: BTN_BG } } }}>
+          <Box component="code" sx={{ fontFamily: 'ui-monospace, monospace', fontSize: 13.5, color: FG, bgcolor: BTN_BG, border: `1px solid ${BTN_BD}`, borderRadius: '6px', px: 0.75, py: '2px', whiteSpace: 'nowrap', flexShrink: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t}</Box>
+          <Typography sx={{ flex: '1 1 160px', minWidth: 0, fontSize: 13, color: 'text.secondary', lineHeight: 1.3 }}>{dsc}</Typography>
         </ButtonBase>
       ))}
       <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.75, px: 0.5 }}>

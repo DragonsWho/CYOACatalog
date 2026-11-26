@@ -187,6 +187,7 @@ function StaticPage(props: Props) {
         pageRef?.(el);
       }}
       data-page={idx}
+      data-sv-plain={plainParas ? '' : undefined} // Text mode: the card layer draws the picked cards over the text (Markup)
       sx={{
         position: 'relative',
         width: mode === 'orig' ? `${page.w}px` : mode === 'wide' ? '100%' : `min(100%, ${page.w}px)`,

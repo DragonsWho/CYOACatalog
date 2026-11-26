@@ -131,7 +131,12 @@ export default function CardLayer({ page }: { page: number }) {
     return [{ g, n: mk.ctx.inGroup.get(g.id) ?? 0, max }];
   });
 
+  // Text mode (StaticPage data-sv-plain): the recognised text covers the page above this layer, so the picked
+  // cards' look is drawn once more over it – no taps there, the text stays selectable and the cards tappable
+  const top: ReactNode[] = [];
+
   return (
+    <>
     <div data-mk-layer={page} className={`mk-layer mk-f-${prefs.frames}${markup ? ' mk-markup' : ''}${pointing ? ' mk-pointing' : ''}`} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3, ['--mk' as string]: mk.look }}>
       {cards.map((c) => {
         if (c.gone && !markup) return null;
@@ -165,6 +170,13 @@ export default function CardLayer({ page }: { page: number }) {
         const badge = !markup && !pointing && rulesLook !== 'off' && (kinds.length > 0 || !!lim);
         const many = c.takes !== 1;
         const full = !!t && c.takes > 0 && t.times >= c.takes;
+        if (!markup && !pointing && (t || sel)) {
+          top.push(
+            <div key={c.id} className={cls.join(' ')} style={{ ...st, pointerEvents: 'none', cursor: 'default' }}>
+              {t && !many && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
+            </div>,
+          );
+        }
         return (
           <div
             key={c.id} data-mk-card={c.id} className={cls.join(' ')} style={st}
@@ -222,6 +234,10 @@ export default function CardLayer({ page }: { page: number }) {
         </button>
       ))}
     </div>
+    {top.length > 0 && (
+      <div className="mk-layer mk-top" aria-hidden style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 5, ['--mk' as string]: mk.look }}>{top}</div>
+    )}
+    </>
   );
 }
 

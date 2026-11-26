@@ -67,6 +67,8 @@ const NotebookLab = lazy(() => import('./components/Notebook/NotebookLab'));
 const NotebookLab2 = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/NotebookLab2')) : null;
 // Game page lab (notebook + static viewer v2 bundle + card suggestions): dev server only.
 const GameLab = import.meta.env.DEV ? lazy(() => import('./components/GameLab/GameLab')) : null;
+// Note dot glow tuning (sliders): dev server only.
+const DotLab = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/DotLab')) : null;
 // Release date backfill preview (catalog by release date over local data): dev server only.
 const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/ReleaseDate/ReleaseLab')) : null;
 const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup (old /markup-lab): the crowd's card edits
@@ -647,6 +649,7 @@ export default function App() {
                 {NotebookLab2 && <Route path="/notebook-lab2" element={<NotebookLab2 />} />}
                 {GameLab && <Route path="/game-lab" element={<GameLab filterMode={filterMode} />} />}
                 {GameLab && <Route path="/game-lab/:id" element={<GameLab filterMode={filterMode} />} />}
+                {DotLab && <Route path="/dot-lab" element={<DotLab />} />}
                 <Route path="/markup" element={<MarkupDesk />} />
                 <Route path="/markup-lab" element={<MarkupDesk />} />
                 {/* Translation desk for invited proofreaders (tr_desk.go). */}

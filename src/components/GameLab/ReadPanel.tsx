@@ -58,10 +58,7 @@ function Controls({ r, dense }: { r: LabReading; dense?: boolean }) {
             </Button>
           </Tooltip>
         )}
-        <ToggleButtonGroup size="small" exclusive value={r.fast ? 'fast' : 'files'} onChange={(_, v) => v && r.setFast(v === 'fast')}>
-          <Tooltip title="Pages cut for fast reading (lossless copies, only what is near the screen loads)"><ToggleButton value="fast" sx={{ textTransform: 'none', px: 1.25 }}>Fast pages</ToggleButton></Tooltip>
-          <Tooltip title="The original files as uploaded (no translation)"><ToggleButton value="files" sx={{ textTransform: 'none', px: 1.25 }}>Original files</ToggleButton></Tooltip>
-        </ToggleButtonGroup>
+        {/* no "Fast pages / Original files" switch (author 26.11): the fast pages are lossless, the originals are under Download */}
         <Button size="small" color="inherit" startIcon={<DownloadIcon />} onClick={() => setDl(true)} sx={{ textTransform: 'none' }}>Download</Button>
       </Stack>
       <DownloadDialog open={dl} onClose={() => setDl(false)} manifest={m} />

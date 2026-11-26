@@ -6,7 +6,7 @@
 
 import { useCallback, useContext, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import NotebookV2, { GameView, NbGame, ViewCtl } from './NotebookV2';
+import NotebookV2, { GameView, JumpOpts, NbGame, ViewCtl } from './NotebookV2';
 import { nbSiteStart } from './site';
 import { nbWatch } from './sync';
 import { Pos, activeRun, derive, placeOfLine, useNb2 } from './store';
@@ -14,6 +14,9 @@ import type { NbShare } from './ShareUi';
 import type { NbNav } from './GoTo';
 import { useHeadHide } from './lab/headHide';
 import { useGameLab } from '../../GameLab/flags';
+import { glowOf, pinLook } from './pins';
+import { WINK } from './auraCfg';
+import { mkState } from '../../Markup/store';
 import ChapterBar, { BarChapter, BarMark, BarPart } from '../../CyoaPage/ChapterBar';
 import { postComment } from '../../CyoaPage/Comments/commentsApi';
 import { announceBuildPosted } from '../../../utils/cheat';
@@ -51,11 +54,12 @@ export default function GameNotebook({ game, pagesGame, wide, exact, view, onVie
     const ps = pageBoxes();
     for (let i = 0; i < ps.length; i++) {
       const r = ps[i].getBoundingClientRect();
-      if (r.top <= line && r.bottom >= line) return { page: i, y: Math.round(((line - r.top) / r.height) * 1000) / 1000 };
+      // x: the middle of the screen across the page (a zoomed page – the part in sight); a note's dot appears there
+      if (r.top <= line && r.bottom >= line) return { page: i, y: Math.round(((line - r.top) / r.height) * 1000) / 1000, x: Math.round(Math.min(0.97, Math.max(0.03, (window.innerWidth / 2 - r.left) / r.width)) * 1000) / 1000 };
     }
     return null;
   }, []);
-  const onJump = useCallback((p: Pos) => {
+  const onJump = useCallback((p: Pos, o?: JumpOpts) => {
     const el = pageBoxes()[p.page];
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -64,13 +68,36 @@ export default function GameNotebook({ game, pagesGame, wide, exact, view, onVie
     const by = r.top + p.y * r.height - (p.y === 0 ? head + 8 : window.innerHeight * MID);
     // far: at once – a smooth ride past many pages would load them on the way
     (scroller ?? window).scrollBy({ top: by, behavior: Math.abs(by) > window.innerHeight * 2 ? 'instant' as ScrollBehavior : 'smooth' });
-    // the spot, for a moment
+    // the spot, for a moment (a note's dot shows it itself)
+    if (o?.dot) return;
+    // a card: its frame winks like a dot (WINK) – two waves spreading off the frame, the second fainter and smaller
+    if (o?.box) {
+      const look = pinLook(game.id);
+      const gc = glowOf(look, mkState().look);
+      const rgba = (a: number) => `${gc}${Math.round(Math.min(1, a) * 255).toString(16).padStart(2, '0')}`;
+      const [x0, y0, x1, y1] = o.box;
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const reach = Math.round(14 * look.ping.reach / 2.8); // px the wave spreads, after the dots' wave size
+      const wave = (alpha: number, px: number, delay: number) => {
+        const f = document.createElement('div');
+        f.style.cssText = `position:absolute;left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%;border:${look.ping.width || 2}px solid ${rgba(alpha)};border-radius:6px;pointer-events:none;z-index:5;opacity:0`;
+        el.append(f);
+        const a = f.animate(reduce ? [{ opacity: 1 }, { opacity: 0 }] : [
+          { opacity: 1, boxShadow: `0 0 0 0 ${rgba(alpha * 0.8)}, inset 0 0 0 0 ${rgba(alpha * look.ping.fill)}` },
+          { opacity: 0, boxShadow: `0 0 0 ${px}px ${rgba(0)}, inset 0 0 0 0 ${rgba(0)}` },
+        ], { duration: look.ping.time * 1000, easing: 'ease-out', delay: delay * 1000 });
+        a.onfinish = () => f.remove();
+      };
+      wave(look.ping.alpha, reach, WINK.lead);
+      wave(look.ping.alpha * WINK.echoAlpha, Math.round(reach * WINK.echoReach), WINK.lead + look.ping.time * WINK.echoAt);
+      return;
+    }
     const mark = document.createElement('div');
     mark.style.cssText = `position:absolute;left:0;right:0;top:calc(${p.y * 100}% - 40px);height:80px;border:3px solid #ffa726;border-radius:8px;pointer-events:none;z-index:2;transition:opacity .6s ease 1s`;
     el.append(mark);
     requestAnimationFrame(() => requestAnimationFrame(() => { mark.style.opacity = '0'; }));
     window.setTimeout(() => mark.remove(), 1800);
-  }, [scroller]);
+  }, [scroller, game.id]);
 
   const viewCtl = useMemo<ViewCtl>(() => ({ mode: view, onMode: (v) => onView(v === view && v !== 'fit' ? 'fit' : v) }), [view, onView]);
 

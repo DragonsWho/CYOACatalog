@@ -50,6 +50,10 @@ import { usePageDims } from '../../utils/pageDims';
 const GameNotebook = lazy(() => import('../Notebook/v2/GameNotebook'));
 // game lab only: the marked cards of a static game (tap → notebook, crowd fixes)
 const CardLayer = lazy(() => import('../Markup/CardLayer')); // loaded only when the cards are on (lab / beta testers)
+// game lab notePins: the build's notes as dots on the pages, over the cards (or alone on a game without them)
+const NotePins = lazy(() => import('../Notebook/v2/NotePins'));
+const CardsAndPins = ({ page }: { page: number }) => <><CardLayer page={page} /><NotePins page={page} /></>;
+const PinsOnly = ({ page }: { page: number }) => <NotePins page={page} />;
 const MarkupRoot = lazy(() => import('../Markup/MarkupRoot'));
 const NO_FLAGS: ReadonlySet<NbFlag> = new Set();
 
@@ -893,7 +897,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
           bundle={reading.view}
           ownZoom={ownOn}
           canvasRef={canvasRef}
-          cardLayer={cardsOn ? CardLayer : null}
+          cardLayer={inLab && gl('notePins') && nbOn ? (cardsOn ? CardsAndPins : PinsOnly) : cardsOn ? CardLayer : null}
         />
       </Box>
 

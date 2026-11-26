@@ -265,3 +265,73 @@ export function rollDice(f: string): { parts: number[]; mod: number; total: numb
   const parts = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
   return { parts, mod, total: parts.reduce((a, b) => a + b, 0) + mod };
 }
+
+// ---------------------------------------------------------------- mdLine (game lab): a card is in brackets, the rest is text
+//
+//   [Telepathy] 20p for the lore          a card: its name in brackets, then prices, then a comment
+//   [Human]                               a free card
+//   [Level 2 Magic] x3 10p                the brackets end the name – numbers in it stay in it
+//   anything else                         the player's text (markdown), pinned where it was written – lines too
+//   ## Perks · d20 · +20p · =12p          exact commands stay commands
+//
+// "[x]" alone is not markdown (no link after it), so Reddit / Discord show the card as it is. Not a card: a link
+// "[text](url)" and a task box "[ ] / [x]". A card's comment may run on over the next lines.
+export const CARD_OPEN = '[';
+const NOTE_MAX = 4000;
+const cleanText = (s: string) => s.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+$/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+export function isCardLine(raw: string): boolean {
+  const t = raw.trimStart();
+  return t.startsWith(CARD_OPEN) && !/^\[[ xX]?\]/.test(t) && !/^\[[^\]\n]*\]\(/.test(t);
+}
+// "[Name] rest" → name + rest; an unclosed "[Name 20p" (still typing) → null name, the old guess
+function cardParts(first: string): { name: string | null; rest: string } {
+  const m = /^\[\s*([^\]\n]*?)\s*\](.*)$/.exec(first.trimStart());
+  return m ? { name: m[1], rest: m[2].trim() } : { name: null, rest: first.trimStart().slice(1) };
+}
+export function parseMd(raw: string, curs: Cur[], opts: ParseOpts = {}): Parsed {
+  const none: Issue[] = [];
+  const all = cleanText(raw);
+  if (!all) return { intent: { k: 'empty' }, issues: none };
+  const nl = all.indexOf('\n');
+  const first = nl < 0 ? all : all.slice(0, nl);
+  const more = nl < 0 ? '' : all.slice(nl + 1).trim();
+  if (isCardLine(first)) {
+    const { name, rest } = cardParts(first);
+    let p: Parsed;
+    if (name == null) {
+      if (!rest.trim()) return { intent: { k: 'empty' }, issues: none };
+      p = parseLine(rest, curs, { ...opts, long: true });
+    } else {
+      if (!name) return { intent: { k: 'note', text: all.slice(0, NOTE_MAX) }, issues: none }; // "[] …" – just text
+      // the prices after the brackets: parsed behind a stand-in name, so the real one is never guessed at
+      p = rest ? parseLine(`X ${rest}`, curs, { ...opts, long: true }) : { intent: { k: 'pick', label: name, costs: [], times: 1, memo: '' }, issues: none };
+      if (p.intent.k === 'pick') {
+        // no price after it: all of the rest is the comment of a free card
+        p = p.intent.label === 'X' || !rest ? { ...p, intent: { ...p.intent, label: name.slice(0, 80) } }
+          : { intent: { k: 'pick', label: name.slice(0, 80), costs: [], times: 1, memo: rest }, issues: none };
+      } else p = { intent: { k: 'pick', label: name.slice(0, 80), costs: [], times: 1, memo: rest }, issues: none };
+      // an issue points at a token of the typed line (the answer buttons put the unit there): "X" stood for the name's words
+      const nameToks = first.slice(0, first.indexOf(']') + 1).trim().split(/\s+/).length;
+      if (p.issues.length) p = { ...p, issues: p.issues.map((i) => ({ ...i, tok: i.tok - 1 + nameToks })) };
+    }
+    if (p.intent.k !== 'pick') return p;
+    const memo = [p.intent.memo.replace(/^!\s*/, ''), more].filter(Boolean).join('\n').slice(0, 2000);
+    return { intent: { ...p.intent, memo }, issues: p.issues };
+  }
+  if (first.startsWith('!')) return { intent: { k: 'note', text: all.replace(/^!\s*/, '').slice(0, NOTE_MAX) }, issues: none };
+  if (!more) {
+    const p = parseLine(first, curs, opts);
+    const it = p.intent;
+    // commands: a section, dice, a correction ("+20p", "=12p", "+5 mana" not known yet)
+    if (it.k === 'sec' || it.k === 'roll' || it.k === 'adj') return p;
+    if (it.k === 'pick' && !it.label && !it.memo && p.issues.length) return p;
+  }
+  return { intent: { k: 'note', text: all.slice(0, NOTE_MAX) }, issues: none };
+}
+export const cardName = (label: string) => `[${label.replace(/[[\]]/g, '')}]`;
+// what the line will read after Enter: a card in brackets, a note as typed
+export function renderMd(it: Intent, curs: Cur[]): string {
+  if (it.k === 'pick' && it.label) return [cardName(it.label), it.costs.length || it.times > 1 ? zoneText(it.costs, it.times, curs) : '', it.memo].filter(Boolean).join(' ');
+  if (it.k === 'note') return it.text;
+  return renderIntent(it, curs);
+}

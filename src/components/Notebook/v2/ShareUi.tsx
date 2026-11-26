@@ -19,6 +19,7 @@ import { NbSave, useNbSave } from './sync';
 import BuildPostCard from './BuildPostCard';
 import { FG, ORANGE, PANEL_BD } from './look';
 import { useNbLab } from './lab/flags';
+import { useGameLab } from '../../GameLab/flags';
 
 // what the page offers the notebook: posting on the game's comments, logging in, showing the comments
 export interface NbShare {
@@ -116,10 +117,11 @@ export function PostDialog({ st, rolls, notes: shown = true, share, onClose, toa
   // postNotes: the notes go along as the build shows them (the Notes button), an old calculator's build always –
   // its notes are all it has; the box takes them out of this one post
   const lab = useNbLab();
-  const hasNotes = lab('postNotes') && st.groups.some((g) => g.lines.some((l) => l.note));
+  const md = useGameLab()('mdLine'); // game lab: cards marked, notes quoted – the notes always go
+  const hasNotes = (md || lab('postNotes')) && st.groups.some((g) => g.lines.some((l) => l.note));
   const [notes, setNotes] = useState(shown || st.run.from === 'calc');
   const withNotes = hasNotes && notes;
-  const text = useMemo(() => postText({ ...st, run: { ...st.run, name: n } }, rolls, withNotes), [st, n, rolls, withNotes]);
+  const text = useMemo(() => postText({ ...st, run: { ...st.run, name: n } }, rolls, withNotes, md), [st, n, rolls, withNotes, md]);
   const body = encodePost(text, msg);
   const tooLong = body.length > POST_MAX;
   const post = async () => {

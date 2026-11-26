@@ -17,7 +17,7 @@
 // ```cyoa-notebook block; CommentBody renders the card from it. Hand-written builds from threads read the same way:
 // unknown units become currencies, a "Total:" line restores the starts.
 
-import { Cost, Cur, nameForUnit, parseLine, round2 } from './format';
+import { Cost, Cur, isCardLine, nameForUnit, parseLine, parseMd, round2 } from './format';
 import { addRun, buildBody, derive, NbData, NewEv, PALETTE, Pos, State } from './store';
 import { POST_FENCE, splitPost } from './postFence';
 
@@ -36,17 +36,22 @@ const PRICEY = /(^|\s)[+\-−=]?\d/;
 // ---------------------------------------------------------------- out
 
 // the post: the name, then the build with where each line was made ("[p.3 42%]", hidden by the card); notes if asked
-export function postText(st: State, rolls = false, notes = false): string {
-  return [st.run.name, ...buildBody(st, rolls, { tags: true, notes })].join('\n').replace(/```/g, "'''");
+export function postText(st: State, rolls = false, notes = false, md = false): string {
+  return [st.run.name, ...buildBody(st, rolls, { tags: true, notes, md })].join('\n').replace(/\n{3,}/g, '\n\n').replace(/```/g, "'''");
 }
 // for people (a copy for Reddit, "As text"): the same text without the place tags
-const TAG = /\s*\[p\.(\d{1,4})(?:\s+(\d{1,3})%)?\]\s*$/i;
+const TAG = /\s*\[p\.(\d{1,4})(?:\s+(\d{1,3})%)?(?:\s+x(\d{1,3}))?\]\s*$/i;
 export const stripTags = (text: string) => text.split('\n').map((l) => l.replace(TAG, '')).join('\n');
 export function encodePost(text: string, message = ''): string {
   const m = message.trim();
   return `\`\`\`${POST_FENCE}\n${text}\n\`\`\`${m ? `\n\n${m}` : ''}`;
 }
 // ---------------------------------------------------------------- in
+
+// mdLine: a text with "[Card]" lines is the marked format (cards in brackets, the rest the player's text). On by
+// default – also where no notebook is mounted (a comment card elsewhere); the lab's "as now" switches it off
+let mdRead = true;
+export const setMdRead = (on: boolean) => { mdRead = on; };
 
 export interface ParsedBuild { title: string; curs: Cur[]; evs: NewEv[]; takes: number }
 
@@ -83,6 +88,11 @@ export function parseBuildText(text: string, opts: { titled?: boolean; game?: st
   };
   const bal = new Map<string, number>();
   const evs: NewEv[] = [];
+  // mdLine: a text with "[Card]" lines – every other plain line is the player's text: a paragraph = one note, lines
+  // right under a card = the rest of its comment ("> " quotes from the first lab round read the same)
+  const md = mdRead && rows.some((r) => isCardLine(r));
+  let glue: { memo: (s: string) => void } | null = null; // the entry a "> " line right under it continues
+  let quote: { ev: { text: string } } | null = null;      // the note "> " lines are filling
   let totals: StartCur[] | null = null;
   let sec: string | null = null;
   let page: number | null = null;
@@ -90,11 +100,24 @@ export function parseBuildText(text: string, opts: { titled?: boolean; game?: st
 
   for (; i < rows.length; i++) {
     let line = rows[i];
-    if (!line || LINK.test(line)) continue;
+    if (!line) { glue = null; quote = null; continue; }
+    if (LINK.test(line)) continue;
     // "[p.3 42%]" at the end: where the line was made (a post carries it, a copy for people does not)
     let tag: Pos | null = null;
     const tm = TAG.exec(line);
-    if (tm && !line.startsWith('##')) { tag = { page: Math.max(0, Number(tm[1]) - 1), y: Math.min(100, Number(tm[2] ?? 0)) / 100 }; line = line.slice(0, tm.index).trim(); }
+    if (tm && !line.startsWith('##')) { tag = { page: Math.max(0, Number(tm[1]) - 1), y: Math.min(100, Number(tm[2] ?? 0)) / 100, ...(tm[3] ? { x: Math.min(100, Number(tm[3])) / 100 } : {}) }; line = line.slice(0, tm.index).trim(); }
+    if (md) {
+      const placeAt = (e: NewEv) => { if (tag) (e as { pos?: Pos }).pos = tag; };
+      const cmd = /^(##|start\s*:|total\s*:|adjustments\s)/i.test(line) || ROLL.test(line) || /^[+\-−=]\d[\d.,]*\s*[a-z]*$/i.test(line);
+      if (!isCardLine(line) && !cmd) {
+        const txt = line.replace(/^>\s?/, '').replace(/^!\s*/, '');
+        if (glue) { glue.memo(txt); if (tag) evs.slice(-1).forEach(placeAt); continue; }
+        if (quote) { quote.ev.text = `${quote.ev.text}\n${txt}`.slice(0, 4000); if (tag) placeAt(quote.ev as unknown as NewEv); continue; }
+        const ev = { k: 'note' as const, text: txt, ...(sec ? { sec } : {}), ...(tag ? { pos: tag } : page != null ? { pos: { page, y: 0 } } : {}) };
+        evs.push(ev); quote = { ev }; continue;
+      }
+      quote = null; glue = null;
+    }
     const st = START.exec(line);
     if (st) { for (const c of curList(st[1])) if (!curs.some((x) => x.name.toLowerCase() === c.name.toLowerCase())) bal.set(addCur(c.name, c.v, c.short).id, c.v); continue; }
     const tot = TOTAL.exec(line);
@@ -112,7 +135,8 @@ export function parseBuildText(text: string, opts: { titled?: boolean; game?: st
     }
     const adj = ADJ.exec(line);
     const body = adj ? adj[1] : line;
-    let p = parseLine(body, curs, { long: true });
+    const parse = (b: string) => (md && isCardLine(b) ? parseMd(b, curs, { long: true }) : parseLine(b, curs, { long: true }));
+    let p = parse(body);
     // a unit nobody declared: a currency of its own (a hand-written build); "p" fitting two: the first
     for (let guard = 0; p.issues.length && guard < 4; guard++) {
       const is = p.issues[0];
@@ -123,7 +147,7 @@ export function parseBuildText(text: string, opts: { titled?: boolean; game?: st
         const c = curs.find((x) => x.id === is.choices[0]);
         if (c) c.short = [...c.short, is.unit.toLowerCase()];
       } else break;
-      p = parseLine(body, curs, { long: true });
+      p = parse(body);
     }
     const it = p.intent;
     const spend = (cs: Cost[]) => cs.forEach((c) => bal.set(c.cur, round2((bal.get(c.cur) ?? 0) + c.delta)));
@@ -149,9 +173,12 @@ export function parseBuildText(text: string, opts: { titled?: boolean; game?: st
     const at: Pos | null = tag ?? (onPage != null ? { page: onPage, y: 0 } : null);
     const n = Math.max(1, it.times);
     const per = it.costs.map((c) => ({ cur: c.cur, delta: round2(c.delta / n) }));
+    const mine: { memo?: string }[] = [];
     for (let k = 0; k < n; k++) {
-      evs.push({ k: 'pick', label: un ? '' : it.label, costs: per, src: 'import', ...(sec ? { sec } : {}), ...(it.memo ? { memo: it.memo } : {}), ...(at ? { pos: at } : {}) });
+      const ev = { k: 'pick' as const, label: un ? '' : it.label, costs: per, src: 'import' as const, ...(sec ? { sec } : {}), ...(it.memo ? { memo: it.memo } : {}), ...(at ? { pos: at } : {}) };
+      evs.push(ev); mine.push(ev);
     }
+    if (md) glue = { memo: (s) => mine.forEach((e) => { e.memo = e.memo ? `${e.memo}\n${s}` : s; }) };
     spend(it.costs);
     takes += n;
   }

@@ -11,11 +11,11 @@
 // sent by sync.ts; merging devices = the union of events by id (notebook.go), so nothing is ever lost.
 
 import { useSyncExternalStore } from 'react';
-import { Cost, Cur, fmt, priceText, renderPick, renderSection, rollDice, round2, zoneText } from './format';
+import { Cost, cardName, Cur, fmt, priceText, renderPick, renderSection, rollDice, round2, zoneText } from './format';
 
 export const PALETTE = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#ba68c8', '#fff176', '#4db6ac', '#ff8a65'];
 
-export interface Pos { page: number; y: number } // page index + fraction of its height
+export interface Pos { page: number; y: number; x?: number } // page index + fraction of its height (+ of its width: notePins)
 export interface CardRef { key: string; page: number; box?: [number, number, number, number] }
 
 interface Base { id: string; run: string; at: number; v: 2; x?: Record<string, unknown> }
@@ -28,7 +28,7 @@ export interface PickEv extends Base {
 export interface AdjEv extends Base { k: 'adj'; cur: string; delta: number; pos?: Pos }
 export interface RollEv extends Base { k: 'roll'; f: string; parts: number[]; mod: number; total: number; pos?: Pos }
 export interface NoteEv extends Base { k: 'note'; text: string; pos?: Pos; sec?: string } // sec: the line's section when written
-export interface EditEv extends Base { k: 'edit'; target: string; label?: string; costs?: Cost[]; memo?: string; sec?: string | null; text?: string } // text: a note's
+export interface EditEv extends Base { k: 'edit'; target: string; label?: string; costs?: Cost[]; memo?: string; sec?: string | null; text?: string; pos?: Pos } // text: a note's; pos: its dot moved (notePins)
 export interface DropEv extends Base { k: 'drop'; target: string }
 export type Ev = CurEv | SecEv | PickEv | AdjEv | RollEv | NoteEv | EditEv | DropEv;
 export type AnyEv = Ev | (Base & { k: string });
@@ -284,10 +284,10 @@ export function derive(d: Data, runId: string, opts: DeriveOpts = {}): State | n
   for (const e of evs) {
     if (e.k !== 'edit' || dropped.has(e.id)) continue;
     const n = notes.get(e.target);
-    if (n) { if (e.text != null) notes.set(n.id, { ...n, text: e.text }); continue; }
+    if (n) { notes.set(n.id, { ...n, ...(e.text != null ? { text: e.text } : {}), ...(e.pos ? { pos: e.pos } : {}) }); continue; }
     const p = picks.get(e.target);
     if (!p) continue;
-    picks.set(p.id, { ...p, ...(e.label != null ? { label: e.label } : {}), ...(e.costs ? { costs: e.costs } : {}), ...(e.memo != null ? { memo: e.memo } : {}), ...(e.sec !== undefined ? { sec: e.sec ?? undefined } : {}) });
+    picks.set(p.id, { ...p, ...(e.label != null ? { label: e.label } : {}), ...(e.costs ? { costs: e.costs } : {}), ...(e.memo != null ? { memo: e.memo } : {}), ...(e.sec !== undefined ? { sec: e.sec ?? undefined } : {}), ...(e.pos ? { pos: e.pos } : {}) });
   }
   const add = (c: Cost) => { const s = curs.get(c.cur); if (s) s.value = round2(s.value + c.delta); };
   const live: PickEv[] = [];
@@ -424,6 +424,13 @@ export function rollParts(r: { parts: number[]; mod: number }): string {
   return ` (${r.parts.join('+')})${r.mod ? ` ${r.mod > 0 ? '+' : '−'}${Math.abs(r.mod)}` : ''}`;
 }
 
+// mdLine: like markdown – a card in brackets; a note is a paragraph of its own (empty lines around it, its markdown as
+// typed); a comment's further lines follow its card with no empty line between (the loader glues them back)
+export function lineTextMd(l: Line, curs: Cur[]): string {
+  if (l.note) return l.label.replace(/\n{2,}/g, '\n'); // an empty line inside would split it in two on the way back
+  if (l.roll || l.unnamed || l.adjust) return lineText(l, curs);
+  return [cardName(l.label), l.costs.length || l.times > 1 ? zoneText(l.costs, l.times, curs) : '', l.memo.replace(/\n{2,}/g, '\n')].filter(Boolean).join(' ');
+}
 export function lineText(l: Line, curs: Cur[]): string {
   if (l.roll) return `🎲 ${l.label} = ${l.roll.total}${rollParts(l.roll)}`;
   if (l.note) return `! ${l.label}`;
@@ -511,6 +518,8 @@ export function editLine(run: string, l: Line, next: { label: string; costs: Cos
   push(run, ...evs);
 }
 export function editNote(run: string, id: string, text: string) { push(run, { k: 'edit', target: id, text }); }
+// notePins: a dot dragged to another place – every take of the line moves with it
+export function movePlace(run: string, ids: string[], pos: Pos) { push(run, ...ids.map((target) => ({ k: 'edit' as const, target, pos }))); }
 // returns the drop events' ids: dropping THEM brings the entries back (Undo)
 export function dropIds(run: string, ids: string[]): string[] { return push(run, ...ids.map((target) => ({ k: 'drop' as const, target }))).map((e) => e.id); }
 export function logRoll(run: string, f: string, pos?: Pos | null): RollEv | null {
@@ -526,14 +535,14 @@ export function restore(run: string, id: string) {
 
 // ---------------------------------------------------------------- text of the build (post) and back
 
-export function buildText(st: State, title: string, link: string, rolls = false, notes = false): string {
-  return [`${title} – ${st.run.name}`, ...(link ? [link] : []), ...buildBody(st, rolls, { notes })].join('\n');
+export function buildText(st: State, title: string, link: string, rolls = false, notes = false, md = false): string {
+  return [`${title} – ${st.run.name}`, ...(link ? [link] : []), ...buildBody(st, rolls, { notes, md })].join('\n').replace(/\n{3,}/g, '\n\n');
 }
 // the build without its header: "Start: …", the sections and their lines, "Total: …" (share.ts reads it back).
 // tags: each line ends with where it was made – "[p.3 42%]" (page, height on it) – for the notebook that loads it;
 // notes: the "!" lines too – part of the build since round 9 (the author's 04.11 "clean result" keeps out the
 // journal: fixes, undos, struck entries – not the notes); the post and the copy take them as the build shows them
-export function buildBody(st: State, rolls = false, o: { tags?: boolean; notes?: boolean } = {}): string[] {
+export function buildBody(st: State, rolls = false, o: { tags?: boolean; notes?: boolean; md?: boolean } = {}): string[] {
   const out: string[] = [];
   if (st.curs.length) out.push(`Start: ${st.curs.map((c) => `${c.name} ${fmt(c.start)}${c.short[0] ? ` (${c.short[0]})` : ''}`).join(' · ')}`);
   for (const g of st.groups) {
@@ -541,7 +550,11 @@ export function buildBody(st: State, rolls = false, o: { tags?: boolean; notes?:
     if (!ls.length) continue;
     out.push('');
     if (g.title) out.push(`## ${secTitle(g)}`);
-    for (const l of ls) out.push((l.adjust ? `Adjustments ${priceText(l.costs, st.curs)}` : lineText(l, st.curs)) + (o.tags ? posTag(l) : ''));
+    for (const l of ls) {
+      if (o.md && l.note && out[out.length - 1] !== '') out.push(''); // a note is its own paragraph
+      out.push((l.adjust ? `Adjustments ${priceText(l.costs, st.curs)}` : o.md ? lineTextMd(l, st.curs) : lineText(l, st.curs)) + (o.tags ? posTag(l) : ''));
+      if (o.md && l.note) out.push('');
+    }
   }
   if (st.curs.length) out.push('', `Total: ${st.curs.map((c) => `${c.name} ${fmt(c.value)}`).join(' · ')}`);
   return out;
@@ -552,7 +565,8 @@ export function placeOfLine(l: Line): Pos | null {
 }
 export function posTag(l: Line): string {
   const p = l.adjust ? null : placeOfLine(l);
-  return p ? ` [p.${p.page + 1} ${Math.max(0, Math.min(100, Math.round(p.y * 100)))}%]` : '';
+  const pc = (v: number) => Math.max(0, Math.min(100, Math.round(v * 100)));
+  return p ? ` [p.${p.page + 1} ${pc(p.y)}%${p.x != null ? ` x${pc(p.x)}` : ''}]` : '';
 }
 
 export { zoneText };

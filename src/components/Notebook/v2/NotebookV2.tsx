@@ -44,18 +44,24 @@ import ContentPaste from '@mui/icons-material/ContentPaste';
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
 import StyleOutlined from '@mui/icons-material/StyleOutlined';
 import { mkAsk, useMkSignal } from '../../Markup/ask';
+import { useMk } from '../../Markup/store';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import type { BundleManifest } from '../../StaticViewer/bundle';
 import {
-  Cost, Cur, Intent, Issue, MINUS, Parsed, autoShort, fmt, nameForUnit, parseLine, renderIntent, resolveUnit, rollDice, round2, sgn, unitOf,
+  Cost, Cur, cardName, Intent, Issue, MINUS, Parsed, autoShort, fmt, isCardLine, nameForUnit, parseLine, parseMd, renderIntent, renderMd, resolveUnit, rollDice, round2, sgn, unitOf,
 } from './format';
 import {
   CardRef, CurState, Group, Line, Pos, Run, State, activeRun, addCurrency, addPick, buildText, deleteRun, derive, dropIds, editLine, editNote, ensureRun, newRun,
   patchCurrency, push, restore, restoreRun, rollParts, runsOf, secStatus, setView, snapshot as snapshotData, switchRun, teachUnit, undoLast, useNb2,
 } from './store';
 import { FromLine, NbShare, PasteDialog, PostDialog, SaveIcon, runTag } from './ShareUi';
+import { setMdRead } from './share';
+import Md from './Md';
 import GoToDialog, { NbNav } from './GoTo';
 import { nbRegisterHost } from './bridge';
+import { GLOW_COLORS, PIN_AURAS, PIN_COLORS, PIN_SIZES, PinAura, flashPin, glowOf, onEditAsk, pinsOf, resetPinLook, setPinLook, takeEdit, usePinLook } from './pins';
+// dot: a note's dot will pulse there; box: a card's frame (page fractions x0 y0 x1 y1) pulses – no band across the page
+export interface JumpOpts { dot?: boolean; box?: [number, number, number, number] }
 import { Sugg, filterSugg, filterSuggScreen, normLabel, ocrSuggestions, screenSugg } from './suggest';
 import { useGameLab } from '../../GameLab/flags';
 import { useNbLab } from './lab/flags';
@@ -78,7 +84,7 @@ export interface NbProps {
   manifest: BundleManifest | null;
   wide: boolean;                       // PC column instead of the bar + sheet
   getPos: () => Pos | null;            // what is on screen now (static pages); null on interactive
-  onJump: (pos: Pos) => void;
+  onJump: (pos: Pos, o?: JumpOpts) => void;
   view?: ViewCtl;                      // lab gameZoom: the page's view modes, shown in the notebook's head on PC
   share?: NbShare;                     // posting to the game's comments, logging in (the page knows how)
   nav?: NbNav;                         // lab goTo: the game's pages (small pictures) and recognised chapters
@@ -153,6 +159,8 @@ function useSeries(run: () => string, getPos: () => Pos | null): Series {
 
 export default function NotebookV2({ game, manifest, wide, getPos, onJump, view, share, nav }: NbProps) {
   const lab = useNbLab();
+  const mdOn = useGameLab()('mdLine');
+  useEffect(() => { setMdRead(mdOn); return () => setMdRead(true); }, [mdOn]);
   const d = useNb2();
   const runId = activeRun(d, game.id);
   const memos = lab('takeMemos');
@@ -647,7 +655,7 @@ function Panel({
   series, found, fresh, onAdd, onFreshDone, openRow, onOpenRow, dice, onDice, mode, onMode, quick, onBrowse, onAdded, pcAll, onHideCalc, win, chips,
   zoom, onZoomInHead, share, nav,
 }: {
-  st: State | null; game: NbGame; ocr: Sugg[]; view: 'build' | 'journal'; getPos: () => Pos | null; onJump: (p: Pos) => void;
+  st: State | null; game: NbGame; ocr: Sugg[]; view: 'build' | 'journal'; getPos: () => Pos | null; onJump: (p: Pos, o?: JumpOpts) => void;
   run: () => string; toast: (s: string, undo?: () => void) => void; onClose?: () => void; onCur: (m: CurMode) => void;
   openCur: (c: CurState | null, focusStart?: boolean) => void; curPanel: ReactNode;
   runs: Run[]; onNewRun: () => void; onSwitchRun: (id: string) => void;
@@ -671,6 +679,10 @@ function Panel({
   const head = lab('sheetHead') || !!w;
   const receipt = lab('receipt') || !!w;
   const fit = lab('sheetFit') && !w;
+  const glP = useGameLab();
+  const md = glP('mdLine'); // notes are half of the build now: always shown, in the copy and the post
+  const pinsOn = glP('notePins');
+  const pinColor = usePinLook(game.id).color;
   const pts = lab('pointsList') || !!w;
   const sheetDice = lab('sheetDice') || !!w;
   // points + dice show while the keyboard is down; typing a build line gives their room to the build
@@ -692,6 +704,7 @@ function Panel({
   const fold = () => { setPeek(false); setNbPrefs({ foldPts: true }); };
   const tools = (w ? w.tier === 'L' || inPts : pcAll ? pts || sheetDice : ptsM ? inPts : (pts || sheetDice) && !(onClose && composing && kbInfo.kb)) && !folded;
   const [setOpen, setSetOpen] = useState(false);
+  const [dotsOpen, setDotsOpen] = useState(false); // notePins: the dots' look
   const [headEl, setHeadEl] = useState<HTMLDivElement | null>(null); // the head, measured (gameZoom)
   const zoomHere = !!zoom && head && !small;
   const zoomTight = useWidthStep(zoomHere ? headEl : null, ZOOM_HEAD_STEPS) < 1 && zoomHere;
@@ -708,6 +721,12 @@ function Panel({
   const recent = recentOn && order === 'recent';
   const blurAll = () => { const a = document.activeElement; if (a instanceof HTMLElement) a.blur(); };
   const [editing, setEditing] = useState<Line | null>(null);
+  // notePins: a dot's "Edit" – the line with that key into the input line (the sheet may be opening just now)
+  useEffect(() => {
+    const look = () => { const k = takeEdit(); if (!k) return; const l = st?.groups.flatMap((g) => g.lines).find((x) => x.key === k); if (l) setEditing(l); };
+    look();
+    return onEditAsk(look);
+  }, [st]);
   const [lineMenu, setLineMenu] = useState<{ el: HTMLElement; line: Line } | null>(null);
   const [rowOpen, setRowOpen] = useState<string | null>(null);
   const [runMenu, setRunMenu] = useState<HTMLElement | null>(null);
@@ -722,7 +741,7 @@ function Panel({
   const showRolls = lab('buildRolls');
   // buildNotes: the "!" notes are rows of the build, where they were written; the Notes button over the build hides them
   const notesOn = lab('buildNotes');
-  const showNotes = notesOn && !hideNotes;
+  const showNotes = notesOn && (md || !hideNotes);
   const noteCount = notesOn && st ? st.groups.reduce((k, g) => k + g.lines.filter((l) => l.note).length, 0) : 0;
   const headStep = useWidthStep(listEl, HEAD_STEPS);
   const crowded = recentOn && noteCount > 0; // all four in the build's head
@@ -737,9 +756,20 @@ function Panel({
   const copy = async () => {
     if (!st) return;
     // postNotes: the notes go along as they are shown (the Notes button) – the build as the player sees it
-    try { await navigator.clipboard.writeText(buildText(st, game.title, game.link, showRolls, lab('postNotes') && showNotes)); toast('Build copied as text'); } catch { toast('Copy failed'); }
+    try { await navigator.clipboard.writeText(buildText(st, game.title, game.link, showRolls, (md || lab('postNotes')) && showNotes, md)); toast('Build copied as text'); } catch { toast('Copy failed'); }
   };
   const placeOf = (l: Line): Pos | null => (l.card?.box ? { page: l.card.page, y: l.card.box[1] } : l.pos ?? (l.page != null ? { page: l.page, y: 0 } : null));
+  // notePins: a line with a dot – the game goes there and the dot pulses (not the band across the page)
+  const showLine = (l: Line) => {
+    const p = placeOf(l);
+    if (!p) return;
+    // a card: its frame pulses (its comment's dot sits on the frame anyway); a note: its dot
+    if (l.card?.box) { onJump(p, { box: l.card.box }); return; }
+    const dot = pinsOn && pinsOf(st).some((x) => x.key === l.key);
+    // (at once: the dot learns before it comes on screen, so its arrival waves give way; the waves wait for the ride)
+    if (dot) flashPin(l.key);
+    onJump(p, dot ? { dot: true } : undefined);
+  };
   const remove = (l: Line) => {
     if (!st) return;
     const ids = dropIds(st.run.id, l.ids);
@@ -757,8 +787,8 @@ function Panel({
       onToggle={() => { onBrowse(); setRowOpen((k) => (k === l.key ? null : l.key)); }}
       canJump={!!placeOf(l)}
       onEdit={() => { setEditing(l); setRowOpen(null); const p = placeOf(l); if (p && l.unnamed) onJump(p); }}
-      onJump={() => { const p = placeOf(l); if (p) onJump(p); }}
-      onRemove={() => { remove(l); setRowOpen(null); }} icons={icons} />
+      onJump={() => showLine(l)}
+      onRemove={() => { remove(l); setRowOpen(null); }} icons={icons} md={md} pinColor={pinsOn ? pinColor : undefined} />
   ) : (
     <ButtonBase key={l.key} onClick={(e) => { onBrowse(); setLineMenu({ el: e.currentTarget, line: l }); }} sx={{ display: 'flex', width: '100%', justifyContent: 'flex-start', textAlign: 'left', py: 0.5, px: 0.5, borderRadius: 1, bgcolor: editing?.key === l.key ? 'action.selected' : undefined }}>
       <LineView l={l} curs={curs} />
@@ -857,7 +887,8 @@ function Panel({
           )}
           {onClose && <IconButton size="small" onClick={onClose} aria-label="Close the notebook"><Close fontSize="small" /></IconButton>}
         </Stack>
-        {setOpen && <SettingsMenu up={menuUp} pc={pcAll} win={!!w} onHide={onHideCalc} onClose={() => setSetOpen(false)} />}
+        {setOpen && <SettingsMenu up={menuUp} pc={pcAll} win={!!w} onHide={onHideCalc} onClose={() => setSetOpen(false)} onDots={pinsOn ? () => setDotsOpen(true) : undefined} />}
+        {dotsOpen && <PinLookDialog game={game.id} onClose={() => setDotsOpen(false)} />}
         {runOpen && (
           <RunMenu up={menuUp} runs={runs} current={st?.run.id} onClose={() => setRunOpen(false)}
             onPick={(id) => { onSwitchRun(id); setRunOpen(false); }} onNew={() => { onNewRun(); setRunOpen(false); }}
@@ -945,6 +976,7 @@ function Panel({
         ...(curPanel || inPts || small ? { display: 'none' } : {}),
         ...(w?.fading ? { opacity: 0.3 } : {}),
       }}>
+        {glP('onceIntro') && view === 'build' && !empty && <OnceIntro />}
         {st?.run.from && view === 'build' && <FromLine key={st.run.id} run={st.run} calc={lab('oldImport')} loaded={lab('loadBuild')} />}
         {(recentOn || noteCount > 0) && view === 'build' && !empty && (
           <Stack data-lab={recentOn ? 'recentOrder' : undefined} direction="row" alignItems="center" spacing={0.5} useFlexGap sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: fit || w ? PANEL_BG : 'background.paper', pt: 0.5, pb: 0.25 }}>
@@ -953,7 +985,7 @@ function Panel({
             {recentOn && (['recent', 'game'] as const).map((o) => (
               <ButtonBase key={o} onClick={() => { onBrowse(); setOrder(o); }} aria-pressed={order === o} sx={headBtn(order === o)}>{o === 'recent' ? 'Newest last' : 'Game order'}</ButtonBase>
             ))}
-            {noteCount > 0 && (
+            {noteCount > 0 && !md && (
               <Tooltip title={showNotes ? 'Hide the notes' : 'Show the notes'}>
                 <ButtonBase data-lab="buildNotes" onClick={() => { onBrowse(); setNbPrefs({ hideNotes: showNotes }); }} aria-pressed={showNotes}
                   aria-label={`Notes (${noteCount}): ${showNotes ? 'shown – hide them' : 'hidden – show them'}`}
@@ -973,7 +1005,7 @@ function Panel({
           </Stack>
         )}
         {empty ? (
-          fit || w ? <Empty2 curs={curs} journal={view === 'journal'} pts={pts} notes={notesOn} onTry={(text) => setPrefill({ text, n: Date.now() })} /> : <Empty />
+          fit || w ? <Empty2 curs={curs} journal={view === 'journal'} pts={pts} notes={notesOn} md={md} onTry={(text) => setPrefill({ text, n: Date.now() })} /> : <Empty />
         ) : view === 'build' && recent ? (
           groups.flatMap((g) => g.lines).sort((a, b) => a.last - b.last)
             .map((l) => row(l, false, [l.sec, !l.unnamed && l.page != null ? `p.${l.page + 1}` : null].filter(Boolean).join(' · ')))
@@ -1011,7 +1043,7 @@ function Panel({
       <>{shareEl}{goEl}
       <Menu anchorEl={lineMenu?.el} open={!!lineMenu} onClose={() => setLineMenu(null)}>
         {lineMenu && !lineMenu.line.adjust && !lineMenu.line.roll && <MenuItem onClick={() => { setEditing(lineMenu.line); const p = placeOf(lineMenu.line); if (p && lineMenu.line.unnamed) onJump(p); setLineMenu(null); }}>{lineMenu.line.unnamed ? 'Name it' : 'Edit'}</MenuItem>}
-        {lineMenu && placeOf(lineMenu.line) && <MenuItem onClick={() => { onJump(placeOf(lineMenu.line)!); setLineMenu(null); }}>Show on the page</MenuItem>}
+        {lineMenu && placeOf(lineMenu.line) && <MenuItem onClick={() => { showLine(lineMenu.line); setLineMenu(null); }}>Show on the page</MenuItem>}
         {lineMenu && st && <MenuItem onClick={() => { dropIds(st.run.id, lineMenu.line.ids); setLineMenu(null); toast('Removed – Journal can restore it'); }} sx={{ color: 'error.main' }}>Remove{lineMenu.line.times > 1 ? ` (all ${lineMenu.line.times})` : ''}</MenuItem>}
       </Menu>
       </>
@@ -1117,7 +1149,7 @@ function RunMenu({ up, runs, current, onPick, onNew, journal, onJournal, onCopy,
 
 // calcMenu: the calculator's own settings, under ⚙ (an inline menu, like the build's)
 // win (pcWindow): one tap to stand the window along a whole edge, or back to the first window
-function SettingsMenu({ up, pc, win, onHide, onClose }: { up: boolean; pc: boolean; win?: boolean; onHide?: () => void; onClose: () => void }) {
+function SettingsMenu({ up, pc, win, onHide, onClose, onDots }: { up: boolean; pc: boolean; win?: boolean; onHide?: () => void; onClose: () => void; onDots?: () => void }) {
   const close = useRef(onClose);
   close.current = onClose;
   const prefs = useNbPrefs();
@@ -1179,6 +1211,12 @@ function SettingsMenu({ up, pc, win, onHide, onClose }: { up: boolean; pc: boole
           </ButtonBase>
         </Box>
       )}
+      {onDots && (
+        <ButtonBase data-lab="notePins" onClick={() => { onClose(); onDots(); }} sx={item}>
+          <StickyNote sx={{ fontSize: 18 }} />
+          <span>Note dots<Box component="span" sx={sub}>size and colour of the dots on the game</Box></span>
+        </ButtonBase>
+      )}
       {onHide && (
         <ButtonBase onClick={() => { onClose(); onHide(); }} sx={item}>
           <VisibilityOff sx={{ fontSize: 18 }} />
@@ -1186,6 +1224,61 @@ function SettingsMenu({ up, pc, win, onHide, onClose }: { up: boolean; pc: boole
         </ButtonBase>
       )}
     </Box>
+  );
+}
+
+// notePins: the dots' size and colour – the player's default for every game, or this game's own
+function PinLookDialog({ game, onClose }: { game: string; onClose: () => void }) {
+  const look = usePinLook(game);
+  const [here, setHere] = useState(look.own);
+  const set = (p: { size?: number; color?: string; aura?: PinAura; glow?: string }) => setPinLook(p, here ? game : null);
+  const gameLook = useMk().look;
+  const gameGlow = glowOf({ glow: 'game', color: '' }, gameLook);
+  const lbl = { fontSize: 12.5, color: 'text.secondary', mb: 0.75 } as const;
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle sx={{ pb: 1 }}>Note dots</DialogTitle>
+      <DialogContent>
+        <ButtonGroup size="small" fullWidth sx={{ mb: 2 }}>
+          <Button variant={!here ? 'contained' : 'outlined'} onClick={() => setHere(false)} sx={{ textTransform: 'none' }}>Every game</Button>
+          <Button variant={here ? 'contained' : 'outlined'} onClick={() => setHere(true)} sx={{ textTransform: 'none' }}>Only this game</Button>
+        </ButtonGroup>
+        <Typography sx={lbl}>Size</Typography>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
+          {PIN_SIZES.map((z) => (
+            <ButtonBase key={z} onClick={() => set({ size: z })} aria-label={`Size ${z}`} sx={{ width: 48, height: 48, borderRadius: 2, border: '1px solid', borderColor: look.size === z ? '#fff' : 'divider' }}>
+              <Box sx={{ width: z, height: z, borderRadius: '50%', bgcolor: look.color, border: '2px solid rgba(0,0,0,.55)' }} />
+            </ButtonBase>
+          ))}
+        </Stack>
+        <Typography sx={lbl}>Colour</Typography>
+        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+          {PIN_COLORS.map((c) => (
+            <ButtonBase key={c} onClick={() => set({ color: c })} aria-label={`Colour ${c}`} sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: c, border: '3px solid', borderColor: look.color === c ? '#fff' : 'transparent', boxShadow: '0 0 0 1px rgba(0,0,0,.5)' }} />
+          ))}
+        </Stack>
+        <Typography sx={{ ...lbl, mt: 2 }}>Glow colour</Typography>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+          {GLOW_COLORS.map((c) => (
+            <Tooltip key={c} title={c === 'game' ? "Like this game's cards – picked for contrast on its pages" : ''}>
+              <ButtonBase onClick={() => set({ glow: c })} aria-label={c === 'game' ? "Glow like this game's cards" : `Glow ${c}`} sx={{
+                height: 36, minWidth: 36, px: c === 'game' ? 1.25 : 0, borderRadius: 99, gap: 0.75, fontSize: 13, color: FG,
+                bgcolor: c === 'game' ? 'transparent' : c, border: '3px solid', borderColor: look.glow === c ? '#fff' : c === 'game' ? 'divider' : 'transparent',
+              }}>{c === 'game' && <><Box component="span" sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: gameGlow, boxShadow: `0 0 8px ${gameGlow}` }} />Game's cards</>}</ButtonBase>
+            </Tooltip>
+          ))}
+        </Stack>
+        <Typography sx={{ ...lbl, mt: 2 }}>Glow <span style={{ opacity: 0.6 }}>(lab: try them on the page)</span></Typography>
+        <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
+          {PIN_AURAS.map((a) => (
+            <Button key={a.id} size="small" variant={look.aura === a.id ? 'contained' : 'outlined'} color="inherit" onClick={() => set({ aura: a.id })} sx={{ textTransform: 'none', minWidth: 0 }}>{a.name}</Button>
+          ))}
+        </Stack>
+        {import.meta.env.DEV && <Button size="small" href="/dot-lab" target="_blank" sx={{ mt: 1, textTransform: 'none', px: 0 }}>Fine-tune the Aura (dev: /dot-lab) →</Button>}
+        {here && look.own && <Button size="small" onClick={() => { resetPinLook(game); setHere(false); }} sx={{ mt: 2, textTransform: 'none' }}>Use my default here</Button>}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Done</Button></DialogActions>
+    </Dialog>
   );
 }
 
@@ -1315,12 +1408,32 @@ d20                ← dice`}</Box>
   );
 }
 
+// game lab onceIntro: once per browser (not per game) – the three things to know, instead of a tour
+function OnceIntro() {
+  const [seen, setSeen] = useState(() => lsGet('nb2.intro') === '1');
+  if (seen) return null;
+  const li = { fontSize: 13, lineHeight: 1.4, color: 'rgba(255,255,255,.85)' } as const;
+  return (
+    <Box data-lab="onceIntro" sx={{ mt: 0.75, mb: 1, p: 1.25, borderRadius: '10px', bgcolor: 'rgba(79,195,247,.08)', border: '1px solid rgba(79,195,247,.35)' }}>
+      <Typography sx={li}>• <b>Tap a card</b> in the game – it is written here with its price.</Typography>
+      <Typography sx={li}>• <b>Type anything</b> – it is a note, pinned where you are reading. Drag its dot on the page to move it.</Typography>
+      <Typography sx={li}>• Tap a line here to change a price or remove it. A card by hand: <code>[Name] 20p</code></Typography>
+      <Button size="small" onClick={() => { lsSet('nb2.intro', '1'); setSeen(true); }} sx={{ mt: 0.5, textTransform: 'none', px: 0 }}>Got it</Button>
+    </Box>
+  );
+}
+
 // sheetFit: the empty sheet teaches by example; a tap puts the example into the line
-function Empty2({ curs, journal, pts, notes, onTry }: { curs: Cur[]; journal: boolean; pts: boolean; notes?: boolean; onTry: (text: string) => void }) {
+function Empty2({ curs, journal, pts, notes, md, onTry }: { curs: Cur[]; journal: boolean; pts: boolean; notes?: boolean; md?: boolean; onTry: (text: string) => void }) {
   const postN = useNbLab()('postNotes'); // the notes go with the post and the copy
   if (journal) return <Typography sx={{ p: 1.5, fontSize: 13.5, color: 'text.secondary' }}>Nothing yet. Every entry, fix and undo will be listed here.</Typography>;
   const u = curs[0]?.short[0] ?? 'p';
-  const ex: [string, string][] = [
+  const ex: [string, string][] = md ? [
+    [`[Telepathy] 20${u}`, `a card, spend 20${u} – tapping it in the game writes this for you`],
+    [`[Lazy] +5${u}`, `a card that gives 5${u}`],
+    ['[Human]', 'a free card'],
+    ['Ask about the **dog** later', 'anything else is a note (markdown works) – a dot marks it on the page'],
+  ] : [
     [`Telepathy 20${u}`, `spend 20${u} – no sign means spend`],
     [`Lazy +5${u}`, `get 5${u}`],
     ['Human', 'a free pick'],
@@ -1329,7 +1442,7 @@ function Empty2({ curs, journal, pts, notes, onTry }: { curs: Cur[]; journal: bo
   ];
   return (
     <Box data-lab="sheetFit" sx={{ px: 0.5, py: 1 }}>
-      <Typography sx={{ fontWeight: 700, fontSize: 14.5, mb: 0.5, px: 0.5 }}>Write what you take – one line each</Typography>
+      <Typography sx={{ fontWeight: 700, fontSize: 14.5, mb: 0.5, px: 0.5 }}>{md ? 'Tap cards in the game, write anything here' : 'Write what you take – one line each'}</Typography>
       {ex.map(([t, dsc]) => (
         <ButtonBase key={t} onClick={() => onTry(t)} sx={{ display: 'flex', width: '100%', justifyContent: 'flex-start', alignItems: 'center', gap: 1.25, py: 0.5, px: 0.5, borderRadius: 1, textAlign: 'left', '@media (hover: hover)': { '&:hover': { bgcolor: BTN_BG } } }}>
           <Box component="code" sx={{ fontFamily: 'ui-monospace, monospace', fontSize: 13.5, color: FG, bgcolor: BTN_BG, border: `1px solid ${BTN_BD}`, borderRadius: '6px', px: 0.75, py: '2px', whiteSpace: 'nowrap', flexShrink: 0 }}>{t}</Box>
@@ -1439,8 +1552,10 @@ function LineView({ l, curs }: { l: Line; curs: Cur[] }) {
 }
 
 // receipt: name left, price right, comment under the name; a tap opens the row's actions under it
-function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, onEdit, onJump, onRemove, icons }: {
+function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, onEdit, onJump, onRemove, icons, md, pinColor }: {
   l: Line; curs: Cur[]; pageGroup: boolean; where?: string; open: boolean; onToggle: () => void; canJump: boolean; onEdit: () => void; onJump: () => void; onRemove: () => void;
+  md?: boolean;      // game lab mdLine: a note is whole, as typed (its lines too); a comment keeps its lines
+  pinColor?: string; // game lab notePins: the dot's colour – a note's mark here, a comment's mark by the card name
   icons?: boolean;   // pcPanel: ✎ and the blue eye always at hand (a mouse has room); the tap still opens Remove
 }) {
   const canEdit = !l.adjust && !l.roll;
@@ -1451,7 +1566,9 @@ function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, o
   const clamp = lab('rowClamp');
   // takeMemos: a ×N line's comments (derive joins them with " · ", as the post has them) – here one line each
   const memos = lab('takeMemos') && l.times > 1 ? l.memo.split(' · ').filter(Boolean) : l.memo ? [l.memo] : [];
-  const two = clamp && !open ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } as const : {};
+  const two = clamp && !open && !md ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } as const : {};
+  const lines = {}; // (mdLine: the markdown keeps the lines itself – pre-wrap would add its newlines between blocks)
+  const dot = (c: string, mt: string) => <Box component="span" aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c, border: '1.5px solid rgba(0,0,0,.5)', flexShrink: 0, mt }} />;
   const wrap = clamp ? { overflowWrap: 'anywhere' } as const : { wordBreak: 'break-word' } as const;
   return (
     <Box data-lab={l.roll ? 'receipt buildRolls' : l.note ? 'receipt buildNotes' : 'receipt'} sx={{ borderRadius: 1, bgcolor: open ? 'rgba(255,255,255,.05)' : undefined }}>
@@ -1460,9 +1577,9 @@ function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, o
         {l.note ? (
           // buildNotes: the player's own text, no price; the sheet of paper says "not a pick"
           <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
-            <StickyNote sx={{ fontSize: 16, color: 'text.secondary', mt: '2px', flexShrink: 0 }} />
+            {pinColor ? dot(pinColor, '5px') : <StickyNote sx={{ fontSize: 16, color: 'text.secondary', mt: '2px', flexShrink: 0 }} />}
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography sx={{ fontSize: 14.5, lineHeight: 1.35, color: FG, overflowWrap: 'anywhere', ...two }}>{l.label}</Typography>
+              <Typography component="div" sx={{ fontSize: 14.5, lineHeight: 1.35, color: md ? 'rgba(255,255,255,.82)' : FG, overflowWrap: 'anywhere', ...two, ...lines }}>{md ? <Md text={l.label} /> : l.label}</Typography>
               {where && <Typography sx={{ fontSize: 11.5, color: 'text.disabled', lineHeight: 1.3 }}>{where}</Typography>}
             </Box>
           </Box>
@@ -1483,8 +1600,8 @@ function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, o
             {l.times > 1 && <b style={{ opacity: 0.8 }}> ×{l.times}</b>}
           </Typography>
           {memos.map((m, i) => (
-            <Typography key={i} data-lab={memos.length > 1 ? 'takeMemos' : undefined} sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.3, ...wrap, ...two }}>
-              {memos.length > 1 && <span style={{ opacity: 0.6 }}>• </span>}{m}
+            <Typography key={i} component="div" data-lab={memos.length > 1 ? 'takeMemos' : undefined} sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.3, ...wrap, ...two, ...lines, ...(md ? { display: 'flex', alignItems: 'baseline' } : {}) }}>
+              {memos.length > 1 && <span style={{ opacity: 0.6 }}>• </span>}{pinColor && i === 0 && <Box component="span" sx={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', bgcolor: pinColor, mr: 0.6, verticalAlign: '1px', flexShrink: 0 }} />}{md ? <Box sx={{ minWidth: 0, flex: 1 }}><Md text={m} /></Box> : m}
             </Typography>
           ))}
           {where && <Typography sx={{ fontSize: 11.5, color: 'text.disabled', lineHeight: 1.3 }}>{where}</Typography>}
@@ -1558,6 +1675,9 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   const gl = useGameLab();
   const scr = gl('screenSugg');   // game lab: names of the cards on screen now, before typing; on-screen matches first
   const tabHint = gl('tabHint');  // game lab: the first suggestion says "Tab" on a PC
+  // game lab mdLine: a card is "_Name_ 20p", everything else is a note pinned here; noteMulti: line breaks stay
+  const md = gl('mdLine');
+  const multi = gl('noteMulti');
   const area = lab('noAutofill');
   // longText: a long entry is said once – in the field; the preview above is one line, a comment only "+ comment"
   const long = lab('longText');
@@ -1586,7 +1706,8 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   // editing a build line → its canonical text in the box (a note: "! text", as it was typed)
   useEffect(() => {
     if (!editing || !st) return;
-    const t = editing.note ? `! ${editing.label}`
+    const t = md ? (editing.note ? editing.label : editing.unnamed ? ` ${renderIntent({ k: 'pick', label: '', costs: editing.costs, times: editing.times, memo: editing.memo }, st.curs).trim()}` : renderMd({ k: 'pick', label: editing.label, costs: editing.costs, times: editing.times, memo: editing.memo }, st.curs))
+      : editing.note ? `! ${editing.label}`
       : editing.unnamed ? ` ${renderIntent({ k: 'pick', label: '', costs: editing.costs, times: editing.times, memo: editing.memo }, st.curs).trim()}` : renderIntent({ k: 'pick', label: editing.label, costs: editing.costs, times: editing.times, memo: editing.memo }, st.curs);
     setText(t);
     requestAnimationFrame(() => { input.current?.focus(); if (editing.unnamed) input.current?.setSelectionRange(0, 0); });
@@ -1595,8 +1716,8 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   // a note being edited stays a note whatever is typed (a lost "!" must not turn it into a pick)
   const noteEdit = !!editing?.note;
   const parsed = useMemo<Parsed>(() => (noteEdit
-    ? { intent: text.trim() ? { k: 'note', text: text.replace(/\s+/g, ' ').trim().replace(/^!\s*/, '') } : { k: 'empty' }, issues: [] }
-    : parseLine(text, curs, { notUnit, long })), [text, curs, notUnit, long, noteEdit]);
+    ? { intent: text.trim() ? { k: 'note', text: md ? text.trim() : text.replace(/\s+/g, ' ').trim().replace(/^!\s*/, '') } : { k: 'empty' }, issues: [] }
+    : md ? parseMd(text, curs, { notUnit, long }) : parseLine(text, curs, { notUnit, long })), [text, curs, notUnit, long, noteEdit, md]);
   const it = parsed.intent;
   const issues = parsed.issues;
   const blank = it.k === 'empty' || (it.k === 'note' && !it.text); // a lone "!" writes nothing
@@ -1620,6 +1741,7 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   }, [scr, focused, ocr.length]);
   const suggs = useMemo(() => {
     if (!focused || editing || text.startsWith('!') || text.startsWith('#') || (it.k === 'pick' && (it.costs.length || issues.length))) return [];
+    if (md && !isCardLine(text)) return []; // mdLine: names come only after the card mark
     const seen = new Set<string>();
     const once = (xs: Sugg[]) => xs.filter((s) => { const k = normLabel(s.label); if (seen.has(k)) return false; seen.add(k); return true; });
     if (scr && typedShort) return once(screenSugg(ocr));
@@ -1629,7 +1751,7 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
 
   const takeSugg = (s: Sugg) => {
     const zone = s.costs.length ? s.costs.map((c) => `${c.delta > 0 ? '+' : '-'}${fmt(Math.abs(c.delta))}${c.unit ? unitFor(c.unit, curs) : ''}`).join(' ') : 'free';
-    setText(`${s.label} ${zone} `);
+    setText(md ? `${cardName(s.label)} ${zone === 'free' ? '' : `${zone} `}` : `${s.label} ${zone} `);
     if (s.card) setCard({ ref: s.card, label: s.label });
     caretEnd();
   };
@@ -1688,6 +1810,27 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
 
   // buttons above the keyboard: what is deep in a phone keyboard
   // sign: "+" / "×" glued to the number they belong to ("Lazy 5" + "+" → "Lazy +5"; "+" then "5" → "+5")
+  // mdLine: the [ ] key – the name typed so far goes into brackets ("Telepathy 20p" → "[Telepathy] 20p"); on a card
+  // it takes them off again; on an empty line: "[]" with the caret inside
+  const wrapCard = () => {
+    const nl = text.indexOf('\n');
+    const first = nl < 0 ? text : text.slice(0, nl);
+    const tail = nl < 0 ? '' : text.slice(nl);
+    let next: string; let caret: number;
+    const closed = /^\s*\[([^\]\n]*)\]\s?(.*)$/.exec(first);
+    if (closed) { next = [closed[1], closed[2]].filter(Boolean).join(' ') + tail; caret = next.length - tail.length; }
+    else if (!first.trim()) { next = `[]${tail}`; caret = 1; }
+    else {
+      const bare = first.replace(/^\s*\[/, '').trim();
+      const p = parseLine(bare, curs, { notUnit });
+      const label = p.intent.k === 'pick' && p.intent.label && bare.startsWith(p.intent.label) ? p.intent.label : bare;
+      const rest = bare.slice(label.length).trim();
+      next = `${cardName(label)} ${rest}`.trimEnd() + (rest ? '' : ' ') + tail;
+      caret = next.length - tail.length;
+    }
+    setText(next);
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret); });
+  };
   const insert = (s: string, mode: 'raw' | 'word' | 'prefix' | 'sign' = 'raw') => {
     const el = input.current;
     const at = el?.selectionStart ?? text.length;
@@ -1737,7 +1880,8 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
     <Stack data-lab="leanKeys" direction="row" spacing={0.75} sx={{ px: 1, pb: 0.5, pt: 0.25, overflowX: 'auto', flexShrink: 0, scrollbarWidth: 'none' }} onMouseDown={pd}>
       <KeyBtn label="Plus: you get points" onClick={() => insert('+', 'sign')}>+</KeyBtn>
       {curs.map((c) => <KeyBtn key={c.id} color={c.color} label={`${c.name}: its letter`} onClick={() => insert(c.short[0] ?? c.name)}>{c.short[0] ?? c.name}</KeyBtn>)}
-      <KeyBtn label={notes === 'off' ? 'Note (not in the build)' : postNote ? 'Note (goes with the build)' : 'Note (not in the copied text)'} onClick={() => insert('!', 'prefix')}>!</KeyBtn>
+      {md ? <KeyBtn wide label="A card: its name in brackets, then the price" onClick={wrapCard}>[ ]</KeyBtn>
+        : <KeyBtn label={notes === 'off' ? 'Note (not in the build)' : postNote ? 'Note (goes with the build)' : 'Note (not in the copied text)'} onClick={() => insert('!', 'prefix')}>!</KeyBtn>}
       {more && (
         <>
           <KeyBtn wide label="Free pick, then a comment" onClick={() => insert('free', 'word')}>free</KeyBtn>
@@ -1751,17 +1895,17 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   );
   const showKeys = look ? focused && COARSE : focused || COARSE;
 
-  const canonical = it.k !== 'empty' && !issues.length ? renderIntent(it, curs) : '';
+  const canonical = it.k !== 'empty' && !issues.length ? (md ? renderMd(it, curs) : renderIntent(it, curs)) : '';
   const norm = (s: string) => s.replace(MINUS, '-').replace(/\s+/g, ' ').trim();
   // longText: "will be written as" only for the part before the comment, and only when that part changes
   const memo = long && it.k === 'pick' ? it.memo : '';
   const typedHead = memo ? norm(text).slice(0, Math.max(0, norm(text).length - norm(memo).length)).trim() : norm(text);
   const canonHead = memo && it.k === 'pick' ? renderIntent({ ...it, memo: '' }, curs) : canonical;
-  const showCanon = !!canonical && (long
+  const showCanon = !!canonical && !(md && it.k === 'note') && (long
     ? norm(canonHead) !== typedHead && !(look && norm(canonHead) === `${typedHead} free`)
     : norm(canonical) !== norm(text) && !(look && norm(canonical) === `${norm(text)} free`));
   // a long free pick: say how to make the tail a comment instead of a name
-  const longName = long && it.k === 'pick' && !it.costs.length && !issues.length && it.label.length >= 40 && !/(^|\s)(free|0)(\s|$)/i.test(text);
+  const longName = !md && long && it.k === 'pick' && !it.costs.length && !issues.length && it.label.length >= 40 && !/(^|\s)(free|0)(\s|$)/i.test(text);
   const tallRef = useRef(false);
   useLayoutEffect(() => {
     const t = !!text && (input.current?.scrollHeight ?? 0) > 34;
@@ -1773,12 +1917,14 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
     if (e.key === 'Tab' && text.trim() && it.k === 'pick' && !it.costs.length && !/\bfree\b/i.test(text)) { e.preventDefault(); insert('free', 'word'); }
     if (e.key === 'Tab' && suggs.length && !(it.k === 'pick' && it.costs.length)) { e.preventDefault(); takeSugg(suggs[0]); }
   };
-  const placeholder = curs.length ? `Telepathy 20${curs[0].short[0] ?? ''}` : 'Telepathy 20p';
+  const placeholder = md ? 'A note, or [Card] 20p' : curs.length ? `Telepathy 20${curs[0].short[0] ?? ''}` : 'Telepathy 20p';
+  // noteMulti: on a phone Enter in a note is a new line (Add saves it); on a PC Shift+Enter is
+  const newline = () => COARSE && !!md && !isCardLine(text) && !text.trimStart().startsWith('#');
   const onFocus = () => { setFocused(true); onFocusChange?.(true); };
   const onBlur = () => setTimeout(() => { setFocused(false); onFocusChange?.(false); }, 150);
 
   const field = area || look ? (
-    <Field area={area} grow={area} maxLines={long ? lines ?? 3 : undefined} value={text} onChange={setText} onEnter={apply} onKeyDown={keyDown} inputRef={(el) => { input.current = el; }}
+    <Field area={area || multi} grow={area || multi} multi={multi} newline={newline} maxLines={multi ? 6 : long ? lines ?? 3 : undefined} value={text} onChange={setText} onEnter={apply} onKeyDown={keyDown} inputRef={(el) => { input.current = el; }}
       onFocus={onFocus} onBlur={onBlur} placeholder={placeholder} label="Notebook line" autoCapitalize="sentences" autoFocus={autoFocus} />
   ) : (
     <InputBase
@@ -1820,7 +1966,7 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
       {text.trim() && (
         <Box key={shake} sx={{ px: 1.25, pt: 0.75, fontSize: 13, animation: shake ? 'nbShake .3s' : undefined, '@keyframes nbShake': { '25%': { transform: 'translateX(-6px)' }, '75%': { transform: 'translateX(6px)' } } }}>
           {issues.length ? issues.map((iss, i) => <IssueRow key={i} iss={iss} curs={curs} onAnswer={answer} onCreate={createCur} onText={(u) => setNotUnit((s) => new Set([...s, u.toLowerCase()]))} />)
-            : <Preview it={it} st={st} sec={sec} card={!!card} editing={!!editing} long={long} notes={notes} />}
+            : <Preview it={it} st={st} sec={sec} card={!!card} editing={!!editing} was={editing?.costs} long={long} notes={notes} md={md} />}
           {longName && (
             <Typography data-lab="longText" sx={{ fontSize: 12, color: 'text.secondary', ...oneLine }}>
               Long name? Put <b>free</b> after it – the rest becomes a comment
@@ -1837,7 +1983,7 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
 
       {editing && (
         <Stack direction="row" alignItems="center" sx={{ px: 1.25, pt: 0.5 }}>
-          <Typography sx={{ fontSize: 12, color: 'primary.main' }}>{editing.unnamed ? 'Name this entry' : editing.note ? 'Editing the note' : 'Editing'} – Enter saves</Typography>
+          <Typography sx={{ fontSize: 12, color: 'primary.main' }}>{editing.unnamed ? 'Name this entry' : editing.note ? 'Editing the note' : 'Editing'} – {newline() ? 'Save keeps it' : 'Enter saves'}</Typography>
           <Button size="small" onClick={() => { onDoneEdit(); setText(''); }} sx={{ ml: 'auto', minWidth: 0, fontSize: 12 }}>cancel</Button>
         </Stack>
       )}
@@ -1919,8 +2065,8 @@ function IssueRow({ iss, curs, onAnswer, onCreate, onText }: {
   );
 }
 
-function Preview({ it, st, sec, card, editing, long, notes = 'off' }: {
-  it: Intent; st: State | null; sec: string | null; card: boolean; editing: boolean; long?: boolean; notes?: NotesMode;
+function Preview({ it, st, sec, card, editing, was, long, notes = 'off', md }: {
+  it: Intent; st: State | null; sec: string | null; card: boolean; editing: boolean; was?: Cost[]; long?: boolean; notes?: NotesMode; md?: boolean;
 }) {
   const mark = useNbLab()('negMark');
   const postN = useNbLab()('postNotes');
@@ -1934,9 +2080,11 @@ function Preview({ it, st, sec, card, editing, long, notes = 'off' }: {
   const after = (costs: Cost[]) => costs.map((c, i) => {
     const cur = curs.find((x) => x.id === c.cur);
     if (!cur) return null;
-    const v = round2(cur.value + c.delta);
+    // editing a line: its old price is already in the balance – take it back out first
+    const base = round2(cur.value - (was ?? []).filter((w) => w.cur === c.cur).reduce((t, w) => t + w.delta, 0));
+    const v = round2(base + c.delta);
     return (
-      <span key={i} style={{ color: cur.color }}>{i ? ' · ' : ''}{cur.name} {fmt(cur.value)} → {mark && v < 0
+      <span key={i} style={{ color: cur.color }}>{i ? ' · ' : ''}{cur.name} {fmt(base)} → {mark && v < 0
         ? <b style={negText}><span style={{ color: RED }}>−</span>{fmt(-v)}</b>
         : <b style={{ color: v < 0 ? RED : undefined }}>{fmt(v)}</b>}</span>
     );
@@ -1954,7 +2102,9 @@ function Preview({ it, st, sec, card, editing, long, notes = 'off' }: {
     }
     case 'roll': return ok(<>roll {it.f}{it.total != null ? ` = ${it.total}` : ''}</>);
     // buildNotes: the note is a row of the build now – say only that the copied text won't have it, or that it is hidden
-    case 'note': return notes === 'off'
+    // mdLine: one plain line – what it is and where it goes; a card needs the mark
+    case 'note': if (md) return plain(<>note{editing ? '' : ' · pinned here on the page'} · <span style={{ opacity: 0.7 }}>a card? put its name in <b>[ ]</b></span></>);
+      return notes === 'off'
       ? plain(<>note (not in the build){long && it.text.length > 60 ? ` · ${it.text.length} characters` : ''}</>)
       : plain(<>note · {notes === 'shown' ? (postN ? 'goes with the build' : 'not in the copied text') : 'hidden – turn Notes on above'}{!editing && sec && <> · in {sec}</>}</>);
     case 'sec': return ok(<>section <b>{it.name}</b>{it.min != null && it.max != null ? (it.min === it.max ? ` · pick ${it.min}` : ` · pick ${it.min}–${it.max}`) : it.min != null ? ` · pick at least ${it.min}` : it.max != null ? ` · pick at most ${it.max}` : ''}</>);

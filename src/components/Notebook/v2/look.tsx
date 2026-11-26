@@ -64,6 +64,10 @@ export interface FieldProps {
   area: boolean;
   grow?: boolean; // textarea wraps and grows up to 3 lines (the notebook line); otherwise one line
   maxLines?: number; // lab longText: grows up to exactly this many lines, then scrolls (the old cap showed 3½, the top one cut)
+  // noteMulti (game lab): line breaks stay. Shift+Enter is a new line; plain Enter too when newline() says so (a phone
+  // writing a note – its Add button saves), else Enter saves
+  multi?: boolean;
+  newline?: () => boolean;
   inputMode?: 'text' | 'decimal' | 'numeric';
   placeholder?: string;
   autoFocus?: boolean;
@@ -76,7 +80,7 @@ export interface FieldProps {
   onBlur?: () => void;
 }
 
-export function Field({ value, onChange, onEnter, onKeyDown, area, grow, maxLines, inputMode, placeholder, autoFocus, label, enterHint = 'enter', autoCapitalize = 'off', style, inputRef, onFocus, onBlur }: FieldProps) {
+export function Field({ value, onChange, onEnter, onKeyDown, area, grow, maxLines, multi, newline, inputMode, placeholder, autoFocus, label, enterHint = 'enter', autoCapitalize = 'off', style, inputRef, onFocus, onBlur }: FieldProps) {
   const ta = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
     const el = ta.current;
@@ -93,7 +97,7 @@ export function Field({ value, onChange, onEnter, onKeyDown, area, grow, maxLine
     onKeyDown: (e: RKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       onKeyDown?.(e);
       if (e.defaultPrevented) return;
-      if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) { e.preventDefault(); onEnter?.(); }
+      if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing && !(multi && newline?.())) { e.preventDefault(); onEnter?.(); }
     },
   };
   const css: CSSProperties = { font: 'inherit', fontSize: 16, color: 'inherit', background: 'transparent', border: 0, outline: 0, width: '100%', minWidth: 0, padding: 0, margin: 0, ...style };
@@ -105,7 +109,7 @@ export function Field({ value, onChange, onEnter, onKeyDown, area, grow, maxLine
       style={{ ...css, resize: 'none', ...(maxLines ? { overflowX: 'hidden', overflowWrap: 'anywhere' } : { overflow: 'hidden' }), lineHeight: '22px', display: 'block', whiteSpace: grow ? 'pre-wrap' : 'pre' }}
       onChange={(e) => {
         const v = e.target.value;
-        if (v.includes('\n')) { onChange(v.replace(/\r?\n/g, ' ').replace(/\s+$/, '')); onEnter?.(); return; }
+        if (!multi && v.includes('\n')) { onChange(v.replace(/\r?\n/g, ' ').replace(/\s+$/, '')); onEnter?.(); return; }
         onChange(v);
       }} />
   );

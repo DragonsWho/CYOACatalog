@@ -43,6 +43,12 @@ import ZoomOutMap from '@mui/icons-material/ZoomOutMap';
 import ContentPaste from '@mui/icons-material/ContentPaste';
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
 import StyleOutlined from '@mui/icons-material/StyleOutlined';
+import Search from '@mui/icons-material/Search';
+import Checklist from '@mui/icons-material/Checklist';
+import CheckBox from '@mui/icons-material/CheckBox';
+import CheckBoxOutlineBlank from '@mui/icons-material/CheckBoxOutlineBlank';
+import IndeterminateCheckBox from '@mui/icons-material/IndeterminateCheckBox';
+import DriveFileMoveOutlined from '@mui/icons-material/DriveFileMoveOutlined';
 import { mkAsk, useMkSignal } from '../../Markup/ask';
 import { useMk } from '../../Markup/store';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
@@ -51,7 +57,7 @@ import {
   Cost, Cur, cardName, Intent, Issue, MINUS, Parsed, autoShort, fmt, isCardLine, nameForUnit, parseLine, parseMd, renderIntent, renderMd, resolveUnit, rollDice, round2, sgn, unitOf,
 } from './format';
 import {
-  CardRef, CurState, Group, Line, Pos, Run, State, activeRun, addCurrency, addPick, buildText, deleteRun, derive, dropIds, editLine, editNote, ensureRun, newRun,
+  CardRef, CurState, Group, Line, Pos, Run, State, activeRun, addCurrency, addPick, buildText, deleteRun, derive, dropIds, editLine, editNote, ensureRun, moveToSec, newRun,
   patchCurrency, push, restore, restoreRun, rollParts, runsOf, secStatus, setView, snapshot as snapshotData, switchRun, teachUnit, undoLast, useNb2,
 } from './store';
 import { FromLine, NbShare, PasteDialog, PostDialog, SaveIcon, runTag } from './ShareUi';
@@ -111,6 +117,10 @@ function useKeyboardInset(): { inset: number; height: number } {
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+// buildTools: the folded sections of a build (lower-case titles), per browser
+function foldsOf(run: string): ReadonlySet<string> {
+  try { const a: unknown = JSON.parse(lsGet(`nb2.fold.${run}`) ?? '[]'); return new Set(Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : []); } catch { return new Set(); }
+}
 
 // ---------------------------------------------------------------- lazy series: +1 +1 +1 = one entry
 
@@ -265,6 +275,9 @@ export default function NotebookV2({ game, manifest, wide, getPos, onJump, view,
 
   // OCR suggestions load once the notebook is opened (bundles can be 100 pages)
   const [ocr, setOcr] = useState<Sugg[]>([]);
+  // a static with no card markup (on the site: no bundle at all) – the head says so where Fix cards would be. While a
+  // marked game's bundle loads this is the same icon, greyed; it turns live once the markup is up (mkSignal)
+  const unmapped = useGameLab()('cards') && !manifest?.pages.some((p) => p.markup);
   const aiNames = useGameLab()('aiNames'); // game lab: card names + prices read by Sonnet (bundle names files)
   const wantOcr = open || wide || !!curMode;
   useEffect(() => {
@@ -302,7 +315,7 @@ export default function NotebookV2({ game, manifest, wide, getPos, onJump, view,
       series={series} found={ocrUnits} fresh={fresh} onAdd={addPoints} onFreshDone={() => setFresh(null)} openRow={openRow} onOpenRow={setOpenRow}
       dice={diceF} onDice={setDiceF} pcAll={pcAll} onHideCalc={lab('calcMenu') ? hideCalc : undefined} zoom={zoom} onZoomInHead={setZoomInHead}
       mode={sheetMode} onMode={(m) => { setSheetMode(m); setQuick(false); }} quick={quick} onBrowse={() => setQuick(false)} onAdded={onAdded}
-      share={share} nav={nav}
+      share={share} nav={nav} unmapped={unmapped}
       win={win} chips={win && (
         <ChipGrid st={st} series={series} cols={win.cols} side={win.toolsSide} rollLabel={diceF} onRoll={rollNow}
           onSetup={() => { series.flush(); setSheetMode('points'); }} onAdd={() => addPoints(true)} />
@@ -653,7 +666,7 @@ function TypeAmount({ c, onApply, onClose }: { c: CurState; onApply: (delta: num
 function Panel({
   st, game, ocr, view, getPos, onJump, run, toast, onClose, onCur, openCur, curPanel, runs, onNewRun, onSwitchRun,
   series, found, fresh, onAdd, onFreshDone, openRow, onOpenRow, dice, onDice, mode, onMode, quick, onBrowse, onAdded, pcAll, onHideCalc, win, chips,
-  zoom, onZoomInHead, share, nav,
+  zoom, onZoomInHead, share, nav, unmapped,
 }: {
   st: State | null; game: NbGame; ocr: Sugg[]; view: 'build' | 'journal'; getPos: () => Pos | null; onJump: (p: Pos, o?: JumpOpts) => void;
   run: () => string; toast: (s: string, undo?: () => void) => void; onClose?: () => void; onCur: (m: CurMode) => void;
@@ -671,6 +684,7 @@ function Panel({
   onZoomInHead?: (shown: boolean) => void; // …and whether the head can show them now (the window's S has no head)
   share?: NbShare;              // lab postBuild: "Post as a comment"; saveIcon: "Log in to keep it"
   nav?: NbNav;                  // lab goTo: "Go to" – the game's pages and chapters
+  unmapped?: boolean;           // a static whose cards are not marked up yet: no card taps, no Fix cards (say so)
 }) {
   const lab = useNbLab();
   const mkSig = useMkSignal();
@@ -681,6 +695,7 @@ function Panel({
   const fit = lab('sheetFit') && !w;
   const glP = useGameLab();
   const md = glP('mdLine'); // notes are half of the build now: always shown, in the copy and the post
+  const bt = glP('buildTools') && receipt; // find in the build, select several (remove / into a section), fold a section
   const pinsOn = glP('notePins');
   const pinColor = usePinLook(game.id).color;
   const pts = lab('pointsList') || !!w;
@@ -781,14 +796,100 @@ function Panel({
     .filter((g) => g.lines.length || g.sec);
   const hasLines = groups.some((g) => g.lines.length);
   const hasPost = groups.some((g) => g.lines.some((l) => !l.note)); // what "Copy as text" would have: notes never go there
+  // buildTools: find (label, comment, note text, section), select (remove / into a section), fold a section (per build)
+  const [findOn, setFindOn] = useState(false);
+  const [q, setQ] = useState('');
+  const [selOn, setSelOn] = useState(false);
+  const [sel, setSel] = useState<ReadonlySet<string>>(() => new Set());
+  const [moveEl, setMoveEl] = useState<HTMLElement | null>(null);
+  const [newSec, setNewSec] = useState<string | null>(null);
+  const runId = st?.run.id ?? '';
+  const [folds, setFolds] = useState<ReadonlySet<string>>(() => foldsOf(runId));
+  useEffect(() => { setFolds(foldsOf(runId)); setSel(new Set()); setSelOn(false); }, [runId]);
+  useEffect(() => { if (view !== 'build') { setSelOn(false); setSel(new Set()); } }, [view]);
+  const toggleFold = (g: Group) => {
+    const k = (g.title ?? '').toLowerCase();
+    const next = new Set(folds);
+    if (next.has(k)) next.delete(k); else next.add(k);
+    setFolds(next);
+    lsSet(`nb2.fold.${runId}`, JSON.stringify([...next]));
+  };
+  const ql = bt && findOn ? q.trim().toLowerCase() : '';
+  const hit = (l: Line) => [l.label, l.memo, l.sec ?? '', l.adjust ? 'adjustments' : ''].some((t) => t.toLowerCase().includes(ql));
+  const shown = ql ? groups.map((g) => ({ ...g, lines: g.lines.filter(hit) })).filter((g) => g.lines.length) : groups;
+  const shut = (g: Group) => bt && !ql && !!g.title && folds.has(g.title.toLowerCase());
+  const all = shown.flatMap((g) => g.lines);
+  const picked = all.filter((l) => sel.has(l.key));
+  const movable = picked.filter((l) => !l.roll && !l.adjust);
+  const selState = (ls: Line[]): 'all' | 'some' | 'none' => { const k = ls.filter((l) => sel.has(l.key)).length; return !k ? 'none' : k === ls.length ? 'all' : 'some'; };
+  const flip = (ls: Line[]) => {
+    const on = selState(ls) === 'all';
+    const next = new Set(sel);
+    ls.forEach((l) => { if (on) next.delete(l.key); else next.add(l.key); });
+    setSel(next);
+  };
+  const endSel = () => { setSelOn(false); setSel(new Set()); setMoveEl(null); };
+  const many = (k: number) => `${k} ${k === 1 ? 'entry' : 'entries'}`;
+  const removeSel = () => {
+    if (!st || !picked.length) return;
+    const r = st.run.id;
+    const ids = dropIds(r, picked.flatMap((l) => l.ids));
+    toast(`Removed ${many(picked.length)}`, () => dropIds(r, ids));
+    endSel();
+  };
+  const moveSel = (to: string | null) => {
+    if (!st || !movable.length) return;
+    const r = st.run.id;
+    const ids = moveToSec(r, movable.flatMap((l) => l.ids), to);
+    toast(to ? `Moved ${many(movable.length)} to “${to}”` : `Took ${many(movable.length)} out of sections`, () => dropIds(r, ids));
+    endSel();
+  };
+  const secNames = [...new Map([...(st?.secs ?? []).map((x) => x.name), ...groups.flatMap((g) => g.lines.map((l) => l.sec ?? ''))]
+    .filter(Boolean).map((x) => [x.toLowerCase(), x] as const)).values()];
+  const newSecName = (newSec ?? '').replace(/^#+\s*/, '').trim();
+  const boxIcon = (st3: 'all' | 'some' | 'none') => (st3 === 'all' ? <CheckBox sx={{ fontSize: 17, color: 'primary.main' }} />
+    : st3 === 'some' ? <IndeterminateCheckBox sx={{ fontSize: 17, color: 'primary.main' }} /> : <CheckBoxOutlineBlank sx={{ fontSize: 17 }} />);
+  const selRow = (
+    <Stack data-lab="buildTools" direction="row" alignItems="center" spacing={0.5} useFlexGap>
+      <ButtonBase onClick={() => flip(all)} role="checkbox" aria-checked={selState(all) === 'all' ? true : selState(all) === 'some' ? 'mixed' : false} aria-label="Select all"
+        sx={{ ...headBtn(false), gap: 0.5, px: 0.75 }}>{boxIcon(selState(all))}All</ButtonBase>
+      <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 700, color: 'text.secondary' }}>{picked.length ? `${picked.length} selected` : 'Tap entries'}</Typography>
+      <ButtonBase disabled={!movable.length} onClick={(e) => setMoveEl(e.currentTarget)} aria-label="Put the selected into a section"
+        sx={{ ...headBtn(false), gap: 0.5, px: 0.75, opacity: movable.length ? 1 : 0.4 }}><DriveFileMoveOutlined sx={{ fontSize: 16 }} />Section</ButtonBase>
+      <ButtonBase disabled={!picked.length} onClick={removeSel} aria-label="Remove the selected"
+        sx={{ ...headBtn(false), gap: 0.5, px: 0.75, color: RED, borderColor: RED + '66', opacity: picked.length ? 1 : 0.4 }}><DeleteOutline sx={{ fontSize: 16 }} />Remove</ButtonBase>
+      <ButtonBase onClick={endSel} aria-label="Done selecting" sx={{ ...headBtn(false), px: 0, width: 28 }}><Close sx={{ fontSize: 17 }} /></ButtonBase>
+    </Stack>
+  );
+  const closeFind = () => { setFindOn(false); setQ(''); };
+  const findRow = bt && findOn ? (
+    <Stack data-lab="buildTools" direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5, pl: 0.75, height: 32, borderRadius: '7px', border: `1px solid ${BTN_BD}`, bgcolor: 'rgba(255,255,255,.04)' }}>
+      <Search sx={{ fontSize: 17, color: 'text.secondary' }} />
+      <InputBase autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a card, a comment, a note" autoComplete="off"
+        inputProps={{ 'aria-label': 'Find in the build', enterKeyHint: 'search' }}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeFind(); } }} sx={{ flex: 1, fontSize: 14 }} />
+      {ql && <Typography sx={{ fontSize: 12, color: 'text.secondary', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{all.length}</Typography>}
+      <IconButton size="small" onClick={closeFind} aria-label="Close the search"><Close sx={{ fontSize: 16 }} /></IconButton>
+    </Stack>
+  ) : null;
+  const toolBtns = bt ? (<>
+    <Tooltip title="Find in the build">
+      <ButtonBase data-lab="buildTools" onClick={() => { onBrowse(); if (findOn) closeFind(); else setFindOn(true); }} aria-pressed={findOn} aria-label="Find in the build"
+        sx={{ ...headBtn(findOn), px: 0, width: 28 }}><Search sx={{ fontSize: 17 }} /></ButtonBase>
+    </Tooltip>
+    <Tooltip title="Select several: remove them, or put them into a section">
+      <ButtonBase data-lab="buildTools" onClick={() => { onBrowse(); setRowOpen(null); setSelOn(true); }} aria-label="Select entries"
+        sx={{ ...headBtn(false), px: 0, width: 28 }}><Checklist sx={{ fontSize: 17 }} /></ButtonBase>
+    </Tooltip>
+  </>) : null;
   // one build row; where: section / page shown under it in the "newest last" order (no group headers there)
   const row = (l: Line, pageGroup: boolean, where: string) => (receipt ? (
-    <ReceiptRow key={l.key} l={l} curs={curs} pageGroup={pageGroup} where={where} open={rowOpen === l.key}
-      onToggle={() => { onBrowse(); setRowOpen((k) => (k === l.key ? null : l.key)); }}
+    <ReceiptRow key={l.key} l={l} curs={curs} pageGroup={pageGroup} where={where} open={!selOn && rowOpen === l.key} sel={selOn ? sel.has(l.key) : undefined}
+      onToggle={() => { onBrowse(); if (selOn) flip([l]); else setRowOpen((k) => (k === l.key ? null : l.key)); }}
       canJump={!!placeOf(l)}
       onEdit={() => { setEditing(l); setRowOpen(null); const p = placeOf(l); if (p && l.unnamed) onJump(p); }}
       onJump={() => showLine(l)}
-      onRemove={() => { remove(l); setRowOpen(null); }} icons={icons} md={md} pinColor={pinsOn ? pinColor : undefined} />
+      onRemove={() => { remove(l); setRowOpen(null); }} icons={icons && !selOn} md={md} pinColor={pinsOn ? pinColor : undefined} />
   ) : (
     <ButtonBase key={l.key} onClick={(e) => { onBrowse(); setLineMenu({ el: e.currentTarget, line: l }); }} sx={{ display: 'flex', width: '100%', justifyContent: 'flex-start', textAlign: 'left', py: 0.5, px: 0.5, borderRadius: 1, bgcolor: editing?.key === l.key ? 'action.selected' : undefined }}>
       <LineView l={l} curs={curs} />
@@ -869,6 +970,14 @@ function Panel({
             <Tooltip title={mkSig.mode === 'markup' ? 'Back to playing' : 'Fix the cards: frames, names, prices, rules'}>
               <IconButton data-lab="cards" size="small" onClick={() => mkAsk('toggle')} aria-label="Fix the cards" aria-pressed={mkSig.mode === 'markup'}
                 sx={{ flexShrink: 0, ...(mkSig.mode === 'markup' ? { color: '#111', bgcolor: '#fff', '&:hover': { bgcolor: '#e8e8e8' } } : { color: 'text.secondary' }) }}>
+                <StyleOutlined fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {!mkSig.live && unmapped && (
+            <Tooltip title="This game’s cards aren’t mapped yet">
+              <IconButton data-lab="cards" size="small" aria-label="Fix the cards: not mapped yet" sx={{ flexShrink: 0, color: 'text.disabled' }}
+                onClick={() => toast('This game’s cards aren’t mapped yet: card taps and Fix cards come later. Notes and points work as usual.')}>
                 <StyleOutlined fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -978,8 +1087,10 @@ function Panel({
       }}>
         {glP('onceIntro') && view === 'build' && !empty && <OnceIntro />}
         {st?.run.from && view === 'build' && <FromLine key={st.run.id} run={st.run} calc={lab('oldImport')} loaded={lab('loadBuild')} />}
-        {(recentOn || noteCount > 0) && view === 'build' && !empty && (
-          <Stack data-lab={recentOn ? 'recentOrder' : undefined} direction="row" alignItems="center" spacing={0.5} useFlexGap sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: fit || w ? PANEL_BG : 'background.paper', pt: 0.5, pb: 0.25 }}>
+        {(recentOn || noteCount > 0 || bt) && view === 'build' && !empty && (
+          <Box sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: fit || w ? PANEL_BG : 'background.paper', pt: 0.5, pb: 0.25 }}>
+          {selOn ? selRow : (
+          <Stack data-lab={recentOn ? 'recentOrder' : undefined} direction="row" alignItems="center" spacing={0.5} useFlexGap>
             {/* a narrow build: the word gives its room to the buttons */}
             <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: 11.5, fontWeight: 800, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', visibility: crowded && headStep < 2 ? 'hidden' : undefined }}>Build</Typography>
             {recentOn && (['recent', 'game'] as const).map((o) => (
@@ -995,7 +1106,11 @@ function Panel({
                 </ButtonBase>
               </Tooltip>
             )}
+            {toolBtns}
           </Stack>
+          )}
+          {findRow}
+          </Box>
         )}
         {head && view === 'journal' && (
           <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: fit || w ? PANEL_BG : 'background.paper', py: 0.5 }}>
@@ -1007,13 +1122,15 @@ function Panel({
         {empty ? (
           fit || w ? <Empty2 curs={curs} journal={view === 'journal'} pts={pts} notes={notesOn} md={md} onTry={(text) => setPrefill({ text, n: Date.now() })} /> : <Empty />
         ) : view === 'build' && recent ? (
-          groups.flatMap((g) => g.lines).sort((a, b) => a.last - b.last)
+          shown.flatMap((g) => g.lines).sort((a, b) => a.last - b.last)
             .map((l) => row(l, false, [l.sec, !l.unnamed && l.page != null ? `p.${l.page + 1}` : null].filter(Boolean).join(' · ')))
         ) : view === 'build' ? (
-          groups.map((g, gi) => (
+          shown.map((g, gi) => (
             <Fragment key={g.title ?? `loose${gi}`}>
-              {g.title && <GroupHead g={g} />}
-              {g.lines.map((l) => row(l, !g.sec && !!g.title?.startsWith('Page '), ''))}
+              {g.title && (bt
+                ? <GroupHead g={g} curs={curs} shut={shut(g)} onFold={() => toggleFold(g)} sel={selOn ? selState(g.lines) : undefined} onSel={() => flip(g.lines)} />
+                : <GroupHead g={g} />)}
+              {!shut(g) && g.lines.map((l) => row(l, !g.sec && !!g.title?.startsWith('Page '), ''))}
             </Fragment>
           ))
         ) : (
@@ -1026,6 +1143,9 @@ function Panel({
               {j.dropped && <Typography sx={{ fontSize: 11, ml: 'auto', pl: 1, color: 'primary.main', flexShrink: 0 }}>restore</Typography>}
             </ButtonBase>
           ))
+        )}
+        {ql && view === 'build' && !all.length && (
+          <Typography sx={{ px: 0.5, py: 1, fontSize: 13.5, color: 'text.secondary' }}>Nothing matches “{q.trim()}”</Typography>
         )}
         {view === 'build' && !empty && !hasLines && noteCount > 0 && !showNotes && (
           <ButtonBase data-lab="buildNotes" onClick={() => { onBrowse(); setNbPrefs({ hideNotes: false }); }}
@@ -1041,6 +1161,24 @@ function Panel({
     : sharing === 'paste' ? <PasteDialog game={game.id} gameTitle={game.title} onClose={() => setSharing(null)} toast={toast} /> : null;
   const lineMenuEl = (
       <>{shareEl}{goEl}
+      <Menu anchorEl={moveEl} open={!!moveEl && selOn} onClose={() => setMoveEl(null)}>
+        {secNames.map((x) => <MenuItem key={x} onClick={() => moveSel(x)}>{x}</MenuItem>)}
+        <MenuItem onClick={() => { setMoveEl(null); setNewSec(''); }}><Add fontSize="small" sx={{ mr: 1 }} />New section…</MenuItem>
+        {movable.some((l) => l.sec) && <MenuItem onClick={() => moveSel(null)} sx={{ color: 'text.secondary' }}>Out of sections</MenuItem>}
+      </Menu>
+      <Dialog open={newSec != null} onClose={() => setNewSec(null)} fullWidth maxWidth="xs">
+        <DialogTitle sx={{ pb: 1 }}>New section</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth size="small" placeholder="e.g. Favourites" value={newSec ?? ''} autoComplete="off"
+            onChange={(e) => setNewSec(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && newSecName) { e.preventDefault(); moveSel(newSecName); setNewSec(null); } }} />
+          <Typography sx={{ mt: 1, fontSize: 12.5, color: 'text.secondary' }}>A section is a heading in your build: it folds, and the copy and the post keep it.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setNewSec(null)}>Cancel</Button>
+          <Button disabled={!newSecName} onClick={() => { moveSel(newSecName); setNewSec(null); }}>Move {many(movable.length)}</Button>
+        </DialogActions>
+      </Dialog>
       <Menu anchorEl={lineMenu?.el} open={!!lineMenu} onClose={() => setLineMenu(null)}>
         {lineMenu && !lineMenu.line.adjust && !lineMenu.line.roll && <MenuItem onClick={() => { setEditing(lineMenu.line); const p = placeOf(lineMenu.line); if (p && lineMenu.line.unnamed) onJump(p); setLineMenu(null); }}>{lineMenu.line.unnamed ? 'Name it' : 'Edit'}</MenuItem>}
         {lineMenu && placeOf(lineMenu.line) && <MenuItem onClick={() => { showLine(lineMenu.line); setLineMenu(null); }}>Show on the page</MenuItem>}
@@ -1522,13 +1660,31 @@ function useWidthStep(el: HTMLElement | null, steps: readonly number[]): number 
   return step;
 }
 
-function GroupHead({ g }: { g: Group }) {
+// buildTools: the head folds its section (a folded one shows how many entries and their sum); in select mode a tap
+// selects the whole section, folded or not
+function GroupHead({ g, curs, shut, onFold, sel, onSel }: {
+  g: Group; curs?: Cur[]; shut?: boolean; onFold?: () => void; sel?: 'all' | 'some' | 'none'; onSel?: () => void;
+}) {
   const s = secStatus(g);
   const need = g.sec ? g.sec.min ?? g.sec.max : null;
+  const look = { fontSize: 12, fontWeight: 800, letterSpacing: 0.5, textTransform: 'uppercase', color: s === 'short' ? ORANGE : s === 'over' ? 'error.main' : 'text.secondary' } as const;
+  const text = <>{g.title}{need != null && ` (${g.count}/${need})`}{s === 'over' && ` – max ${g.sec!.max}`}</>;
+  if (!onFold) return <Typography sx={{ mt: 1, mb: 0.25, px: 0.5, ...look }}>{text}</Typography>;
+  const sum: Cost[] = [];
+  if (shut) for (const l of g.lines) if (!l.roll && !l.note) for (const c of l.costs) { const x = sum.find((y) => y.cur === c.cur); if (x) x.delta = round2(x.delta + c.delta); else sum.push({ ...c }); }
+  const chev = shut ? <ChevronRight sx={{ fontSize: 17 }} /> : <KeyboardArrowDown sx={{ fontSize: 17 }} />;
   return (
-    <Typography sx={{ mt: 1, mb: 0.25, px: 0.5, fontSize: 12, fontWeight: 800, letterSpacing: 0.5, textTransform: 'uppercase', color: s === 'short' ? ORANGE : s === 'over' ? 'error.main' : 'text.secondary' }}>
-      {g.title}{need != null && ` (${g.count}/${need})`}{s === 'over' && ` – max ${g.sec!.max}`}
-    </Typography>
+    <Stack data-lab="buildTools" direction="row" alignItems="center" sx={{ mt: 0.75 }}>
+      <ButtonBase onClick={sel ? onSel : onFold} aria-expanded={sel ? undefined : !shut}
+        {...(sel ? { role: 'checkbox', 'aria-checked': sel === 'all' ? true : sel === 'some' ? 'mixed' : false } : {})}
+        sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 0.5, px: 0.5, py: 0.35, borderRadius: 1, textAlign: 'left', color: look.color }}>
+        {sel ? (sel === 'all' ? <CheckBox sx={{ fontSize: 17, color: 'primary.main' }} /> : sel === 'some' ? <IndeterminateCheckBox sx={{ fontSize: 17, color: 'primary.main' }} /> : <CheckBoxOutlineBlank sx={{ fontSize: 17 }} />) : chev}
+        <Typography noWrap sx={{ ...look, minWidth: 0 }}>{text}</Typography>
+        {shut && <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.disabled', flexShrink: 0 }}>· {g.lines.length}</Typography>}
+        {shut && sum.length > 0 && curs && <Typography sx={{ ml: 'auto', pl: 1, fontSize: 13, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}><CostSpans costs={sum} curs={curs} /></Typography>}
+      </ButtonBase>
+      {sel && <IconButton size="small" onClick={onFold} aria-label={shut ? 'Unfold the section' : 'Fold the section'} sx={{ color: 'text.secondary' }}>{chev}</IconButton>}
+    </Stack>
   );
 }
 
@@ -1552,8 +1708,9 @@ function LineView({ l, curs }: { l: Line; curs: Cur[] }) {
 }
 
 // receipt: name left, price right, comment under the name; a tap opens the row's actions under it
-function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, onEdit, onJump, onRemove, icons, md, pinColor }: {
+function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, onEdit, onJump, onRemove, icons, md, pinColor, sel }: {
   l: Line; curs: Cur[]; pageGroup: boolean; where?: string; open: boolean; onToggle: () => void; canJump: boolean; onEdit: () => void; onJump: () => void; onRemove: () => void;
+  sel?: boolean;     // buildTools select mode: a checkbox, the tap selects
   md?: boolean;      // game lab mdLine: a note is whole, as typed (its lines too); a comment keeps its lines
   pinColor?: string; // game lab notePins: the dot's colour – a note's mark here, a comment's mark by the card name
   icons?: boolean;   // pcPanel: ✎ and the blue eye always at hand (a mouse has room); the tap still opens Remove
@@ -1571,9 +1728,10 @@ function ReceiptRow({ l, curs, pageGroup, where = '', open, onToggle, canJump, o
   const dot = (c: string, mt: string) => <Box component="span" aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c, border: '1.5px solid rgba(0,0,0,.5)', flexShrink: 0, mt }} />;
   const wrap = clamp ? { overflowWrap: 'anywhere' } as const : { wordBreak: 'break-word' } as const;
   return (
-    <Box data-lab={l.roll ? 'receipt buildRolls' : l.note ? 'receipt buildNotes' : 'receipt'} sx={{ borderRadius: 1, bgcolor: open ? 'rgba(255,255,255,.05)' : undefined }}>
+    <Box data-lab={l.roll ? 'receipt buildRolls' : l.note ? 'receipt buildNotes' : 'receipt'} sx={{ borderRadius: 1, bgcolor: open || sel ? 'rgba(255,255,255,.05)' : undefined }}>
       <Box sx={{ display: 'flex', alignItems: 'flex-start' }}>
-      <ButtonBase onClick={onToggle} sx={{ display: 'flex', flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 1, py: 0.6, px: 0.5, borderRadius: 1, textAlign: 'left' }}>
+      <ButtonBase onClick={onToggle} {...(sel !== undefined ? { role: 'checkbox', 'aria-checked': sel } : {})} sx={{ display: 'flex', flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 1, py: 0.6, px: 0.5, borderRadius: 1, textAlign: 'left' }}>
+        {sel !== undefined && (sel ? <CheckBox sx={{ fontSize: 19, color: 'primary.main', flexShrink: 0, mt: '1px' }} /> : <CheckBoxOutlineBlank sx={{ fontSize: 19, color: 'text.secondary', flexShrink: 0, mt: '1px' }} />)}
         {l.note ? (
           // buildNotes: the player's own text, no price; the sheet of paper says "not a pick"
           <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>

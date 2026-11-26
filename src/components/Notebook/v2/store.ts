@@ -284,7 +284,7 @@ export function derive(d: Data, runId: string, opts: DeriveOpts = {}): State | n
   for (const e of evs) {
     if (e.k !== 'edit' || dropped.has(e.id)) continue;
     const n = notes.get(e.target);
-    if (n) { notes.set(n.id, { ...n, ...(e.text != null ? { text: e.text } : {}), ...(e.pos ? { pos: e.pos } : {}) }); continue; }
+    if (n) { notes.set(n.id, { ...n, ...(e.text != null ? { text: e.text } : {}), ...(e.pos ? { pos: e.pos } : {}), ...(e.sec !== undefined ? { sec: e.sec ?? undefined } : {}) }); continue; }
     const p = picks.get(e.target);
     if (!p) continue;
     picks.set(p.id, { ...p, ...(e.label != null ? { label: e.label } : {}), ...(e.costs ? { costs: e.costs } : {}), ...(e.memo != null ? { memo: e.memo } : {}), ...(e.sec !== undefined ? { sec: e.sec ?? undefined } : {}), ...(e.pos ? { pos: e.pos } : {}) });
@@ -519,6 +519,11 @@ export function editLine(run: string, l: Line, next: { label: string; costs: Cos
 }
 export function editNote(run: string, id: string, text: string) { push(run, { k: 'edit', target: id, text }); }
 // notePins: a dot dragged to another place – every take of the line moves with it
+// buildTools: entries into a section (null = out of any); returns the edits' ids (dropping them = Undo). Picks and
+// notes only: a roll or the adjustments have no section of their own
+export function moveToSec(run: string, ids: string[], sec: string | null): string[] {
+  return ids.length ? push(run, ...ids.map((target) => ({ k: 'edit' as const, target, sec }))).map((e) => e.id) : [];
+}
 export function movePlace(run: string, ids: string[], pos: Pos) { push(run, ...ids.map((target) => ({ k: 'edit' as const, target, pos }))); }
 // returns the drop events' ids: dropping THEM brings the entries back (Undo)
 export function dropIds(run: string, ids: string[]): string[] { return push(run, ...ids.map((target) => ({ k: 'drop' as const, target }))).map((e) => e.id); }

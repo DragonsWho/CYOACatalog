@@ -58,7 +58,10 @@ export default function AnnouncementBanner() {
     <Box
       sx={{
         position: 'relative',
-        px: { xs: 1.25, sm: 2 },
+        // same width as the search panel (~3 cards), so the strip doesn't span the whole grid
+        maxWidth: 1080,
+        mx: 'auto',
+        px: { xs: 1.25, sm: 2.5 },
         py: 1,
         mb: 2,
         border: '1px solid',
@@ -85,8 +88,7 @@ export default function AnnouncementBanner() {
 
       <Typography
         variant="body2"
-        // capped line length: on a wide screen a long post otherwise runs edge to edge
-        sx={{ mt: 0.5, mx: 'auto', maxWidth: '80ch', textAlign: long ? 'left' : 'center', color: 'text.primary', whiteSpace: 'pre-line' }}
+        sx={{ mt: 0.5, textAlign: long ? 'left' : 'center', color: 'text.primary', whiteSpace: 'pre-line' }}
       >
         {announcement.body ? linkify(announcement.body) : ''}
       </Typography>

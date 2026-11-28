@@ -438,4 +438,6 @@ func registerTrIntakeRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		}
 		return e.Blob(http.StatusOK, "application/json", data)
 	}))
+
+	registerTrLaneRoutes(app, g, wrap, modOnly)
 }

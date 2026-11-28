@@ -45,7 +45,9 @@ routerAdd("GET", "/api/pipeline/review", (e) => {
   try {
     const recs = $app.findAllRecords(
       "game_pipeline_state",
-      $dbx.hashExp({ state: "awaiting_review" })
+      $dbx.hashExp({ state: "awaiting_review" }),
+      // Non-English games wait for the translation desk (data.lane, set by the identity tool).
+      $dbx.exp("COALESCE(json_extract(data, '$.lane'), '') != 'translation'")
     );
     const n = recs ? recs.length : 0;
     console.log("[pipeline/review] found", n, "records");

@@ -2160,6 +2160,8 @@ func main() {
 	registerPublicationQueue(app)
 	registerPublicationQueueAPI(app)
 	registerReviewWorkbench(app)
+	registerIdentityDupes(app)
+	registerIdentitySimilar(app)
 
 	// Trim whitespace around game/author/tag names on DB write. Before registerGameEdits: the slug is
 	// minted from the trimmed title (trim_names.go).

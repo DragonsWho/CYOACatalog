@@ -38,6 +38,7 @@ import type { ForcedAuthMode } from './components/Header/Header';
 const Hosting = lazy(() => import('./components/Hosting/Hosting'));
 const AddGamePage = lazy(() => import('./components/AddGame/AddGamePage'));
 const SuggestionsPanel = lazy(() => import('./components/ModeratorPanel/SuggestionsPanel'));
+const DupesPanel = lazy(() => import('./components/ModeratorPanel/DupesPanel'));
 const CheatPage = lazy(() => import('./components/Cheat/CheatPage'));
 const ChatPage = lazy(() => import('./components/Chat/ChatPage'));
 const EmojiLab = lazy(() => import('./components/EmojiLab/EmojiLab'));
@@ -720,6 +721,7 @@ export default function App() {
                     </ModeratorRoute>
                   }
                 />
+                <Route path="/moderator/dupes" element={<ModeratorRoute perm="review"><DupesPanel /></ModeratorRoute>} />
                 <Route
                   path="/moderator/suggestions"
                   element={

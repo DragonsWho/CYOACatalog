@@ -263,6 +263,19 @@ export interface ImportJob {
 }
 
 // New games in the works (tr_intake.go): draft projects + their worker jobs
+// Non-English games from the pipeline's review queue (identity_lane.go).
+export interface LaneItem {
+  id: string;
+  title: string;
+  author: string;
+  kind: string;
+  state: string;
+  lang?: string;
+  hosted_url: string;
+  source_url: string;
+  created: string;
+}
+
 export interface IntakeItem {
   project: ProjectMeta;
   jobs?: ImportJob[] | null;
@@ -375,6 +388,8 @@ export const trApi = {
   importGame: (form: FormData) =>
     call<{ project: ProjectMeta; job: ImportJob; workers_online: number }>('/admin/import', { method: 'POST', body: form }),
   imports: () => call<{ items: ImportJob[]; workers_online: number }>('/admin/imports'),
+  lane: () => call<{ items: LaneItem[] }>('/admin/lane'),
+  laneReturn: (id: string) => post<{ ok: boolean }>(`/admin/lane/${enc(id)}/return`, {}),
   intake: () => call<{ items: IntakeItem[]; recent: ImportJob[]; quota: Record<string, { left: number; per_day: number }>; role: Role; workers_online: number }>('/admin/intake'),
   aiFile: async (key: string, name: string): Promise<Blob> => {
     const res = await authedFetch(`/api/tr/admin/projects/${enc(key)}/ai/${enc(name)}`);

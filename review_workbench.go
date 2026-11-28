@@ -169,7 +169,8 @@ type rwOverviewItem struct {
 }
 
 func rwOverview(app core.App, c *core.RequestEvent) error {
-	recs, err := app.FindAllRecords(pqQueueCol, dbx.In("state", "awaiting_review", "awaiting_split"))
+	recs, err := app.FindAllRecords(pqQueueCol, dbx.In("state", "awaiting_review", "awaiting_split"),
+		dbx.NewExp(idNotTranslationLane))
 	if err != nil {
 		return c.InternalServerError("list failed", err)
 	}

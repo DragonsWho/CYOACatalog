@@ -20,6 +20,8 @@ import {
 } from '../../pocketbase/pocketbase';
 import { encode as webpencode } from '@jsquash/webp';
 import DOMPurify from 'dompurify';
+import SimilarGames from './SimilarGames';
+import { AddLabPanel, useAddLab } from './lab/addLab';
 import { makeBlurPlaceholder } from '../../utils/blurPlaceholder';
 
 const Step = ({ n, title, hint, children }: {
@@ -92,6 +94,7 @@ export default function ManualCreate() {
   const [cardImage, setCardImage] = useState<File | null>(null);
   const [cyoaImages, setCyoaImages] = useState<File[]>([]);
   const [imgOrLink, setImgOrLink] = useState<'img' | 'link'>('img');
+  const [lab, setLab] = useAddLab();
   const [iframeUrl, setIframeUrl] = useState('');
   const [authors, setAuthors] = useState<Author[]>([]);
   const [availableAuthors, setAvailableAuthors] = useState<Author[]>([]);
@@ -391,6 +394,7 @@ export default function ManualCreate() {
 
   return (
     <Box component="form" onSubmit={handleSubmit}>
+      <AddLabPanel flags={lab} onChange={setLab} />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Build the catalog card yourself – works for image-based CYOAs and for
         games already playable somewhere (including your own{' '}
@@ -407,7 +411,8 @@ export default function ManualCreate() {
               onChange={(e: ChangeEvent<HTMLInputElement>) => setTitle(e.target.value)}
               required
             />
-            {dupGame && (
+            {lab.similar && <SimilarGames title={title} kind={imgOrLink} />}
+            {!lab.similar && dupGame && (
               <Alert severity="warning" sx={{ mt: -1 }}>
                 A game called “{dupGame.title}” already exists —{' '}
                 <RouterLink to={`/game/${gameCanonicalKey(dupGame)}`} target="_blank" rel="noopener noreferrer">

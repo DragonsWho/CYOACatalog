@@ -205,6 +205,10 @@ func publishOne(app core.App, q *core.Record, settings *core.Record) (string, er
 		if existing != nil {
 			rec = existing
 		} else {
+			// Identity gate G3 (identity_guard.go): the verdict may be weeks old.
+			if err := identityPublishGuard(app, q); err != nil {
+				return "", err
+			}
 			rec = core.NewRecord(gamesCol)
 			rec.Id = q.Id
 		}
@@ -292,6 +296,10 @@ func copyFiles(fsys *filesystem.System, q *core.Record, names []string) ([]*file
 }
 
 func handlePublishFailure(app core.App, q *core.Record, perr error) {
+	if hold, ok := asDupHold(perr); ok {
+		identityHold(app, q, hold)
+		return
+	}
 	attempts := q.GetInt("attempts") + 1
 	q.Set("attempts", attempts)
 	q.Set("error", perr.Error())

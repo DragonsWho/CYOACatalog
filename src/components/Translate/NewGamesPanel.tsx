@@ -16,7 +16,7 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { ApiError, ApplyReport, ImportJob, IntakeItem, Role, trApi } from './api';
+import { ApiError, ApplyReport, ImportJob, IntakeItem, LaneItem, Role, trApi } from './api';
 import { timeAgo } from './cards';
 import { LANG_LABEL, useT } from './i18n';
 import { Tip } from './ReleasePanel';
@@ -60,10 +60,13 @@ export default function NewGamesPanel({ prefill, onPrefillUsed }: { prefill?: { 
   }, [live, load]);
 
   const left = (a: string) => quota[a]?.left ?? -1;
+  const [lanePick, setLanePick] = useState<{ url: string; lang: string } | null>(null);
+  const usedPrefill = useCallback(() => { setLanePick(null); onPrefillUsed?.(); }, [onPrefillUsed]);
 
   return (
     <Stack spacing={2}>
-      <AddForm role={role} online={online} importsLeft={left('tr.import')} onAdded={load} prefill={prefill} onPrefillUsed={onPrefillUsed} />
+      <AddForm role={role} online={online} importsLeft={left('tr.import')} onAdded={load} prefill={lanePick ?? prefill} onPrefillUsed={usedPrefill} />
+      <LaneList onTake={(it) => { setLanePick({ url: it.hosted_url, lang: it.lang || 'ko' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
       <Tip id="newgames">{t(
         'How it works: 1) paste a link – the home worker downloads the game, writes the description and tags, takes a screenshot and puts a card in the review queue (3–15 minutes). 2) Translate it: free with Google AI Studio (download the text, upload the answers – a script checks them), or ask the agent (one game a day). 3) Build a preview and play it. 4) "Put on the desk" opens it for proofreading.',
         '사용 방법: 1) 링크를 붙여 넣으면 홈 워커가 게임을 내려받고 설명·태그·스크린샷을 만든 뒤 검토 대기열에 카드를 올립니다 (3–15분). 2) 번역: Google AI Studio로 무료 (텍스트를 내려받고 답을 올리면 스크립트가 검사), 또는 에이전트에게 요청 (하루 1개). 3) 미리보기를 만들어 플레이해 보세요. 4) "Put on the desk"를 누르면 검수가 시작됩니다.')}</Tip>
@@ -74,6 +77,44 @@ export default function NewGamesPanel({ prefill, onPrefillUsed }: { prefill?: { 
         <GameCard key={it.project.key} it={it} role={role} agentLeft={left('tr.agent.translate')} agentPerDay={quota['tr.agent.translate']?.per_day ?? 1} onChanged={load} />
       ))}
     </Stack>
+  );
+}
+
+// Non-English games the pipeline found: they skip the general review queue and wait here. "Take"
+// pastes our hosted copy into the form above (no second download).
+function LaneList({ onTake }: { onTake: (it: LaneItem) => void }) {
+  const t = useT();
+  const [items, setItems] = useState<LaneItem[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const load = useCallback(() => { trApi.lane().then((r) => setItems(r.items)).catch(() => setItems([])); }, []);
+  useEffect(() => { load(); }, [load]);
+  const back = (id: string) => { trApi.laneReturn(id).then(load).catch(() => {}); };
+  if (!items || items.length === 0) return null;
+  return (
+    <Card variant="outlined" sx={{ p: 1.5 }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <Typography variant="subtitle2" sx={{ flex: 1 }}>
+          {t(`From the pipeline: ${items.length} non-English games wait for translation`, `파이프라인에서: 번역을 기다리는 영어 외 게임 ${items.length}개`)}
+        </Typography>
+        <Button size="small" onClick={() => setOpen(!open)}>{open ? t('Hide', '숨기기') : t('Show', '보기')}</Button>
+      </Stack>
+      <Collapse in={open}>
+        <Stack spacing={0.5} sx={{ mt: 1 }}>
+          {items.map((it) => (
+            <Stack key={it.id} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Chip size="small" label={(it.lang || '?').toUpperCase()} />
+              <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap>
+                {it.hosted_url ? <Link href={it.hosted_url} target="_blank" rel="noopener noreferrer">{it.title || it.id}</Link> : (it.title || it.id)}
+                {it.author ? ` – ${it.author}` : ''}
+              </Typography>
+              {it.kind === 'img' && <Chip size="small" variant="outlined" label={t('static', '이미지')} />}
+              <Button size="small" variant="outlined" disabled={!it.hosted_url} onClick={() => onTake(it)}>{t('Take', '가져오기')}</Button>
+              <Button size="small" color="inherit" title={t('Not for the desk: back to the general review queue', '데스크용 아님: 일반 검토 대기열로 돌려보내기')} onClick={() => back(it.id)}>{t('Not for the desk', '데스크용 아님')}</Button>
+            </Stack>
+          ))}
+        </Stack>
+      </Collapse>
+    </Card>
   );
 }
 

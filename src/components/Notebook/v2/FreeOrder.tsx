@@ -26,7 +26,10 @@ export function FreeList({ run, lines, saved, onSaved, row }: {
 }) {
   const shown = freeOrder(lines, saved);
   const box = useRef<HTMLDivElement | null>(null);
-  const [drag, setDrag] = useState<{ key: string; to: number; dy: number } | null>(null);
+  const [drag, setDragState] = useState<{ key: string; to: number; dy: number } | null>(null);
+  // the handlers read the ref: a quick flick sends move / up before React draws the drag's start
+  const live = useRef<{ key: string; to: number; dy: number } | null>(null);
+  const setDrag = (d: { key: string; to: number; dy: number } | null) => { live.current = d; setDragState(d); };
   const start = useRef(0);
 
   // where the dragged row would land: the index among the other rows, by their middles
@@ -46,11 +49,13 @@ export function FreeList({ run, lines, saved, onSaved, row }: {
   const edge = (y: number) => {
     const sc = scroller.current;
     if (!sc) return;
-    const r = sc.getBoundingClientRect();
+    const page = sc === document.scrollingElement; // the page itself: its edges are the window's
+    const r = page ? { top: 0, bottom: window.innerHeight } : sc.getBoundingClientRect();
     if (y < r.top + 28) sc.scrollTop -= 8;
     else if (y > r.bottom - 28) sc.scrollTop += 8;
   };
   const drop = () => {
+    const drag = live.current;
     if (!drag) return;
     const rest = shown.filter((l) => l.key !== drag.key).map((l) => l.key);
     rest.splice(drag.to, 0, drag.key);
@@ -85,7 +90,7 @@ export function FreeList({ run, lines, saved, onSaved, row }: {
                   setDrag({ key: l.key, to: shown.findIndex((x) => x.key === l.key), dy: 0 });
                 }}
                 onPointerMove={(e) => {
-                  if (!drag || drag.key !== l.key) return;
+                  if (live.current?.key !== l.key) return;
                   edge(e.clientY);
                   setDrag({ key: l.key, to: slot(e.clientY, l.key), dy: e.clientY + top() - start.current });
                 }}

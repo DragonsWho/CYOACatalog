@@ -4,7 +4,7 @@
 // comes up with a new reply. Open wishes are pinned on top of "All"; with the wish fields in the schema
 // (st.wish_votes) wishes get support, replies and the coordinator's decision.
 
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Chip, CircularProgress, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -40,10 +40,22 @@ export default memo(function WallPanel() {
   const [side, setSide] = useState<{ wishes: Note[]; problems: number } | null>(null);
   const pinned = filter === '';
 
-  const load = useCallback(() => {
+  const pages = useRef(1); // pages shown: a refresh after a vote / comment keeps the "Older" ones open
+  // keep = re-read every page shown so far (after an action), not only the newest
+  const load = useCallback((keep = false) => {
     // "need votes" (and "wishes" with wish votes) bring the replies to their cards along
     const withReplies = filter === 'open' || (wishVotes && filter === 'wish');
-    Promise.all([trApi.wall(d.key, { kind: filter }), withReplies ? trApi.wall(d.key, { kind: 'comment' }) : null])
+    if (!keep) pages.current = 1;
+    const deep = async () => {
+      const first = await trApi.wall(d.key, { kind: filter });
+      let r = { ...first, items: [...first.items] };
+      for (let i = 1; i < pages.current && r.more && r.items.length; i++) {
+        const o = await trApi.wall(d.key, { kind: filter, before: r.items[r.items.length - 1].created });
+        r = { ...r, items: [...r.items, ...o.items], more: o.more };
+      }
+      return r;
+    };
+    Promise.all([deep(), withReplies ? trApi.wall(d.key, { kind: 'comment' }) : null])
       .then(([r, c]) => {
         const ids = new Set(r.items.map((i) => i.id));
         const extra = c ? c.items.filter((i) => i.type === 'comment' && ids.has(i.edit || i.reply_to || '')) : [];
@@ -58,16 +70,17 @@ export default memo(function WallPanel() {
       .then(([w, p]) => setSide({ wishes: openNotes(w), problems: openNotes(p).length }))
       .catch(() => {});
   }, [d.key]);
-  const changed = useCallback(() => { load(); loadSide(); }, [load, loadSide]);
+  const changed = useCallback(() => { load(true); loadSide(); }, [load, loadSide]);
   useEffect(() => { setItems(null); load(); }, [load]);
   useEffect(() => { loadSide(); }, [loadSide]);
-  useEffect(() => { if (d.feedTick) { load(); loadSide(); } }, [d.feedTick, load, loadSide]);
+  useEffect(() => { if (d.feedTick) { load(true); loadSide(); } }, [d.feedTick, load, loadSide]);
 
   const older = async () => {
     if (!items?.length || !cursor) return;
     const r = await trApi.wall(d.key, { kind: filter, before: cursor });
     setItems([...items, ...r.items]);
     setMore(r.more);
+    pages.current++;
     if (r.items.length) setCursor(r.items[r.items.length - 1].created);
   };
 

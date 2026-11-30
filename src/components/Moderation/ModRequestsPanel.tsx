@@ -3,7 +3,7 @@
 // closed. Read-only for clients; edits via Go /api/custom/mod-requests/update (re-checks
 // isModerator).
 
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Container, Typography, Paper, Box, Button, Chip, CircularProgress, Snackbar,
   Alert, Tabs, Tab, Stack, TextField, Link as MuiLink, Avatar, Tooltip, MenuItem,
@@ -108,7 +108,9 @@ export default function ModRequestsPanel() {
   const actionable = tab === 'open' || tab === 'in_progress';
   const modParam = modFilter === ANY ? undefined : modFilter === NONE ? '' : modFilter;
 
-  const load = useCallback(async () => {
+  // pages of an archive tab shown: a refresh after an action keeps the "Load more" ones open
+  const shownPages = useRef(1);
+  const load = useCallback(async (keep = false) => {
     setLoading(true);
     fetchModNoteCounts('ticket').then(setNoteCounts);
     try {
@@ -129,10 +131,17 @@ export default function ModRequestsPanel() {
         setTotal(sorted.length);
       } else {
         // Archive tabs grow unbounded: server-side sort/filter, paged with "Load more".
+        const n = keep ? shownPages.current : 1;
         const res = await fetchModRequests(tab, 1, PER_PAGE, sort, modParam);
-        setItems(res.items);
+        const all = [...res.items];
+        for (let p = 2; p <= n && all.length < res.totalItems; p++) {
+          const seen = new Set(all.map((t) => t.id));
+          all.push(...(await fetchModRequests(tab, p, PER_PAGE, sort, modParam)).items.filter((t) => !seen.has(t.id)));
+        }
+        setItems(all);
         setTotal(res.totalItems);
-        setPage(1);
+        setPage(n);
+        shownPages.current = n;
       }
     } catch {
       setToast({ msg: 'Failed to load tickets.', sev: 'error' });
@@ -160,6 +169,7 @@ export default function ModRequestsPanel() {
       });
       setTotal(res.totalItems);
       setPage(page + 1);
+      shownPages.current = page + 1;
     } catch {
       setToast({ msg: 'Failed to load tickets.', sev: 'error' });
     } finally {
@@ -173,7 +183,7 @@ export default function ModRequestsPanel() {
       try {
         await updateModRequest(id, body);
         setToast({ msg: okMsg, sev: 'success' });
-        await load();
+        await load(true);
       } catch {
         setToast({ msg: 'Update failed.', sev: 'error' });
       } finally {
@@ -196,7 +206,7 @@ export default function ModRequestsPanel() {
         if (alsoResolve) await updateModRequest(t.id, { status: 'resolved' });
         setReplyDraft((d) => ({ ...d, [t.id]: '' }));
         setToast({ msg: alsoResolve ? 'Replied & resolved.' : 'Reply posted.', sev: 'success' });
-        await load();
+        await load(true);
       } catch {
         setToast({ msg: 'Reply failed.', sev: 'error' });
       } finally {
@@ -234,7 +244,7 @@ export default function ModRequestsPanel() {
       try {
         for (const t of pending) await updateModRequest(t.id, { status: 'resolved' });
         setToast({ msg: `Resolved ${pending.length} ticket(s).`, sev: 'success' });
-        await load();
+        await load(true);
       } catch {
         setToast({ msg: 'Bulk resolve failed.', sev: 'error' });
       } finally {

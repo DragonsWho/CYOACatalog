@@ -57,7 +57,7 @@ export const Btn = forwardRef<HTMLButtonElement, BtnProps>(function Btn({ childr
 export function Chip({ children, onClick, on, icon }: { children: ReactNode; onClick: () => void; on?: boolean; icon?: ReactNode }) {
   return (
     <ButtonBase onClick={onClick} sx={{
-      height: 28, px: 1.1, gap: 0.5, borderRadius: 99, fontSize: 13, flexShrink: 0, whiteSpace: 'nowrap', maxWidth: 260, color: on ? '#fff' : FG,
+      height: 28, px: 1.1, gap: 0.5, borderRadius: 99, fontSize: 13, flexShrink: 0, whiteSpace: 'nowrap', maxWidth: '100%', color: on ? '#fff' : FG,
       bgcolor: on ? 'rgba(255,255,255,.14)' : BTN_BG, border: `1px solid ${on ? 'rgba(255,255,255,.5)' : BTN_BD}`, ...touch, '& svg': { fontSize: 15 },
     }}>{icon}<Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{children}</Box></ButtonBase>
   );
@@ -70,7 +70,9 @@ export function Seg<T extends string | number>({ value, onChange, options, small
         const on = value === v;
         return (
           <ButtonBase key={String(v)} onClick={() => onChange(v)} aria-pressed={on} sx={{
-            height: small ? 26 : 32, px: 1.1, gap: 0.5, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', ...(grow ? { flex: 1, minWidth: 0 } : {}),
+            height: small ? 26 : 32, px: 1.1, gap: 0.5, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap',
+            // a stretched one shares its width: a label that does not fit goes onto two lines, it is never cut off
+            ...(grow ? { flex: '1 1 auto', minWidth: 0, height: 'auto', minHeight: small ? 26 : 32, px: 0.75, py: '3px', whiteSpace: 'normal', lineHeight: 1.15, textAlign: 'center' } : {}),
             color: on ? '#fff' : DIM, bgcolor: on ? 'rgba(255,255,255,.16)' : 'transparent', borderLeft: i ? `1px solid ${BTN_BD}` : 0, ...touch, '& svg': { fontSize: 16 },
           }}>{l}</ButtonBase>
         );
@@ -108,14 +110,11 @@ export function Row({ label, children, top }: { label: string; children: ReactNo
   );
 }
 
-// one line that scrolls sideways instead of wrapping (chips, reasons)
-export function Strip({ children }: { children: ReactNode }) {
+// a row of chips or buttons that wraps onto more lines: a sideways scroller hid what did not fit from a mouse (no
+// scrollbar, no swipe) – users saw two reasons of three. max: a long list (every group of the game) scrolls down.
+export function Strip({ children, max }: { children: ReactNode; max?: number }) {
   return (
-    <Box sx={{
-      display: 'flex', gap: 0.6, alignItems: 'center', overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' }, minWidth: 0, pr: '18px',
-      // the right edge fades: what does not fit is there, a swipe away
-      maskImage: 'linear-gradient(to right, #000 calc(100% - 18px), transparent)', WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 18px), transparent)',
-    }}>{children}</Box>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6, alignItems: 'center', minWidth: 0, ...(max ? { maxHeight: max, overflowY: 'auto', overscrollBehavior: 'contain' } : {}) }}>{children}</Box>
   );
 }
 

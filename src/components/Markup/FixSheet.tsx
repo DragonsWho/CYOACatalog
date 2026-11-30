@@ -219,7 +219,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     if (!rule) return;
     setAboutState(a);
     setRuleN('');
-    setRule({ ...rule, cards: undefined, need: undefined, g: undefined, ...(rule.k === 'requires' ? { n: undefined, unit: undefined } : {}) });
+    setRule({ ...rule, cards: undefined, need: undefined, g: undefined, ...(rule.k === 'requires' ? { n: undefined, unit: undefined, most: undefined } : {}) });
   };
   const setNum = (v: string) => { if (rule) { setRuleN(v); setRule({ ...rule, n: v.trim() === '' || !Number.isFinite(num(v)) ? undefined : num(v) }); } };
   const cost = def?.num === 'cost';
@@ -337,7 +337,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
                 <Seg small grow value={rule.need ?? 1} onChange={(v) => setRule({ ...rule, need: v === 1 ? undefined : v })} options={[[1, 'one of them'], [2, 'two'], [3, 'three'], [0, 'all']]} />
               )}
               {about === 'group' && (
-                <Strip>{near.map((g) => <Chip key={g.id} on={rule.g === g.id} icon={dot(g.col)} onClick={() => setRule({ ...rule, g: g.id })}>{g.n || 'unnamed'}</Chip>)}</Strip>
+                <Strip max={132}>{near.map((g) => <Chip key={g.id} on={rule.g === g.id} icon={dot(g.col)} onClick={() => setRule({ ...rule, g: g.id })}>{g.n || 'unnamed'}</Chip>)}</Strip>
               )}
               {rule.k === 'requires' && about === 'group' && (
                 <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
@@ -348,8 +348,9 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
               )}
               {rule.k === 'requires' && about === 'points' && (
                 <Box sx={{ display: 'flex', gap: 0.6, alignItems: 'center' }}>
-                  <Typography sx={{ fontSize: 13, color: DIM }}>at least</Typography>
-                  <Fld value={ruleN} onChange={setNum} placeholder="5" w={64} numeric label="How many points" />
+                  {/* "at most": a stat that must stay low ("if your Attractiveness is below 2.5") */}
+                  <Seg small value={rule.most ? 'most' : 'least'} onChange={(v) => setRule({ ...rule, most: v === 'most' ? true : undefined })} options={[['least', 'at least'], ['most', 'at most']]} />
+                  <Fld value={ruleN} onChange={setNum} placeholder="5" w={56} numeric label="How many points" />
                   <Fld value={rule.unit ?? ''} onChange={(u) => setRule({ ...rule, unit: u.trim() || null })} placeholder={units[0] ?? 'points'} label="Unit" />
                 </Box>
               )}

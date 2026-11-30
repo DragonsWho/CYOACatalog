@@ -4,7 +4,7 @@
 
 import { authedFetch, pb } from '../../pocketbase/pocketbase';
 import { bundleBase } from '../StaticViewer/bundle';
-import type { MkCard, MkGroup, MkOp } from './model';
+import type { GroupRule, MkCard, MkGroup, MkOp } from './model';
 
 export type SrvState = 'queued' | 'refused' | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'reverted';
 // what the server says about one of my operations; checked = accepted and looked at by a person
@@ -12,9 +12,13 @@ export interface Sync { sid?: string; st: SrvState; checked?: boolean; err?: str
 export type Level = 'guest' | 'newbie' | 'probation' | 'trusted' | 'mod' | 'blocked';
 
 export interface SrvNote { by: string; guest?: boolean; v: number; text: string; at: string }
+// the card / group before an edit as the server keeps them (static_markup_state.go mkCard, the feed's wasG):
+// only these fields – the client's derived ones (hints, edited, a group's cards and colour) are not there
+export type SrvCard = Pick<MkCard, 'id' | 'page' | 'b' | 'n' | 'c' | 'takes' | 'rules' | 'gs' | 'gone' | 'sh'>;
+export type SrvGroup = Pick<MkGroup, 'id' | 'page' | 'b' | 'gone'> & GroupRule;
 // one action of the feed (TZ §8.3); id = the action's first row: vote / decide / withdraw use it
 export interface SrvRow {
-  id: string; game: string; op: MkOp; more?: MkOp[]; was: MkCard | null; wasG?: MkGroup;
+  id: string; game: string; op: MkOp; more?: MkOp[] | null; was: SrvCard | null; wasG?: SrvGroup | null;
   state: SrvState; checked: boolean; mine: boolean; by: string; byId?: string; guest?: boolean;
   up: number; down: number; gup: number; gdown: number; my: number | null; notes?: SrvNote[];
   why: string; at: string; decided?: string; decidedWhy?: string; risk?: string[];
@@ -85,8 +89,41 @@ export async function fetchFeed(game: string | null, cursor = '', state = '', ki
     const qs = q.toString(); // not q.size: Safari < 17 has none, and the filters would drop silently
     const res = await authedFetch(`${url}${qs ? `?${qs}` : ''}`, { headers: guestHeaders() });
     if (!res.ok) return null;
-    return await res.json() as { items: SrvRow[]; next: string };
+    const f = await res.json() as { items: SrvRow[]; next: string };
+    return { ...f, items: (f.items ?? []).map(fixRow) };
   } catch { return null; }
+}
+
+// these actions only (by their ids) – a player's borrowed edits, checked on opening the game
+export async function fetchFeedIds(game: string, ids: string[]): Promise<SrvRow[] | null> {
+  try {
+    const res = await authedFetch(`${bundleBase(game)}/markup/edits?ids=${ids.slice(0, 50).join(',')}`, { headers: guestHeaders() });
+    if (!res.ok) return null;
+    const f = await res.json() as { items: SrvRow[] };
+    return (f.items ?? []).map(fixRow);
+  } catch { return null; }
+}
+
+// a refresh after a vote / decision: the same pages again, so the older ones the reader opened stay open
+export async function fetchPages(get: (cursor: string) => Promise<{ items: SrvRow[]; next: string } | null>, pages: number): Promise<{ items: SrvRow[]; next: string } | null> {
+  const items: SrvRow[] = [];
+  let next = '';
+  for (let i = 0; i < Math.max(1, pages); i++) {
+    const f = await get(next);
+    if (!f) return i ? { items, next } : null;
+    items.push(...f.items);
+    next = f.next;
+    if (!next) break;
+  }
+  const seen = new Set<string>(); // a row may slide to the next page between the calls
+  return { items: items.filter((r) => !seen.has(r.id) && !!seen.add(r.id)), next };
+}
+
+// the card before the edit, checked at the border like any server value: the server sends [] for empty lists
+// (markupState.card), but one odd row must not take the whole list of edits down
+function fixRow(r: SrvRow): SrvRow {
+  const w = r.was;
+  return w ? { ...r, was: { ...w, c: w.c ?? [], rules: w.rules ?? [], gs: w.gs ?? [] } } : r;
 }
 
 async function post(path: string, body: object): Promise<{ state?: SrvState; error?: string }> {

@@ -496,6 +496,10 @@ func TestMarkupSupersede(t *testing.T) {
 	if len(rows) != 4 || rows[1].Was == nil || rows[1].Was.N != "Bow" || rows[0].Was.N != "Longbow" || !rows[3].Mine {
 		t.Fatalf("feed: %+v", rows)
 	}
+	// a card with no price and no rules comes as [] – the client's priceText crashed on null
+	if js, _ := json.Marshal(rows[3].Was); !strings.Contains(string(js), `"c":[]`) || !strings.Contains(string(js), `"rules":[]`) {
+		t.Fatalf("was lists: %s", js)
+	}
 }
 
 func TestMarkupLevelFromLog(t *testing.T) {
@@ -653,5 +657,18 @@ func TestMarkupFeedByParticipant(t *testing.T) {
 	}
 	if rows, _ := env.s.feed("", mkFeedQ{Mine: true}, mkActor{}); len(rows) != 0 {
 		t.Fatalf("nobody's mine: %+v", rows)
+	}
+}
+
+func TestMarkupFeedByIDs(t *testing.T) {
+	env := newMkEnv(t)
+	a := env.send(guest(1), mkOp("name", "0:sword", "n", "Long sword"))
+	env.send(guest(2), mkOp("name", "0:bow", "n", "Long bow"))
+	rows, _ := env.s.feed(mkGameKey, mkFeedQ{IDs: feedIDs(a[0].SID + ",bad id,")}, mkActor{})
+	if len(rows) != 1 || rows[0].ID != a[0].SID {
+		t.Fatalf("ids filter: %+v", rows)
+	}
+	if got := feedIDs("x,,../a"); len(got) != 0 {
+		t.Fatalf("junk ids kept: %v", got)
 	}
 }

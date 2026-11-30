@@ -49,6 +49,8 @@ func TestCheckMarkupBatch(t *testing.T) {
 		{"rule kind", `{` + base + `"card":"0:a","op":"rule","rule":{"id":"r","k":"formula","t":"x"}}`, "unknown kind"},
 		{"rule extra", `{` + base + `"card":"0:a","op":"rule","rule":{"id":"r","k":"note","t":"x","code":"1+1"}}`, "unexpected field"},
 		{"rule mode", `{` + base + `"card":"0:a","op":"rule","rule":{"id":"r","k":"cost_mod","t":"x","mode":"pow"}}`, "mode"},
+		{"rule at most", `{` + base + `"card":"0:a","op":"rule","rule":{"id":"r","k":"requires","t":"x","n":2.5,"unit":"Attractiveness","most":true}}`, ""},
+		{"rule most not bool", `{` + base + `"card":"0:a","op":"rule","rule":{"id":"r","k":"requires","t":"x","n":2,"most":"yes"}}`, "most"},
 		{"rule cards", `{` + base + `"card":"0:a","op":"rule","rule":{"id":"r","k":"requires","t":"x","cards":["0:q"]}}`, "no such card"},
 		{"rules cap", `{` + base + `"card":"0:b","op":"rule","rule":{"id":"r","k":"note","t":"x"}}`, "rules per card"},
 		{"groups cap", `{` + base + `"card":"0:b","op":"group","g":"0:§s1","on":true}`, "groups"},

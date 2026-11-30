@@ -132,7 +132,8 @@ export function styleCss(s: CardStyle, game: string): CSSProperties {
     ...(s.pat !== 'none' ? pattern(s.pat, hexA(col(s.pc), s.po)) : { backgroundImage: 'none' }),
     boxShadow: shadow || 'none',
     borderRadius: s.r,
-    ...(fx ? { backdropFilter: fx, WebkitBackdropFilter: fx } : {}),
+    // always set: 'none' must beat the old .mk-off class (grey backdrop) the card still wears
+    backdropFilter: fx ?? 'none', WebkitBackdropFilter: fx ?? 'none',
   };
 }
 

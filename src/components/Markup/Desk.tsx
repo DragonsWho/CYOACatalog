@@ -21,7 +21,9 @@ import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
 import type { MkOp, Px } from './model';
 import { opText, pickText, priceText } from './model';
 import { PageCut } from './PageCanvas';
-import { Level, SrvRow, decideEdit, fetchFeed, isRequest, myLevel, rollbackAuthor, srvTime, voteEdit, withdrawEdit } from './sync';
+import MkSafe from './Safe';
+import { mkLentFrom, mkVoted } from './store';
+import { Level, SrvRow, decideEdit, fetchFeed, fetchPages, isRequest, myLevel, rollbackAuthor, srvTime, voteEdit, withdrawEdit } from './sync';
 import { BAD, Btn, DIM, Fld, OK, Seg, Tag, WARN } from './ui';
 
 type View = 'proposed' | 'all' | 'ask' | 'mine';
@@ -66,7 +68,11 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
     : r.state === 'accepted' ? [r.checked ? 'out' : 'out · unchecked', OK] : STATE[r.state] ?? [r.state, DIM];
   const waited = r.state === 'proposed' ? Date.now() - srvTime(r.at) : 0;
   const done = (x: { error?: string }) => { if (x.error) setErr(x.error); else { setErr(''); onChanged(); } };
-  const cast = (v: 1 | -1) => { const next = vote === v ? 0 : v; setVote(next); void voteEdit(r.game, r.id, next).then(done); };
+  const cast = (v: 1 | -1) => {
+    const next = vote === v ? 0 : v;
+    setVote(next);
+    void voteEdit(r.game, r.id, next).then((x) => { if (!x.error) mkVoted(r.game, r.id, next, { st: r.state, mine: r.mine, op: r.op, more: r.more, at: srvTime(r.at) }); done(x); });
+  };
   const send = () => {
     if (!text.trim()) return;
     const p = say === 'undoAll' ? rollbackAuthor(r.game, r.id, text.trim(), site)
@@ -168,13 +174,19 @@ export default function MarkupDesk() {
   // Waiting = edits to check, Requests = open requests; both oldest first
   const queue = view === 'proposed' || view === 'ask';
   const asked = useRef(0); // a late answer for a tab already left must not overwrite the new one
-  const load = useCallback((cursor = '') => {
+  const pages = useRef(1); // pages shown: a refresh after an action keeps "Older" ones open
+  // cursor = the next page; '' = from the start; keep = a refresh of every page shown so far
+  const load = useCallback((cursor = '', keep = false) => {
     const n = ++asked.current;
-    void fetchFeed(fGame || null, cursor, queue ? 'proposed' : '', view === 'proposed' ? 'edit' : view === 'ask' ? 'ask' : '', queue, view === 'mine' ? 'me' : fBy).then((f) => {
+    const get = (c: string) => fetchFeed(fGame || null, c, queue ? 'proposed' : '', view === 'proposed' ? 'edit' : view === 'ask' ? 'ask' : '', queue, view === 'mine' ? 'me' : fBy);
+    void (keep ? fetchPages(get, pages.current) : get(cursor)).then((f) => {
       if (n !== asked.current) return;
       if (!f) { setFailed(true); return; }
       setFailed(false);
+      if (cursor) pages.current++;
+      else if (!keep) pages.current = 1;
       setRows((x) => (cursor ? [...(x ?? []), ...f.items] : f.items));
+      for (const g of new Set(f.items.map((r) => r.game))) mkLentFrom(g, f.items);
       setNext(f.next);
     });
     void myLevel().then(setLevel);
@@ -206,7 +218,7 @@ export default function MarkupDesk() {
       {failed && <Typography sx={{ py: 3, color: 'text.secondary' }}>The markup server does not answer.</Typography>}
       {rows && !shown.length && <Typography sx={{ py: 3, color: 'text.secondary' }}>{view === 'proposed' ? 'Nothing waits for a check.' : view === 'ask' ? 'No open requests.' : 'No edits here yet.'}</Typography>}
       <Box sx={{ '& > :first-of-type': { borderTop: 0 } }}>
-        {shown.map((r) => <DeskRow key={r.id} r={r} m={mans[r.game]} level={level} guest={!user} onChanged={() => load()} filter={filter} />)}
+        {shown.map((r) => <MkSafe key={r.id} what="edit row" line><DeskRow r={r} m={mans[r.game]} level={level} guest={!user} onChanged={() => load('', true)} filter={filter} /></MkSafe>)}
       </Box>
       {next && <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}><Btn small onClick={() => load(next)}>{queue ? 'More' : 'Older edits'}</Btn></Box>}
     </Container>

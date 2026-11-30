@@ -26,6 +26,7 @@ export interface MkRule {
   n?: number;            // a price change (in what the player pays: −2 = two cheaper), a count, an amount of points
   mode?: CostMode;       // how n changes a price: added (default), multiplied by, or becomes the price
   unit?: string | null;
+  most?: boolean;        // requires points: at most n (the stat must not be above it), not at least
   ref?: MkRef;
 }
 
@@ -317,8 +318,8 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
       } else if (grp) {
         if (inG < (r.n ?? 1)) unmet(`Requires ${r.n ?? 1} from ${gname(grp.id)}`);
       } else if (r.n != null) {
-        const v = x.cur.get(unitKey(r.unit));
-        if (v != null && v < r.n) unmet(`Requires ${r.n} ${r.unit || 'points'}`);
+        const v = x.cur.get(unitKey(r.unit)) ?? 0; // no such currency in the build yet = 0 of it
+        if (r.most ? v > r.n : v < r.n) unmet(`Requires ${r.most ? 'at most ' : ''}${r.n} ${r.unit || 'points'}`);
       }
     } else if (r.k === 'excludes') {
       if (got.length) clash(`Not with ${names(got)}`);
@@ -394,7 +395,7 @@ export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string)
   if (r.k === 'requires') {
     if (ids.length) return `Requires ${ids.length === 1 ? '' : r.need === 0 ? 'all of ' : r.need && r.need > 1 ? `${r.need} of ` : 'one of '}${what}`;
     if (r.g) return `Requires ${r.n ?? 1} from ${what}`;
-    if (r.n != null) return `Requires ${r.n}${u || ' points'}`;
+    if (r.n != null) return `Requires ${r.most ? 'at most ' : ''}${r.n}${u || ' points'}`;
   }
   if (r.k === 'excludes' && what) return `Not with ${what}`;
   if (r.k === 'cost_mod' && r.n != null) return `${num}${u}${what ? ` with ${what}` : ''}`;

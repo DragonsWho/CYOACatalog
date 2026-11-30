@@ -31,12 +31,13 @@ import FixSheet from './FixSheet';
 import { Floats } from './floats';
 import FrameEditor from './FrameEditor';
 import GroupSheet from './GroupSheet';
-import { MkCard, MkGroup, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, samePrice, viewCard } from './model';
+import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, samePrice, viewCard } from './model';
 import { PageCut } from './PageCanvas';
 import { cursOf, dropTake, priceOf, reprice, sameCosts, stateOf, takeCard, takenOf } from './play';
-import { MkPrefs, mkBefore, mkClose, mkEdit, mkOpen, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, useMk } from './store';
-import { Level, SrvNote, SrvRow, SrvState, decideEdit, fetchFeed, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
+import { MkPrefs, mkBefore, mkClose, mkEdit, mkOpen, mkLentFrom, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
+import { Level, SrvCard, SrvGroup, SrvNote, SrvRow, SrvState, decideEdit, fetchFeed, fetchPages, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
 import { ACCENT, BAD, Btn, DIM, GroupIcon, INFO, Label, OK, RuleIcon, Seg, Tag, Tick, WARN } from './ui';
+import MkSafe from './Safe';
 
 // a plain value goes before each color-mix(): browsers without it (Safari < 16.2) keep the plain one
 const CSS = `
@@ -255,7 +256,7 @@ function CardPopover() {
       bgcolor: MENU_BG, color: FG, border: `1px solid ${PANEL_BD}`, borderRadius: '10px', boxShadow: '0 8px 24px rgba(0,0,0,.6)', overflow: 'hidden',
     }}>
       <Box sx={{ px: 1.25, pt: 1, pb: 0.9 }}>
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1 }}>
           <Typography sx={{ flex: 1, minWidth: 0, fontSize: 14.5, fontWeight: 700, lineHeight: 1.25 }}>{card.n || 'Unnamed card'}</Typography>
           <PriceText c={v.price} size={14} />
         </Box>
@@ -368,9 +369,9 @@ function Choice<K extends 'frames' | 'picked' | 'rules' | 'unmet'>({ k, label, s
   const mk = useMk();
   return (
     <Box sx={{ py: 1.1, borderTop: first ? 0 : `1px solid ${PANEL_BD}` }}>
-      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.7 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1, mb: 0.7 }}>
         <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{label}</Typography>
-        <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>{sub}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.3 }}>{sub}</Typography>
       </Box>
       <Seg grow value={mk.prefs[k] as string} onChange={(v) => mkSetPrefs({ [k]: v } as Partial<MkPrefs>)} options={options as [string, string][]} />
     </Box>
@@ -401,9 +402,9 @@ function GameLook() {
   };
   return (
     <Box sx={{ py: 1.1, borderTop: `1px solid ${PANEL_BD}` }}>
-      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.8 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1, mb: 0.8 }}>
         <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>Game’s colour</Typography>
-        <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>outlines and picks, for everyone</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.3 }}>outlines and picks, for everyone</Typography>
       </Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
         {LOOKS.map((c) => (
@@ -437,9 +438,9 @@ function PrefsPanel({ wide }: { wide: boolean }) {
       <Choice k="rules" label="Rule marks" sub="icons in a card’s corner" options={[['off', 'Off'], ['badge', 'Badge'], ['dim', 'Dim misfits']]} />
       {mk.prefs.rules === 'dim' && <Check on={mk.prefs.byTrust} onClick={() => mkSetPrefs({ byTrust: !mk.prefs.byTrust })} title="Dim only where people checked the markup" sub="experimental – unchecked games show badges at most" />}
       <Box sx={{ pt: 1.1, borderTop: `1px solid ${PANEL_BD}` }}>
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1 }}>
           <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>Numbers over the points</Typography>
-          <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>“+12”, “−5” when a card is taken</Typography>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.3 }}>“+12”, “−5” when a card is taken</Typography>
         </Box>
         <Check plain on={mk.prefs.flBar} onClick={() => mkSetPrefs({ flBar: !mk.prefs.flBar })} title="While the build is folded away" sub="the bar on a phone, a folded window" />
         <Check plain on={mk.prefs.flOpen} onClick={() => mkSetPrefs({ flOpen: !mk.prefs.flOpen })} title="While the build’s list is open" sub="there the new line shows itself" />
@@ -456,7 +457,7 @@ function PrefsPanel({ wide }: { wide: boolean }) {
 // one action in the list (a group made of five cards is one line: `more` holds the rest). Counts come from the
 // server and already hold my vote (`my`); a line of mine made in this browser is `local`.
 interface FeedItem {
-  op: MkOp; was: MkCard | undefined; wasG?: MkGroup; more?: MkOp[]; mine: boolean; local: boolean; by: string;
+  op: MkOp; was: SrvCard | undefined; wasG?: SrvGroup; more?: MkOp[]; mine: boolean; local: boolean; by: string;
   up: number; down: number; gup: number; gdown: number; my: number;
   sid?: string; st?: SrvState; checked?: boolean; err?: string; notes?: SrvNote[]; decidedWhy?: string;
 }
@@ -491,9 +492,11 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const game = mk.game!;
   const card = mk.byId.get(op.card);
   const isG = op.op === 'sec' || op.op === 'unsec';
-  const grp = isG ? mk.groups.find((g) => g.id === op.g) ?? it.wasG : undefined;
+  // the group as this page has it; else as the server had it before the edit (no list of cards there)
+  const live = isG ? mk.groups.find((g) => g.id === op.g) : undefined;
+  const grp = live ?? (isG ? it.wasG : undefined);
   const moved = it.more ?? [];
-  const lead = isG ? mk.byId.get(grp?.cards[0] ?? moved[0]?.card ?? '') : undefined; // a group's line shows its heading, else its first card
+  const lead = isG ? mk.byId.get(live?.cards[0] ?? moved[0]?.card ?? '') : undefined; // a group's line shows its heading, else its first card
   const gname = (id: string) => `“${mk.groups.find((g) => g.id === id)?.n || 'group'}”`;
   const box = op.op === 'box' || op.op === 'add' ? op.b : isG ? grp?.b ?? lead?.b : (card ?? was)?.b;
   const boxPage = isG && !grp?.b && lead ? lead.page : op.page;
@@ -525,7 +528,8 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
     const next = vote === v ? 0 : v;
     setVote(next);
     if (guest) onGuestVote();
-    void voteEdit(game, it.sid, next).then(done);
+    const sid = it.sid;
+    void voteEdit(game, sid, next).then((r) => { if (!r.error) mkVoted(game, sid, next, { st: it.st, mine: it.mine, op: it.op, more: it.more, at: it.op.at }); done(r); });
   };
   const send = () => {
     if (!it.sid || !text.trim()) return;
@@ -555,6 +559,7 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
           {kind && <Box component="span" sx={{ color: DIM }}>{kind}: </Box>}
           {wasText != null && <><Box component="span" sx={{ color: DIM, textDecoration: 'line-through' }}>{wasText}</Box>{' → '}</>}<b>{nowText}</b>
         </Typography>
+        {it.sid && mk.lent[it.sid] && <Typography sx={{ fontSize: 11.5, color: DIM }}>On for you: you voted for it. Gone if it is turned down.</Typography>}
         <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.35 }}>
           {op.why} · {it.mine ? 'you' : it.by} · {ago(op.at)}
           {ref && <> · <ButtonBase onClick={() => { mkUi({ panel: null }); if (ref.card) showCard(ref.card); }} sx={{ fontSize: 11.5, color: '#90caf9', verticalAlign: 'baseline', gap: 0.25 }}><PlaceOutlined sx={{ fontSize: 13 }} />{ref.card ? mk.byId.get(ref.card)?.n ?? 'a place' : `page ${ref.page + 1}`}</ButtonBase></>}
@@ -594,7 +599,7 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
 }
 
 const fromSrv = (r: SrvRow, local: boolean): FeedItem => ({
-  op: { ...r.op, at: srvTime(r.at) }, was: r.was ?? undefined, wasG: r.wasG, more: r.more, mine: r.mine, local, by: r.by,
+  op: { ...r.op, at: srvTime(r.at) }, was: r.was ?? undefined, wasG: r.wasG ?? undefined, more: r.more ?? undefined, mine: r.mine, local, by: r.by,
   up: r.up, down: r.down, gup: r.gup, gdown: r.gdown, my: r.my ?? 0, sid: r.id, st: r.state, checked: r.checked, notes: r.notes, decidedWhy: r.decidedWhy,
 });
 
@@ -607,13 +612,16 @@ function EditsPanel({ wide }: { wide: boolean }) {
   const [next, setNext] = useState('');
   const [level, setLevel] = useState<Level>('guest');
   const game = mk.game;
-  const load = useCallback(() => {
+  const pages = useRef(1); // pages shown: a refresh after a vote keeps "Older edits" open
+  // keep = a refresh of every page shown so far (after an action), not a fresh start
+  const load = useCallback((keep = false) => {
     if (!game) return;
-    void fetchFeed(game).then((f) => { if (!f) return; setSrv(f.items); setNext(f.next); mkSyncFrom(f.items); });
+    if (!keep) pages.current = 1;
+    void fetchPages((c) => fetchFeed(game, c), keep ? pages.current : 1).then((f) => { if (!f) return; setSrv(f.items); setNext(f.next); mkSyncFrom(f.items); mkLentFrom(game, f.items); });
     void myLevel().then(setLevel);
   }, [game]);
-  useEffect(load, [load, user?.id]);
-  const more = () => { if (game && next) void fetchFeed(game, next).then((f) => { if (f) { setSrv((x) => [...(x ?? []), ...f.items]); setNext(f.next); mkSyncFrom(f.items); } }); };
+  useEffect(() => load(), [load, user?.id]);
+  const more = () => { if (game && next) void fetchFeed(game, next).then((f) => { if (f) { pages.current++; setSrv((x) => [...(x ?? []), ...f.items]); setNext(f.next); mkSyncFrom(f.items); mkLentFrom(game, f.items); } }); };
   const byOp = useMemo(() => {
     const out = new Map<string, SrvRow>();
     for (const r of srv ?? []) if (r.mine) out.set(r.op.id, r);
@@ -661,7 +669,7 @@ function EditsPanel({ wide }: { wide: boolean }) {
           {who === 'mine' ? 'You have not changed anything here yet.' : 'No edits yet.'}
         </Typography>
       )}
-      <Box sx={{ '& > :first-of-type': { borderTop: 0 } }}>{rows.map((it) => <EditRow key={it.sid ?? it.op.id} it={it} guest={!user} level={level} onGuestVote={() => setNudge((x) => x + 1)} onChanged={load} />)}</Box>
+      <Box sx={{ '& > :first-of-type': { borderTop: 0 } }}>{rows.map((it) => <MkSafe key={it.sid ?? it.op.id} what="edit row" line><EditRow it={it} guest={!user} level={level} onGuestVote={() => setNudge((x) => x + 1)} onChanged={() => load(true)} /></MkSafe>)}</Box>
       {next && who === 'all' && <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}><Btn small onClick={more}>Older edits</Btn></Box>}
       {rows.length > 0 && <Label sx={{ py: 1, textTransform: 'none', letterSpacing: 0, fontWeight: 500, fontSize: 11.5 }}>
         {srv ? 'Edits for everyone go out once people check them; the rest stay in this browser.' : 'Your edits are kept in this browser for now.'}

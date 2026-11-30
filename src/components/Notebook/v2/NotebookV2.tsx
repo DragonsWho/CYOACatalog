@@ -22,6 +22,8 @@ import Casino from '@mui/icons-material/Casino';
 import History from '@mui/icons-material/History';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Settings from '@mui/icons-material/SettingsOutlined';
+import DoNotTouchOutlined from '@mui/icons-material/DoNotTouchOutlined';
+import { setStaticMode } from '../../../utils/staticMode';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
@@ -30,6 +32,7 @@ import VisibilityOff from '@mui/icons-material/VisibilityOffOutlined';
 import SwapHoriz from '@mui/icons-material/SwapHoriz';
 import OpenInFull from '@mui/icons-material/OpenInFull';
 import DragIndicator from '@mui/icons-material/DragIndicator';
+import { FreeList, loadFree } from './FreeOrder';
 import MoreHoriz from '@mui/icons-material/MoreHoriz';
 import AlignHorizontalLeft from '@mui/icons-material/AlignHorizontalLeft';
 import AlignHorizontalRight from '@mui/icons-material/AlignHorizontalRight';
@@ -609,7 +612,7 @@ function LazyBar({ st, series, run, getPos, panel, above, onCur, onOpen, onHide 
         setTyping(null);
       }} />}
       <Stack direction="row" alignItems="center" spacing={0.5}>
-        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ overflowX: 'auto', flex: 1, minWidth: 0, scrollbarWidth: 'none' }}>
+        <Stack data-wheel-x direction="row" alignItems="center" spacing={0.5} sx={{ overflowX: 'auto', flex: 1, minWidth: 0, scrollbarWidth: 'none' }}>
           {!curs.length && <Button size="small" startIcon={<Add />} onClick={() => onCur({ k: 'setup' })} sx={{ textTransform: 'none' }}>Count points</Button>}
           {curs.map((c) => (
             <OldChip key={c.id} c={c} pend={pending?.cur === c.id ? pending.delta : 0} hold={hold} step={hold ? c.step ?? 1 : step}
@@ -730,9 +733,15 @@ function Panel({
   const mark = lab('negMark');
   // recentOrder: while playing the newest entry is last (in sight above the line); the post keeps the game's order
   const recentOn = lab('recentOrder');
-  const [order, setOrderState] = useState<'recent' | 'game'>(() => (lsGet('nb2.order') === 'game' ? 'game' : 'recent'));
-  const setOrder = (o: 'recent' | 'game') => { lsSet('nb2.order', o); setOrderState(o); };
-  const recent = recentOn && order === 'recent';
+  // freeOrder: a third order, the player's own (rows dragged by a handle; FreeOrder.tsx)
+  const freeOn = recentOn && lab('freeOrder');
+  type Order = 'recent' | 'game' | 'free';
+  const [order, setOrderState] = useState<Order>(() => { const o = lsGet('nb2.order'); return o === 'game' || o === 'free' ? o : 'recent'; });
+  const setOrder = (o: Order) => { lsSet('nb2.order', o); setOrderState(o); };
+  const free = freeOn && order === 'free';
+  const recent = recentOn && (order === 'recent' || (order === 'free' && !freeOn));
+  const [freeKeys, setFreeKeys] = useState<{ run: string; keys: string[] }>({ run: '', keys: [] });
+  const freeSaved = freeKeys.run === (st?.run.id ?? '') ? freeKeys.keys : loadFree(st?.run.id ?? '');
   const blurAll = () => { const a = document.activeElement; if (a instanceof HTMLElement) a.blur(); };
   const [editing, setEditing] = useState<Line | null>(null);
   // notePins: a dot's "Edit" – the line with that key into the input line (the sheet may be opening just now)
@@ -903,7 +912,7 @@ function Panel({
           </ButtonBase>
           {/* pointsList: the totals only while the points list is away (typing); a tap brings it back.
               (The window shows its folded totals on a line of their own, under the head.) */}
-          <Stack direction="row" spacing={0.25} sx={{ overflowX: 'auto', minWidth: 0, flex: 1, scrollbarWidth: 'none' }}>
+          <Stack data-wheel-x direction="row" spacing={0.25} sx={{ overflowX: 'auto', minWidth: 0, flex: 1, scrollbarWidth: 'none' }}>
             {!w && !(pts && tools) && curs.map((c) => (
               <ButtonBase key={c.id} data-nb-cur={c.id} onClick={() => (ptsM ? onMode('points') : pts ? blurAll() : onCur({ k: 'cur', id: c.id }))}
                 aria-label={`${c.name} ${fmt(c.value)}: ${ptsM ? 'set up the points' : pts ? 'show the points' : 'edit'}`}
@@ -1073,8 +1082,12 @@ function Panel({
           <Stack data-lab={recentOn ? 'recentOrder' : undefined} direction="row" alignItems="center" spacing={0.5} useFlexGap>
             {/* a narrow build: the word gives its room to the buttons */}
             <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: 11.5, fontWeight: 800, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', visibility: crowded && headStep < 2 ? 'hidden' : undefined }}>Build</Typography>
-            {recentOn && (['recent', 'game'] as const).map((o) => (
-              <ButtonBase key={o} onClick={() => { onBrowse(); setOrder(o); }} aria-pressed={order === o} sx={headBtn(order === o)}>{o === 'recent' ? 'Newest last' : 'Game order'}</ButtonBase>
+            {recentOn && (freeOn ? (['recent', 'game', 'free'] as const) : (['recent', 'game'] as const)).map((o) => (
+              <Tooltip key={o} title={o === 'free' ? 'Your own order: drag the rows by their handle' : ''}>
+                <ButtonBase data-lab={o === 'free' ? 'freeOrder' : undefined} onClick={() => { onBrowse(); setOrder(o); }} aria-pressed={order === o || (o === 'recent' && recent)} sx={headBtn(order === o || (o === 'recent' && recent))}>
+                  {o === 'recent' ? 'Newest last' : o === 'game' ? 'Game order' : 'Free'}
+                </ButtonBase>
+              </Tooltip>
             ))}
             {noteCount > 0 && !md && (
               <Tooltip title={showNotes ? 'Hide the notes' : 'Show the notes'}>
@@ -1100,6 +1113,9 @@ function Panel({
         )}
         {empty ? (
           fit || w ? <Empty2 curs={curs} journal={view === 'journal'} pts={pts} notes={notesOn} md={md} onTry={(text) => setPrefill({ text, n: Date.now() })} /> : <Empty />
+        ) : view === 'build' && free ? (
+          <FreeList run={runId} lines={shown.flatMap((g) => g.lines)} saved={freeSaved} onSaved={(keys) => setFreeKeys({ run: runId, keys })}
+            row={(l) => row(l, false, [l.sec, !l.unnamed && l.page != null ? `p.${l.page + 1}` : null].filter(Boolean).join(' · '))} />
         ) : view === 'build' && recent ? (
           shown.flatMap((g) => g.lines).sort((a, b) => a.last - b.last)
             .map((l) => row(l, false, [l.sec, !l.unnamed && l.page != null ? `p.${l.page + 1}` : null].filter(Boolean).join(' · ')))
@@ -1344,6 +1360,11 @@ function SettingsMenu({ up, pc, win, onHide, onClose, onDots }: { up: boolean; p
           <span>Note dots<Box component="span" sx={sub}>size and colour of the dots on the game</Box></span>
         </ButtonBase>
       )}
+      {/* static mode: no card taps, the classic calculator (counters, dice, notes); its head has the way back */}
+      <ButtonBase data-nb-static onClick={() => { onClose(); setStaticMode(true); }} sx={item}>
+        <DoNotTouchOutlined sx={{ fontSize: 18 }} />
+        <span>Static mode<Box component="span" sx={sub}>no clickable cards – the classic calculator with dice and notes</Box></span>
+      </ButtonBase>
       {onHide && (
         <ButtonBase onClick={() => { onClose(); onHide(); }} sx={item}>
           <VisibilityOff sx={{ fontSize: 18 }} />
@@ -2025,7 +2046,7 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   );
   const postNote = lab('postNotes');
   const leanKeys = (
-    <Stack data-lab="leanKeys" direction="row" spacing={0.75} sx={{ px: 1, pb: 0.5, pt: 0.25, overflowX: 'auto', flexShrink: 0, scrollbarWidth: 'none' }} onMouseDown={pd}>
+    <Stack data-lab="leanKeys" data-wheel-x direction="row" spacing={0.75} sx={{ px: 1, pb: 0.5, pt: 0.25, overflowX: 'auto', flexShrink: 0, scrollbarWidth: 'none' }} onMouseDown={pd}>
       <KeyBtn label="Plus: you get points" onClick={() => insert('+', 'sign')}>+</KeyBtn>
       {curs.map((c) => <KeyBtn key={c.id} color={c.color} label={`${c.name}: its letter`} onClick={() => insert(c.short[0] ?? c.name)}>{c.short[0] ?? c.name}</KeyBtn>)}
       {md ? <KeyBtn wide label="A card: its name in brackets, then the price" onClick={wrapCard}>[ ]</KeyBtn>
@@ -2087,7 +2108,7 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
   return (
     <Box data-nb-line sx={{ borderTop: look ? `1px solid ${PANEL_BD}` : 1, borderColor: look ? undefined : 'divider', flexShrink: 0, bgcolor: look ? 'transparent' : 'background.paper' }}>
       {suggs.length > 0 && (row ? (
-        <Stack data-lab="suggRow" direction="row" spacing={0.75} sx={{ px: 1, pt: 0.5, overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 }} onMouseDown={pd}>
+        <Stack data-lab="suggRow" data-wheel-x direction="row" spacing={0.75} sx={{ px: 1, pt: 0.5, overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 }} onMouseDown={pd}>
           {suggs.map((s, i) => (
             <ButtonBase key={`${s.from}:${s.label}:${s.card?.key ?? ''}`} onClick={() => takeSugg(s)} sx={{ flexShrink: 0, height: 28, px: 1.1, gap: 0.6, borderRadius: 99, border: `1px solid ${BTN_BD}`, bgcolor: BTN_BG }}>
               {tabHint && pcKeys && i === 0 && <TabKey />}

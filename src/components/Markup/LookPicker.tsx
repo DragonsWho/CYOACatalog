@@ -80,9 +80,9 @@ export default function LookPicker({ which }: { which: 'pick' | 'off' }) {
   };
   return (
     <Box sx={{ py: 1.1, borderTop: `1px solid ${PANEL_BD}` }}>
-      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.7 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1, mb: 0.7 }}>
         <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{which === 'pick' ? 'Picked cards' : 'Cards that do not fit'}</Typography>
-        <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>{which === 'pick' ? 'a card in your build' : 'a requirement unmet, a group full'}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.3 }}>{which === 'pick' ? 'a card in your build' : 'a requirement unmet, a group full'}</Typography>
       </Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.4 }}>
         <Tile s={gameS} game={mk.look} on={id === 'game'} label="Game’s" onClick={() => choose('game')} />

@@ -1339,11 +1339,26 @@ func (s *markupSvc) username(cache map[string]string, uid string) string {
 type mkFeedQ struct {
 	State, Card, Kind, Cursor, User string
 	Old, Mine                       bool
+	IDs                             []any // only these actions (their first rows' ids): a player's borrowed edits
 }
 
 func feedQ(q url.Values) mkFeedQ {
 	return mkFeedQ{State: q.Get("state"), Card: q.Get("card"), Kind: q.Get("kind"), Cursor: q.Get("cursor"),
-		User: q.Get("user"), Old: q.Get("order") == "old", Mine: q.Get("mine") == "1"}
+		User: q.Get("user"), Old: q.Get("order") == "old", Mine: q.Get("mine") == "1", IDs: feedIDs(q.Get("ids"))}
+}
+
+// ids=a,b,c → at most one page of record ids; anything else in the list is dropped
+func feedIDs(v string) []any {
+	var out []any
+	for _, id := range strings.Split(v, ",") {
+		if len(out) >= mkPage {
+			break
+		}
+		if len(id) == 15 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789") == "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // feed: actions newest first (or oldest, f.Old); game "" = the whole site.
@@ -1364,6 +1379,9 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 	}
 	if f.User != "" {
 		q = q.AndWhere(dbx.HashExp{"user": f.User})
+	}
+	if len(f.IDs) > 0 {
+		q = q.AndWhere(dbx.In("id", f.IDs...))
 	}
 	if f.Mine {
 		switch {

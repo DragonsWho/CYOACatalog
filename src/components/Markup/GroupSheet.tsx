@@ -140,7 +140,7 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
           <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
             <Typography sx={{ fontSize: 13, color: DIM, flexShrink: 0 }}>at least</Typography>
             <Fld value={minN} onChange={setMinN} placeholder="0" w={54} numeric label="How many at least" />
-            <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>{int(minN) ? 'must be picked' : '0 – may be skipped'}</Typography>
+            <Typography sx={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.2, color: 'text.secondary' }}>{int(minN) ? 'must be picked' : '0 – may be skipped'}</Typography>
             <Btn small on={more} icon={<ExpandMore sx={{ transform: more ? 'rotate(180deg)' : undefined }} />} onClick={() => setMore(!more)} sx={{ ml: 'auto' }}>More</Btn>
           </Box>
           {more && (

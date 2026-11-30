@@ -285,19 +285,23 @@ func (s *markupState) apply(o markupOp) {
 }
 
 // card returns a copy of a card with gone groups dropped (as applyOps does at the end).
+// Lists are never null in the copy: the client reads it as a card (feed "was"), where no price is [].
 func (s *markupState) card(id string) *mkCard {
 	c := s.Cards[id]
 	if c == nil {
 		return nil
 	}
 	cp := *c
-	cp.Gs = nil
+	cp.Gs = []string{}
 	for _, g := range c.Gs {
 		if x := s.Groups[g]; x != nil && !x.Gone {
 			cp.Gs = append(cp.Gs, g)
 		}
 	}
-	cp.Rules = append([]any(nil), c.Rules...)
+	cp.Rules = append([]any{}, c.Rules...)
+	if cp.C == nil {
+		cp.C = []any{}
+	}
 	return &cp
 }
 

@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { BundleManifest, fetchBundleJson } from '../StaticViewer/bundle';
 import { MkCard, MkCtx, MkGroup, MkOp, MkRule, NewOp, Price, Px, applyOps, groupAt, mkCtx, mkId } from './model';
 import { CardStyle, OFF_DEF, OFF_PRESETS, PICK_DEF, PICK_PRESETS, cleanStyle, presetOf } from './looks';
-import { SrvRow, Sync, Transient, loadSync, saveSync, sendAction, withdrawEdit } from './sync';
+import { SrvRow, SrvState, Sync, Transient, fetchFeedIds, loadSync, saveSync, sendAction, srvTime, withdrawEdit } from './sync';
 
 export interface MkPrefs {
   frames: 'off' | 'touch' | 'always';     // the cards' outlines
@@ -55,10 +55,15 @@ export interface MkState {
   takenSet: Set<string>;
   cur: Map<string, number>;       // the build's points by unit
   sync: Record<string, Sync>;     // my shared ops on the server, by op id (this browser)
+  lent: Lent;                     // others' waiting edits I voted for: on for me (this browser), under my own
   checked: boolean;               // the game's shared markup is all checked by people (the patch says so)
   look: string;                   // the game's frame colour: shared patch, then my own edits
   gstyle: GameStyle;              // the game's look of picked / unavailable cards: shared patch, then my own edits
 }
+
+// a vote for someone's waiting edit = "I want it": it applies for me at once, under my own edits, until the
+// vote goes, a moderator turns it down (gone for me too) or it is accepted (then the shared patch has it)
+export type Lent = Record<string, { ops: MkOp[]; acc?: 1 }>; // by the action's server id; acc = accepted, drop on next open
 
 export interface GameStyle { pick?: CardStyle; off?: CardStyle }
 type StyleOp = { op: string; st?: string; s?: unknown };
@@ -76,6 +81,10 @@ export function cardLook(prefs: MkPrefs, g: GameStyle, which: 'pick' | 'off'): C
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 const opsKey = (game: string) => `mk.ops.${game}`;
+const lentKey = (game: string) => `mk.lent.${game}`;
+function loadLent(game: string): Lent {
+  try { const l = JSON.parse(lsGet(lentKey(game)) ?? '{}') as Lent; return l && typeof l === 'object' ? l : {}; } catch { return {}; }
+}
 
 function loadPrefs(): MkPrefs {
   try {
@@ -95,7 +104,7 @@ export const LOOK_DEF = '#ffffff';
 const lookOf = (ops: { op: string; col?: string }[], was: string) => ops.reduce((c, o) => (o.op === 'look' && o.col ? o.col : c), was);
 const NONE = { gstyle: {} as GameStyle, look: LOOK_DEF, ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
 let state: MkState = {
-  sync: {}, checked: false,
+  sync: {}, lent: {}, checked: false,
   game: null, manifest: null, ready: false, ...NONE, prefs: loadPrefs(), ui: UI_DEF,
   taken: new Map(), takenSet: new Set(), cur: new Map(),
 };
@@ -109,13 +118,20 @@ export const mkState = () => state;
 
 const timesOf = (taken: Map<string, Taken>) => new Map([...taken].map(([id, t]) => [id, t.times]));
 
-function rebuild(ops: MkOp[]): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx' | 'look' | 'gstyle'> {
-  const { cards, groups } = applyOps(auto, autoGroups, ops);
+// what is laid over the shared base: borrowed edits and mine, by time – my later fix of the same card wins
+const layered = (ops: MkOp[], lent: Lent): MkOp[] => {
+  const borrowed = Object.values(lent).flatMap((l) => l.ops);
+  return borrowed.length ? [...borrowed, ...ops].sort((a, b) => a.at - b.at) : ops;
+};
+
+function rebuild(ops: MkOp[], lent = state.lent): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx' | 'look' | 'gstyle'> {
+  const all = layered(ops, lent);
+  const { cards, groups } = applyOps(auto, autoGroups, all);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const n = state.manifest?.pages.length ?? 0;
   const byPage: MkCard[][] = Array.from({ length: n }, () => []);
   for (const c of cards) byPage[c.page]?.push(c);
-  return { ops, cards, byId, byPage, groups, look: lookOf(ops, autoLook || LOOK_DEF), gstyle: styleOf(ops, autoStyle), ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
+  return { ops, cards, byId, byPage, groups, look: lookOf(all, autoLook || LOOK_DEF), gstyle: styleOf(all, autoStyle), ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
 }
 
 // same as the notebook's suggestions: a card's key is its page + its name without punctuation
@@ -217,7 +233,10 @@ export function mkOpen(game: string, manifest: BundleManifest) {
   auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
   let ops: MkOp[] = [];
   try { ops = JSON.parse(lsGet(opsKey(game)) ?? '[]') as MkOp[]; } catch { /* a broken save: start clean */ }
-  set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), checked: false });
+  // accepted ones are in the shared patch this open loads
+  const lent = Object.fromEntries(Object.entries(loadLent(game)).filter(([, l]) => !l.acc)) as Lent;
+  lsSet(lentKey(game), JSON.stringify(lent));
+  set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), lent, checked: false });
   loadAuto(manifest).then((a) => {
     if (state.game !== game || state.manifest !== manifest) return;
     auto = a.cards; autoGroups = a.groups; autoLook = a.look ?? ''; autoStyle = a.style ?? {};
@@ -228,11 +247,12 @@ export function mkOpen(game: string, manifest: BundleManifest) {
     const old = ops.filter((o) => o.share && !state.sync[o.id]);
     if (old.length) setSync(Object.fromEntries(old.map((o) => [o.id, { st: 'queued' } as Sync])));
     void mkFlush();
+    void checkLent(game);
   }).catch(() => {});
 }
 export function mkClose() {
   auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
-  set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, checked: false });
+  set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, lent: {}, checked: false });
 }
 
 export function mkEdit(...ops: NewOp[]): MkOp[] {
@@ -329,3 +349,50 @@ export function mkSetBuild(taken: Map<string, Taken>, cur: Map<string, number>) 
 
 // the build's section for a card's line: its (first named) group
 export const secOf = (card: MkCard): string | null => card.gs.map((g) => state.ctx.groups.get(g)?.n).find((n) => !!n) ?? null;
+
+// ---------------------------------------------------------------- borrowed edits (see Lent)
+
+function saveLent(game: string, lent: Lent) {
+  lsSet(lentKey(game), JSON.stringify(lent));
+  if (state.game === game) set({ lent, ...rebuild(state.ops, lent) });
+}
+// my vote on someone's action went through: + and still waiting = on for me; anything else = off
+// (works for a game not on screen too – the edits page)
+export function mkVoted(game: string, sid: string, v: number, row: { st?: SrvState; mine?: boolean; op: MkOp; more?: MkOp[] | null; at: number }) {
+  const lent = state.game === game ? state.lent : loadLent(game);
+  const on = v === 1 && row.st === 'proposed' && !row.mine;
+  if (on === !!lent[sid]) return;
+  const next = { ...lent };
+  if (on) next[sid] = { ops: [row.op, ...(row.more ?? [])].map((o) => ({ ...o, share: false, at: row.at })) };
+  else delete next[sid];
+  saveLent(game, next);
+}
+// the server's word on borrowed actions: my vote is gone (another browser) → off; turned down / withdrawn → off;
+// accepted → stays until the next open brings the patch with it. A + vote from another browser → on.
+export function mkLentFrom(game: string, rows: SrvRow[]) {
+  const lent = state.game === game ? state.lent : loadLent(game);
+  const next = { ...lent };
+  let changed = false;
+  for (const r of rows) {
+    if (r.mine || r.game !== game) continue;
+    const had = next[r.id];
+    if (r.state === 'proposed' && r.my === 1) {
+      if (!had) { next[r.id] = { ops: [r.op, ...(r.more ?? [])].map((o) => ({ ...o, share: false, at: srvTime(r.at) })) }; changed = true; }
+    } else if (had && r.state === 'accepted' && r.my === 1) {
+      if (!had.acc) { next[r.id] = { ...had, acc: 1 }; changed = true; }
+    } else if (had) { delete next[r.id]; changed = true; }
+  }
+  if (changed) saveLent(game, next);
+}
+// on open: ask about the borrowed ones only (the feed may not be opened at all)
+async function checkLent(game: string) {
+  const ids = Object.keys(state.lent).slice(0, 50); // the server's page; the rest wait for the next open
+  if (!ids.length) return;
+  const f = await fetchFeedIds(game, ids);
+  if (!f || state.game !== game) return;
+  const got = new Set(f.map((r) => r.id));
+  mkLentFrom(game, f);
+  // not in the answer at all (deleted, rolled back away) = nothing to borrow any more
+  const left = Object.fromEntries(Object.entries(state.lent).filter(([id]) => got.has(id) || !ids.includes(id))) as Lent;
+  if (Object.keys(left).length !== Object.keys(state.lent).length) saveLent(game, left);
+}

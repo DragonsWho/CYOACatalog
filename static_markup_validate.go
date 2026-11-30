@@ -35,7 +35,7 @@ var markupOpFields = map[string][]string{
 	"style": {"st", "s"},
 }
 var markupCommon = map[string]bool{"id": true, "at": true, "card": true, "page": true, "why": true, "ref": true, "share": true, "batch": true, "op": true}
-var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "ref": true}
+var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "most": true, "ref": true}
 
 // markupGame is what the checks need to know about the game: page sizes and existing keys.
 type markupGame struct {
@@ -408,6 +408,12 @@ func (g *markupGame) checkRule(r map[string]any, card string, hasCard, hasGroup 
 	if v, ok := r["n"]; ok {
 		if n, ok := mkNum(v); !ok || math.Abs(n) > markupLim.Delta {
 			return fmt.Errorf("rule: number out of range")
+		}
+	}
+	// requires points: at most n instead of at least
+	if v, ok := r["most"]; ok {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("rule: most is true or false")
 		}
 	}
 	if v, ok := r["mode"]; ok && v != "add" && v != "mul" && v != "set" {

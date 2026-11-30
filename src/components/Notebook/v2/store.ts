@@ -361,9 +361,17 @@ export function derive(d: Data, runId: string, opts: DeriveOpts = {}): State | n
     (g ?? loose).lines.push(l);
     if (!l.roll && !l.note) (g ?? loose).count += l.times;
   }
+  // sections stand where the game has them: by their topmost line (page, then height), "Page N" ones among them;
+  // a section with no place at all (typed, nothing on a page yet) keeps its turn after the placed ones
+  const at0 = (g: Group): [number, number] | null => g.lines.reduce<[number, number] | null>((b, l) => {
+    if (l.page == null) return b;
+    const y = l.pos && l.pos.page === l.page ? l.pos.y : 0;
+    return !b || l.page < b[0] || (l.page === b[0] && y < b[1]) ? [l.page, y] : b;
+  }, null);
+  const placed = [...bySec.values(), ...byPage.values()].map((g, i) => ({ g, i, at: at0(g) }));
+  placed.sort((a, b) => (a.at && b.at ? a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.i - b.i : a.at ? -1 : b.at ? 1 : a.i - b.i));
   if (loose.lines.length) groups.push(loose);
-  for (const g of bySec.values()) groups.push(g);
-  [...byPage.entries()].sort((a, b) => a[0] - b[0]).forEach(([, g]) => groups.push(g));
+  placed.forEach(({ g }) => groups.push(g));
   groups.forEach((g) => g.lines.sort(inGameOrder));
   const adjCosts = [...adjSum.entries()].filter(([, v]) => v).map(([cur, delta]) => ({ cur, delta }));
   if (adjCosts.length) {

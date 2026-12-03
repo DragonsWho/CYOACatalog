@@ -80,14 +80,8 @@ func idGameSide(app core.App, id string) *idSide {
 	}
 	s.Link = "/game/" + ref
 	base := "/api/files/" + g.Collection().Id + "/" + g.Id + "/"
-	if img := g.GetString("image"); img != "" {
-		s.Thumbs = append(s.Thumbs, base+img+"?thumb=480x0")
-	}
-	for i, p := range g.GetStringSlice("cyoa_pages_preview") {
-		if i >= 2 {
-			break
-		}
-		s.Thumbs = append(s.Thumbs, base+p)
+	for _, t := range idThumbs(s.Kind, g.GetString("image"), g.GetStringSlice("cyoa_pages_preview"), g.GetStringSlice("cyoa_pages"), "?thumb=480x0") {
+		s.Thumbs = append(s.Thumbs, base+t)
 	}
 	return s
 }
@@ -95,15 +89,7 @@ func idGameSide(app core.App, id string) *idSide {
 func idQueueSide(r *core.Record) idSide {
 	s := idSide{ID: r.Id, Title: r.GetString("title"), Author: r.GetString("author"),
 		Kind: r.GetString("img_or_link"), State: r.GetString("state"), Link: r.GetString("hosted_url"), Private: true}
-	if img := r.GetString("image"); img != "" {
-		s.Thumbs = append(s.Thumbs, img)
-	}
-	for i, p := range r.GetStringSlice("cyoa_pages_preview") {
-		if i >= 2 {
-			break
-		}
-		s.Thumbs = append(s.Thumbs, p)
-	}
+	s.Thumbs = idThumbs(s.Kind, r.GetString("image"), r.GetStringSlice("cyoa_pages_preview"), r.GetStringSlice("cyoa_pages"), "")
 	return s
 }
 
@@ -122,6 +108,39 @@ func idQueueTarget(app core.App, id string) *idSide {
 	}
 	s := idQueueSide(r)
 	return &s
+}
+
+// idThumbs: file names to show for one side. A static game's cover is cut from page 1, so cover +
+// pages looked like page 1 twice: static shows pages only (480px previews, else full pages), the cover
+// only when there are no pages. thumbQ is "" for queue rows: their private file endpoint wants the bare name.
+func idThumbs(kind, image string, previews, pages []string, thumbQ string) []string {
+	const limit = 3
+	var out []string
+	if kind == "img" {
+		src, q := previews, ""
+		if len(src) == 0 {
+			src, q = pages, thumbQ
+		}
+		for i, p := range src {
+			if i >= limit {
+				break
+			}
+			out = append(out, p+q)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if image != "" {
+		out = append(out, image+thumbQ)
+	}
+	for i, p := range previews {
+		if i >= 2 {
+			break
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func idNum(v any) float64 {

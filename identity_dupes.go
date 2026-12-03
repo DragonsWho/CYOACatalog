@@ -107,6 +107,23 @@ func idQueueSide(r *core.Record) idSide {
 	return s
 }
 
+// idQueueTarget: the kept copy is another queue row (queue x queue duplicate). Once that row is
+// released its card has the same id (games.id = queue.id), so look in games first.
+func idQueueTarget(app core.App, id string) *idSide {
+	if id == "" {
+		return nil
+	}
+	if g, err := app.FindRecordById(pqGamesCol, id); err == nil && g != nil {
+		return idGameSide(app, id)
+	}
+	r, err := app.FindRecordById(pqQueueCol, id)
+	if err != nil {
+		return &idSide{ID: id, Title: "(queue row not found)"}
+	}
+	s := idQueueSide(r)
+	return &s
+}
+
 func idNum(v any) float64 {
 	switch x := v.(type) {
 	case float64:
@@ -154,7 +171,11 @@ func idDupesList(app core.App, c *core.RequestEvent) error {
 		if d.Evidence == "" {
 			d.Evidence = r.GetString("dedup_note")
 		}
-		d.Target = idGameSide(app, idStr(ident, "of"))
+		if idStr(ident, "of_kind") == "queue" {
+			d.Target = idQueueTarget(app, idStr(ident, "of"))
+		} else {
+			d.Target = idGameSide(app, idStr(ident, "of"))
+		}
 		out = append(out, d)
 	}
 

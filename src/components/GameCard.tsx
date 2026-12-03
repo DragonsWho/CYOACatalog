@@ -37,9 +37,13 @@ interface GameCardProps {
   // replaces Fresh/Bump (the order is about age, not catalog activity).
   releaseLabel?: string;
   releaseTip?: string;
+  // Review queue preview (ReviewCard): the cover is a private file fetched as an object URL, and the
+  // card is not a link (the game has no page yet).
+  imageSrc?: string;
+  preview?: boolean;
 }
 
-function GameCard({ game, variant = 'standard', relevanceScore, priority = false, eager = false, releaseLabel, releaseTip }: GameCardProps) {
+function GameCard({ game, variant = 'standard', relevanceScore, priority = false, eager = false, releaseLabel, releaseTip, imageSrc, preview = false }: GameCardProps) {
   const theme = useTheme();
   const cardRef = useRef<HTMLDivElement>(null);
   // Global tagId → categoryName map (replaces the per-game tags.tag_categories_via_tags expand
@@ -53,18 +57,18 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
   const collectionId = game.collectionId || '5kxdvx071c10s2t';
 
   const finalImageURL = useMemo(() => (
-    game.image
+    imageSrc || (game.image
       ? `/api/files/${collectionId}/${game.id}/${game.image}`
-      : null
-  ), [collectionId, game.id, game.image]);
+      : null)
+  ), [imageSrc, collectionId, game.id, game.image]);
 
   const transformedURL = useMemo(() => (
-    finalImageURL ? cfImage(finalImageURL, { width: CARD_IMG_WIDTH, quality: CARD_IMG_QUALITY }) : null
-  ), [finalImageURL]);
+    finalImageURL && !imageSrc ? cfImage(finalImageURL, { width: CARD_IMG_WIDTH, quality: CARD_IMG_QUALITY }) : null
+  ), [finalImageURL, imageSrc]);
 
   const transformedSrcSet = useMemo(() => (
-    finalImageURL ? cfImageSrcSet(finalImageURL, CARD_IMG_WIDTHS, CARD_IMG_QUALITY) : undefined
-  ), [finalImageURL]);
+    finalImageURL && !imageSrc ? cfImageSrcSet(finalImageURL, CARD_IMG_WIDTHS, CARD_IMG_QUALITY) : undefined
+  ), [finalImageURL, imageSrc]);
 
   const initialSrc = useMemo(() => (
     game.image_base64
@@ -143,7 +147,12 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
   );
 
   return (
-    <Link to={`/game/${gameCanonicalKey(game)}`} style={{ textDecoration: 'none' }}>
+    <Link
+      to={`/game/${gameCanonicalKey(game)}`}
+      style={{ textDecoration: 'none', pointerEvents: preview ? 'none' : undefined }}
+      tabIndex={preview ? -1 : undefined}
+      onClick={preview ? (e) => e.preventDefault() : undefined}
+    >
       <Card
         ref={cardRef}
         sx={{
@@ -541,5 +550,6 @@ export default React.memo(GameCard, (prevProps, nextProps) => {
            prevProps.priority === nextProps.priority &&
            prevProps.eager === nextProps.eager &&
            prevProps.relevanceScore === nextProps.relevanceScore &&
-           prevProps.releaseLabel === nextProps.releaseLabel;
+           prevProps.releaseLabel === nextProps.releaseLabel &&
+           prevProps.imageSrc === nextProps.imageSrc;
 });

@@ -5,7 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import {
-  Typography, Paper, Box, Button, Chip, CircularProgress, Collapse, TextField, Alert,
+  Typography, Paper, Box, Button, Chip, Collapse, TextField, Alert,
 } from '@mui/material';
 import { authedFetch } from '../../pocketbase/pocketbase';
 import GameMetaEditor from '../GameMeta/GameMetaEditor';
@@ -15,6 +15,8 @@ import StaticPagesEditor from './StaticPagesEditor';
 import ModThread from '../Moderation/ModThread';
 import { modNotesSeen, ModNoteCount } from '../Moderation/modNotesApi';
 import { ReviewItem, OverviewItem, ReviewFlagKind, FLAG_TEXT } from './reviewTypes';
+import GameCard from '../GameCard';
+import { Game } from '../../pocketbase/pocketbase';
 
 const REASON_LABEL: Record<string, string> = {
   url_cross_population: 'same URL, other type (port?)',
@@ -24,53 +26,41 @@ const REASON_LABEL: Record<string, string> = {
 };
 
 // The staged cover lives on game_pipeline_state.image (superuser-only collection): a plain <img
-// src> would 403. Fetch with the auth token and use an object URL.
-function ReviewScreenshot({ id, title }: { id: string; title: string }) {
+// src> would 403. Fetch with the auth token and hand out an object URL.
+function useReviewCover(id: string, has: boolean, ver: number): string | null {
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
   useEffect(() => {
+    if (!has) return undefined;
     let cancelled = false;
     let objUrl: string | null = null;
-    (async () => {
-      try {
-        const res = await authedFetch(`/api/pipeline/review/${id}/screenshot`, { method: 'GET' });
-        if (!res.ok) { if (!cancelled) setFailed(true); return; }
-        const blob = await res.blob();
+    authedFetch(`/api/pipeline/review/${id}/screenshot`, { method: 'GET' })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
         objUrl = URL.createObjectURL(blob);
-        if (cancelled) { URL.revokeObjectURL(objUrl); return; }
         setUrl(objUrl);
-      } catch {
-        if (!cancelled) setFailed(true);
-      }
-    })();
+      })
+      .catch(() => {});
     return () => { cancelled = true; if (objUrl) URL.revokeObjectURL(objUrl); };
-  }, [id]);
+  }, [id, has, ver]);
+  return url;
+}
 
-  if (failed) return null;
-  if (!url) {
-    return (
-      <Box sx={{
-        my: 2, height: 160, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        border: '1px dashed #555', borderRadius: 1, color: '#888',
-      }}>
-        <CircularProgress size={22} />
-      </Box>
-    );
-  }
+// What players will see in the catalog grid: the real GameCard fed with the queue row.
+function CatalogPreview({ it, cover }: { it: ReviewItem; cover: string | null }) {
+  const game = {
+    id: it.id, collectionId: '', title: it.title || it.slug, description: it.description || '',
+    image: '', image_base64: '', created: it.created, gold_tags: [], upvotes_count: 0, comments_count: 0,
+    expand: { tags: it.tags, authors: it.authors },
+  } as unknown as Game;
   return (
-    <Box sx={{ my: 2 }}>
-      <Box component="a" href={url} target="_blank" rel="noopener noreferrer" sx={{ display: 'block' }}>
-        <Box
-          component="img"
-          src={url}
-          alt={`Screenshot of ${title}`}
-          sx={{
-            display: 'block', width: '100%', maxHeight: 420, objectFit: 'contain',
-            objectPosition: 'top', borderRadius: 1, border: '1px solid #555', bgcolor: '#1c1c1c',
-          }}
-        />
-      </Box>
+    <Box sx={{ width: { xs: '100%', sm: 300 }, flexShrink: 0 }}>
+      <GameCard game={game} imageSrc={cover || undefined} eager preview />
+      {cover && (
+        <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+          <a href={cover} target="_blank" rel="noopener noreferrer" style={{ color: '#90caf9' }}>Full cover ↗</a>
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -110,6 +100,7 @@ export default function ReviewCard({
   const stat = ov?.kind ? ov.kind === 'img' : !it.hosted_url;
   const clickable = !!ov?.markup;
   const flag = ov?.flag;
+  const cover = useReviewCover(it.id, !!it.image, coverVer);
 
   const openDraft = (d: Draft) => { setDraft((p) => (p === d ? null : d)); setText(''); };
   const sendDraft = async () => {
@@ -216,15 +207,21 @@ export default function ReviewCard({
         </Typography>
       )}
 
-      {it.image && <ReviewScreenshot key={`${it.id}-${coverVer}`} id={it.id} title={it.title || it.slug} />}
-
-      {it.description ? (
-        <Box sx={{ my: 1.5, p: 1.5, bgcolor: '#262626', borderRadius: 1, maxHeight: 220, overflowY: 'auto' }}>
-          <Typography variant="body2" sx={{ color: '#ccc', whiteSpace: 'pre-wrap' }}>{it.description}</Typography>
+      <Box sx={{ display: 'flex', gap: 2, my: 2, flexWrap: { xs: 'wrap', sm: 'nowrap' }, alignItems: 'flex-start' }}>
+        <CatalogPreview it={it} cover={cover} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="caption" sx={{ color: '#888' }}>
+            The card as it will look in the catalog. Full description:
+          </Typography>
+          {it.description ? (
+            <Box sx={{ mt: 0.5, p: 1.5, bgcolor: '#262626', borderRadius: 1, maxHeight: 320, overflowY: 'auto' }}>
+              <Typography variant="body2" sx={{ color: '#ccc', whiteSpace: 'pre-wrap' }}>{it.description}</Typography>
+            </Box>
+          ) : (
+            <Typography variant="body2" sx={{ color: '#888', mt: 0.5, fontStyle: 'italic' }}>No description.</Typography>
+          )}
         </Box>
-      ) : (
-        <Typography variant="body2" sx={{ color: '#888', my: 1.5, fontStyle: 'italic' }}>No description.</Typography>
-      )}
+      </Box>
 
       <Box sx={{ my: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>

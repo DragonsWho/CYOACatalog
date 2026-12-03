@@ -1,143 +1,44 @@
 // Pipeline review queue + link intake form. Lists games in state="awaiting_review" (already
-// uploaded to self-hosting): generated screenshot, description, original link, editable tags, live
-// iframe preview, Approve/Rework/Reject. Approve sets state=approved; publication into the catalog is done
-// by the Go cron publication_queue.go, which copies staged fields (image/tags/description/…) to
-// games. The top "submit game URL" field is for end-to-end testing (creates queued). Backend:
-// pb_hooks/pipeline_review.pb.js (/api/pipeline/*).
+// uploaded to self-hosting). Two modes: the full list with filters (owner: perm `perms`) and one game
+// at a time ("Approve? Reject? Comment and pass up? N left") for moderators – no scrolling through
+// the queue. Approve sets state=approved; publication into the catalog is done by the Go cron
+// publication_queue.go. Static games are approved only when clickable (card markup done); before that
+// a moderator flags them "ready". Flags (junk / pass up / ready) take a game out of the stream; the
+// full list filters by them. The card itself is ReviewCard.tsx. Backend: pb_hooks/pipeline_review.pb.js
+// (/api/pipeline/*) + review_workbench.go (/api/review/*).
 
 import { useState, useEffect, useContext, useCallback, useMemo } from 'react';
 import {
   Container, Typography, Paper, Box, Button, Chip, CircularProgress,
-  Collapse, TextField, Snackbar, Alert, Pagination,
+  TextField, Snackbar, Alert, Pagination, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AuthContext, pb, authedFetch } from '../../pocketbase/pocketbase';
-import GameMetaEditor from '../GameMeta/GameMetaEditor';
-import { pipelineAdapter } from '../GameMeta/adapters';
+import { AuthContext, pb } from '../../pocketbase/pocketbase';
 import { GameMetaValue } from '../GameMeta/types';
 import StaticPagesEditor from './StaticPagesEditor';
 import ModThread from '../Moderation/ModThread';
-import { fetchModNoteCounts, modNotesSeen, ModNoteCount } from '../Moderation/modNotesApi';
-
-interface ReviewTag { id: string; name: string; }
-
-interface ReviewItem {
-  id: string;
-  slug: string;
-  title: string;
-  author: string;
-  type: string;  // "SFW" | "NSFW" | ""
-  hosted_url: string;
-  description: string;
-  publish_mode: string;  // create | update | skip
-  review_reasons: string[];  // dedup ambiguity flags (s06b, dedup v3)
-  dedup_note: string;
-  dedup_candidate: string;  // suspected-duplicate games record id
-  dedup_candidate_title: string;
-  moderator_note: string;
-  image: string;  // staged cover filename ("" if none) — see ReviewScreenshot
-  tags: ReviewTag[];  // resolved catalog tags (relation), editable
-  authors: ReviewTag[];  // resolved authors (relation) — source of truth for `author`
-  aliases: string;  // aliases, one per line
-  has_aliases: boolean;  // the aliases field may not exist in the queue schema yet
-  source_url: string;  // original link the game was harvested from
-  original_url: string;  // canonical fallback for source_url
-  nsfw: boolean;
-  community: boolean;  // suggested by a user via /add-next (server sorts these first)
-  submitter: string;
-  created: string;
-}
-
-// Light per-item facts from Go /api/review/overview (kind, pages, rework, split) — the JSVM list
-// above doesn't parse `data`. Also carries awaiting_split items, which the JSVM list omits.
-interface OverviewItem {
-  id: string; slug: string; title: string; author: string; state: string;
-  kind: string;  // img | link
-  pages: number; previews: number; created: string;
-  rework?: { note?: string; by?: string; at?: string };
-  split_plan: boolean; version?: string; archive_dir?: string;
-  markup?: { at?: string; pages?: number; cards?: number };  // card markup done (laptop Sol shift)
-}
+import { fetchModNoteCounts, ModNoteCount } from '../Moderation/modNotesApi';
+import { fetchMyModPerms } from '../../utils/modPerms';
+import ReviewCard from './ReviewCard';
+import { ReviewItem, OverviewItem, ReviewFlagKind } from './reviewTypes';
 
 type View = 'all' | 'static' | 'interactive' | 'split';
-type Flag = 'marked' | 'community' | 'dedup' | 'discussed' | 'reworked';
+type Mode = 'list' | 'one';
+type Flag = 'marked' | 'community' | 'dedup' | 'discussed' | 'reworked' | ReviewFlagKind;
 const FLAG_LABEL: Record<Flag, string> = {
   marked: '✓ Cards marked',
   community: 'Suggested by users',
   dedup: 'Possible duplicate',
   discussed: 'Discussed',
   reworked: 'Back from rework',
+  escalate: '⬆ Passed up',
+  junk: '🗑 Junk?',
+  ready: '✓ Checked, waits for markup',
 };
 type Sort = 'default' | 'newest' | 'oldest';
 
-const REASON_LABEL: Record<string, string> = {
-  url_cross_population: 'same URL, other type (port?)',
-  title_author_corroborated: 'same title + same author',
-  title_semantic_corroborated: 'same title + similar content',
-  semantic_098: 'near-identical content',
-};
-
 // Live iframes are heavy — never mount more than a page of them at once.
 const PER_PAGE = 10;
-
-// The staged cover lives on game_pipeline_state.image (superuser-only collection): a plain <img
-// src> would 403. Fetch with the auth token and use an object URL. Auto-loads: eyeballing the cover
-// is the point of the card.
-function ReviewScreenshot({ id, title }: { id: string; title: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    let objUrl: string | null = null;
-    (async () => {
-      try {
-        const res = await authedFetch(`/api/pipeline/review/${id}/screenshot`, { method: 'GET' });
-        if (!res.ok) { if (!cancelled) setFailed(true); return; }
-        const blob = await res.blob();
-        objUrl = URL.createObjectURL(blob);
-        if (cancelled) { URL.revokeObjectURL(objUrl); return; }
-        setUrl(objUrl);
-      } catch {
-        if (!cancelled) setFailed(true);
-      }
-    })();
-    return () => { cancelled = true; if (objUrl) URL.revokeObjectURL(objUrl); };
-  }, [id]);
-
-  if (failed) return null;
-  if (!url) {
-    return (
-      <Box sx={{
-        my: 2, height: 160, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        border: '1px dashed #555', borderRadius: 1, color: '#888',
-      }}>
-        <CircularProgress size={22} />
-      </Box>
-    );
-  }
-  return (
-    <Box sx={{ my: 2 }}>
-      <Box
-        component="a"
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        sx={{ display: 'block' }}
-      >
-        <Box
-          component="img"
-          src={url}
-          alt={`Screenshot of ${title}`}
-          sx={{
-            display: 'block', width: '100%', maxHeight: 420, objectFit: 'contain',
-            objectPosition: 'top', borderRadius: 1, border: '1px solid #555', bgcolor: '#1c1c1c',
-          }}
-        />
-      </Box>
-    </Box>
-  );
-}
 
 export default function PipelineReviewPanel() {
   const { signedIn, isModerator } = useContext(AuthContext);
@@ -149,8 +50,6 @@ export default function PipelineReviewPanel() {
   const [overview, setOverview] = useState<Record<string, OverviewItem>>({});
   const [splitItems, setSplitItems] = useState<OverviewItem[]>([]);
   const [noteCounts, setNoteCounts] = useState<Record<string, ModNoteCount>>({});
-  const [reworkDraft, setReworkDraft] = useState<Record<string, string | undefined>>({});
-  const [coverVer, setCoverVer] = useState<Record<string, number>>({});
   const [params, setParams] = useSearchParams();
   const view = (params.get('view') as View) || 'all';
   const flags = useMemo(
@@ -170,7 +69,14 @@ export default function PipelineReviewPanel() {
     setParam('f', Array.from(n).join(','));
   };
 
-  const [openEdit, setOpenEdit] = useState<Record<string, boolean>>({});
+  // Full list only for those who manage moderators (the owner); everybody else reviews one at a time.
+  const [canList, setCanList] = useState(false);
+  useEffect(() => {
+    fetchMyModPerms().then((m) => setCanList(m.perms.includes('perms')));
+  }, []);
+  const mode: Mode = canList ? ((params.get('mode') as Mode) || 'list') : 'one';
+  // One-at-a-time: games skipped this session go to the back of the stream.
+  const [skipped, setSkipped] = useState<string[]>([]);
 
   const [submitUrl, setSubmitUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -178,7 +84,6 @@ export default function PipelineReviewPanel() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [openFrame, setOpenFrame] = useState<Record<string, boolean>>({});
 
   const isStatic = useCallback(
     (it: ReviewItem) => (overview[it.id]?.kind ? overview[it.id].kind === 'img' : !it.hosted_url),
@@ -189,6 +94,7 @@ export default function PipelineReviewPanel() {
     if (f === 'community') return it.community;
     if (f === 'dedup') return (it.review_reasons?.length ?? 0) > 0 || !!it.dedup_note;
     if (f === 'discussed') return (noteCounts[it.id]?.n ?? 0) > 0 || !!it.moderator_note;
+    if (f === 'junk' || f === 'escalate' || f === 'ready') return overview[it.id]?.flag?.kind === f;
     return !!overview[it.id]?.rework;
   }, [noteCounts, overview]);
 
@@ -211,6 +117,15 @@ export default function PipelineReviewPanel() {
     }
     return out;
   }, [items, search, view, flags, sort, isStatic, hasFlag, overview]);
+
+  // The stream: current filters (view chips), minus flagged games (already have a verdict), skipped last.
+  const stream = useMemo(() => {
+    const open = filtered.filter((it) => !overview[it.id]?.flag);
+    const sk = new Set(skipped);
+    return [...open.filter((it) => !sk.has(it.id)), ...skipped.map((id) => open.find((it) => it.id === id)).filter(Boolean) as ReviewItem[]];
+  }, [filtered, overview, skipped]);
+  const current = stream[0];
+  const skip = (id: string) => setSkipped((p) => [...p.filter((x) => x !== id), id]);
 
   const counts = useMemo(() => {
     const c = { all: items.length, static: 0, interactive: 0, split: splitItems.length } as Record<View, number>;
@@ -282,7 +197,8 @@ export default function PipelineReviewPanel() {
       });
     } catch (err) {
       console.error(`${action} failed`, err);
-      setToast({ msg: `${action} failed – see console`, sev: 'error' });
+      const msg = (err as { response?: { message?: string } })?.response?.message;
+      setToast({ msg: msg || `${action} failed – see console`, sev: 'error' });
     } finally {
       setBusyId(null);
     }
@@ -290,20 +206,36 @@ export default function PipelineReviewPanel() {
 
   // Rework = back to the pipeline with a brief for the fixer (reject is final: a rejected game is
   // never re-ingested). The brief also lands in the item's thread.
-  const rework = async (id: string) => {
-    const note = (reworkDraft[id] ?? '').trim();
-    if (!note) {
-      setToast({ msg: 'Write what needs fixing first', sev: 'error' });
-      return;
-    }
+  const rework = async (id: string, note: string): Promise<boolean> => {
     setBusyId(id);
     try {
       await pb.send(`/api/review/${id}/rework`, { method: 'POST', body: { note } });
       setItems((prev) => prev.filter((it) => it.id !== id));
       setToast({ msg: 'Sent back for rework', sev: 'success' });
+      return true;
     } catch (err) {
       console.error('rework failed', err);
       setToast({ msg: 'rework failed – see console', sev: 'error' });
+      return false;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const flagIt = async (id: string, kind: ReviewFlagKind | 'clear', note: string): Promise<boolean> => {
+    setBusyId(id);
+    try {
+      const res = await pb.send(`/api/review/${id}/flag`, { method: 'POST', body: { kind, note } });
+      setOverview((p) => (p[id] ? { ...p, [id]: { ...p[id], flag: res?.flag || undefined } } : p));
+      setToast({
+        msg: { junk: 'Marked as junk', escalate: 'Passed up', ready: 'Checked – waits for card markup', clear: 'Flag removed' }[kind],
+        sev: 'success',
+      });
+      return true;
+    } catch (err) {
+      console.error('flag failed', err);
+      setToast({ msg: 'flag failed – see console', sev: 'error' });
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -333,6 +265,24 @@ export default function PipelineReviewPanel() {
     }
   };
 
+  const renderCard = (it: ReviewItem) => (
+    <ReviewCard
+      key={it.id}
+      it={it}
+      ov={overview[it.id]}
+      nc={noteCounts[it.id]}
+      busy={busyId === it.id}
+      onApprove={() => act(it.id, 'approve')}
+      onReject={() => act(it.id, 'reject')}
+      onRework={(note) => rework(it.id, note)}
+      onFlag={(kind, note) => flagIt(it.id, kind, note)}
+      onMeta={(patch) => applyMeta(it.id, patch)}
+      onNotes={(sm) => setNoteCounts((p) => ({ ...p, [it.id]: sm }))}
+      onLeft={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
+      notify={notify}
+    />
+  );
+
   if (!signedIn || !isModerator) return null;
 
   return (
@@ -343,6 +293,20 @@ export default function PipelineReviewPanel() {
       >
         Review queue {loading ? '' : `(${items.length})`}
       </Typography>
+      {canList && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', mb: 2 }}>
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={mode}
+            onChange={(_, v) => v && setParam('mode', v === 'list' ? '' : v)}
+            sx={{ '& .MuiToggleButton-root': { color: '#bbb', borderColor: '#555' } }}
+          >
+            <ToggleButton value="list">Full list</ToggleButton>
+            <ToggleButton value="one">One at a time (moderators)</ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
+      )}
 
       <Paper sx={{ p: 2.5, mb: 3, bgcolor: '#2e2e2e', color: '#e0e0e0', borderRadius: 2 }}>
         <Typography variant="h6" gutterBottom>Submit a game URL for processing</Typography>
@@ -390,7 +354,7 @@ export default function PipelineReviewPanel() {
           />
         ))}
       </Box>
-      {view !== 'split' && (
+      {view !== 'split' && mode === 'list' && (
         <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mb: 2, alignItems: 'center' }}>
           {(Object.keys(FLAG_LABEL) as Flag[]).map((f) => (
             <Chip
@@ -449,7 +413,7 @@ export default function PipelineReviewPanel() {
         </Typography>
       )}
 
-      {view !== 'split' && !loading && items.length > 0 && (
+      {view !== 'split' && mode === 'list' && !loading && items.length > 0 && (
         <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', mb: 2, flexWrap: 'wrap' }}>
           <TextField
             size="small"
@@ -475,278 +439,35 @@ export default function PipelineReviewPanel() {
         </Box>
       )}
 
-      {view !== 'split' && pageItems.map((it) => {
-        const link = it.source_url || it.original_url || '';
-        const ov = overview[it.id];
-        const stat = isStatic(it);
-        const nc = noteCounts[it.id];
-        return (
-        <Paper key={it.id} sx={{
-          p: { xs: 1.5, sm: 3 }, my: 3, bgcolor: '#2e2e2e', color: '#e0e0e0', borderRadius: 2,
-          borderLeft: '5px solid', borderLeftColor: stat ? 'warning.main' : 'info.main',
-        }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
-            <Chip
-              size="small"
-              color={stat ? 'warning' : 'info'}
-              label={stat ? `STATIC${ov?.pages ? ` · ${ov.pages} pages` : ''}` : 'INTERACTIVE'}
-              sx={{ fontWeight: 700 }}
-            />
-            {nc && nc.last > modNotesSeen('review', it.id) && (
-              <Chip size="small" color="error" label={`💬 ${nc.n} new`} />
-            )}
-            <Typography variant="h6">{it.title || it.slug}</Typography>
-            <Typography sx={{ color: '#aaa' }}>by {it.author || 'unknown'}</Typography>
-            <Chip
-              size="small"
-              label={it.type || (it.nsfw ? 'NSFW' : 'type not set')}
-              color={it.type === 'NSFW' || it.nsfw ? 'error' : it.type === 'SFW' ? 'success' : 'warning'}
-            />
-            {ov?.markup && (
-              <Chip size="small" color="success" variant="outlined"
-                label={`✓ cards marked${ov.markup.cards ? ` · ${ov.markup.cards}` : ''}`} />
-            )}
-            {it.publish_mode && it.publish_mode !== 'create' && (
-              <Chip size="small" variant="outlined" color="info" label={`mode: ${it.publish_mode}`} />
-            )}
-            {it.community && (
-              <Chip
-                size="small"
-                color="secondary"
-                label={it.submitter ? `suggested by ${it.submitter}` : 'community suggestion'}
-              />
-            )}
-          </Box>
+      {view !== 'split' && mode === 'list' && pageItems.map((it) => renderCard(it))}
 
-          {stat && ov?.archive_dir && (
-            <Typography variant="caption" sx={{ color: '#888', display: 'block', mb: 1, wordBreak: 'break-all' }}>
-              Archive: {ov.archive_dir}{ov.version ? ` · ${ov.version}` : ''}
-            </Typography>
-          )}
-          {ov?.rework?.note && (
-            <Alert severity="info" sx={{ mb: 2 }}>
-              Back from rework{ov.rework.by ? ` (sent by ${ov.rework.by})` : ''}: {ov.rework.note}
-            </Alert>
-          )}
-
-          {(it.review_reasons?.length > 0 || it.dedup_note) && (
-            <Alert severity="warning" sx={{ mb: 2 }}>
-              <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mb: it.dedup_note ? 0.5 : 0 }}>
-                {it.review_reasons?.map((r) => (
-                  <Chip key={r} size="small" color="warning"
-                    label={REASON_LABEL[r] || r} />
-                ))}
-              </Box>
-              {it.dedup_note && (
-                <Typography variant="body2">
-                  {it.dedup_note}
-                  {it.dedup_candidate && (
-                    <>
-                      {' – '}
-                      <a
-                        href={`/game/${it.dedup_candidate}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: '#90caf9' }}
-                      >
-                        {it.dedup_candidate_title || it.dedup_candidate} ↗
-                      </a>
-                    </>
-                  )}
-                </Typography>
-              )}
-            </Alert>
-          )}
-
-          {link && !link.startsWith('local-static://') && (
-            <Typography variant="body2" sx={{ color: '#aaa', mb: 1, wordBreak: 'break-all' }}>
-              Source:{' '}
-              <a href={link} target="_blank" rel="noopener noreferrer" style={{ color: '#90caf9' }}>
-                {link} ↗
-              </a>
-            </Typography>
-          )}
-
-          {it.image && (
-            <ReviewScreenshot key={`${it.id}-${coverVer[it.id] ?? 0}`} id={it.id} title={it.title || it.slug} />
-          )}
-
-          {it.description ? (
-            <Box
-              sx={{
-                my: 1.5, p: 1.5, bgcolor: '#262626', borderRadius: 1,
-                maxHeight: 220, overflowY: 'auto',
-              }}
-            >
-              <Typography variant="body2" sx={{ color: '#ccc', whiteSpace: 'pre-wrap' }}>
-                {it.description}
+      {view !== 'split' && mode === 'one' && !loading && (
+        current ? (
+          <>
+            <Paper sx={{
+              p: 1.5, mt: 1, bgcolor: '#262626', color: '#e0e0e0', borderRadius: 2,
+              display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap',
+            }}>
+              <Typography sx={{ flex: 1, minWidth: 200 }}>
+                Approve? Reject? Not sure – comment and pass it up.
+                <Box component="span" sx={{ color: '#999', ml: 1 }}>
+                  {stream.length - 1 === 0 ? 'This is the last one.' : `${stream.length - 1} more waiting after this one.`}
+                </Box>
               </Typography>
-            </Box>
-          ) : (
-            <Typography variant="body2" sx={{ color: '#888', my: 1.5, fontStyle: 'italic' }}>
-              No description.
-            </Typography>
-          )}
-
-          <Box sx={{ my: 1.5 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
-              <Typography variant="subtitle2" sx={{ color: '#e0e0e0' }}>Tags</Typography>
-              <Button
-                size="small"
-                onClick={() => setOpenEdit((p) => ({ ...p, [it.id]: !p[it.id] }))}
-              >
-                {openEdit[it.id] ? 'Done editing' : 'Edit title / authors / tags'}
+              <Button size="small" variant="outlined" disabled={stream.length < 2 || busyId === current.id}
+                onClick={() => { skip(current.id); window.scrollTo(0, 0); }}
+                sx={{ color: '#ddd', borderColor: '#666' }}>
+                Skip for now →
               </Button>
-            </Box>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-              {it.tags.map((t) => (
-                <Chip key={t.id} size="small" label={t.name} />
-              ))}
-              {it.tags.length === 0 && (
-                <Typography variant="caption" sx={{ color: '#888' }}>No tags</Typography>
-              )}
-            </Box>
-            {it.aliases && (
-              <Typography variant="caption" sx={{ color: '#888', display: 'block', mt: 0.5 }}>
-                aka {it.aliases.split('\n').filter(Boolean).join(' · ')}
-              </Typography>
-            )}
-            <Collapse in={!!openEdit[it.id]} unmountOnExit>
-              <Box sx={{ mt: 1.5, borderTop: '1px solid #444', pt: 1.5 }}>
-                <GameMetaEditor
-                  value={{
-                    title: it.title || '',
-                    aliases: it.aliases || '',
-                    authors: it.authors || [],
-                    tags: it.tags || [],
-                  }}
-                  fields={['title', 'aliases', 'authors', 'tags']}
-                  adapter={pipelineAdapter(it.id, { aliases: it.has_aliases !== false })}
-                  onSaved={(patch) => applyMeta(it.id, patch)}
-                  saveLabel="Save metadata"
-                  dense
-                />
-              </Box>
-            </Collapse>
-          </Box>
-
-          {stat && (
-            <Box sx={{ my: 2 }}>
-              <Typography variant="subtitle2">Pages</Typography>
-              <Typography variant="caption" sx={{ color: '#888', display: 'block' }}>
-                Tap a page to view it, move it, remove it, make it the cover or cut it.
-              </Typography>
-              <StaticPagesEditor
-                id={it.id}
-                mode="review"
-                onToast={notify}
-                onCoverChanged={() => setCoverVer((p) => ({ ...p, [it.id]: (p[it.id] ?? 0) + 1 }))}
-                onLeftQueue={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
-              />
-            </Box>
-          )}
-
-          {!stat && <Box sx={{ my: 2 }}>
-            <Button size="small" href={it.hosted_url} target="_blank" rel="noopener noreferrer">
-              Open in new tab ↗
-            </Button>
-            {openFrame[it.id] ? (
-              <Box
-                component="iframe"
-                src={it.hosted_url}
-                title={it.slug}
-                sandbox="allow-scripts allow-same-origin allow-popups"
-                sx={{
-                  mt: 1, height: '70vh', border: '1px solid #555',
-                  width: { xs: '100vw', md: '100%' },
-                  ml: { xs: 'calc(50% - 50vw)', md: 0 },
-                  borderRadius: { xs: 0, md: 1 },
-                  borderLeft: { xs: 'none', md: '1px solid #555' },
-                  borderRight: { xs: 'none', md: '1px solid #555' },
-                }}
-              />
-            ) : (
-              <Box
-                onClick={() => setOpenFrame((p) => ({ ...p, [it.id]: true }))}
-                sx={{
-                  mt: 1, py: 6, textAlign: 'center', cursor: 'pointer',
-                  border: '1px dashed #555', color: '#888', '&:hover': { bgcolor: '#383838' },
-                  width: { xs: '100vw', md: '100%' },
-                  ml: { xs: 'calc(50% - 50vw)', md: 0 },
-                  borderRadius: { xs: 0, md: 1 },
-                  borderLeft: { xs: 'none', md: '1px dashed #555' },
-                  borderRight: { xs: 'none', md: '1px dashed #555' },
-                }}
-              >
-                ▶ Load live preview
-              </Box>
-            )}
-          </Box>}
-
-          <ModThread
-            kind="review"
-            target={it.id}
-            summary={nc}
-            legacyNote={it.moderator_note}
-            onChange={(sm) => setNoteCounts((p) => ({ ...p, [it.id]: sm }))}
-          />
-
-          {reworkDraft[it.id] !== undefined && (
-            <Box sx={{ display: 'flex', gap: 1, my: 1.5, alignItems: 'flex-start' }}>
-              <TextField
-                fullWidth
-                size="small"
-                multiline
-                maxRows={4}
-                autoFocus
-                placeholder="What must the pipeline fix? (goes to the fixer and into the thread)"
-                value={reworkDraft[it.id]}
-                onChange={(e) => setReworkDraft((p) => ({ ...p, [it.id]: e.target.value }))}
-                InputProps={{ style: { color: '#e0e0e0' } }}
-                sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#aaa' } } }}
-              />
-              <Button
-                variant="contained"
-                color="warning"
-                disabled={busyId === it.id || !(reworkDraft[it.id] ?? '').trim()}
-                onClick={() => rework(it.id)}
-                sx={{ whiteSpace: 'nowrap' }}
-              >
-                Send
-              </Button>
-            </Box>
-          )}
-
-          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mt: 1.5 }}>
-            <Button
-              variant="contained"
-              color="success"
-              disabled={busyId === it.id}
-              onClick={() => act(it.id, 'approve')}
-            >
-              Approve → publish
-            </Button>
-            <Button
-              variant="outlined"
-              color="warning"
-              disabled={busyId === it.id}
-              title="Send back to the pipeline with a note on what to fix (not final, unlike Reject)"
-              onClick={() => setReworkDraft((p) => ({ ...p, [it.id]: p[it.id] === undefined ? '' : undefined }))}
-            >
-              Rework ↺
-            </Button>
-            <Button
-              variant="outlined"
-              color="error"
-              disabled={busyId === it.id}
-              onClick={() => act(it.id, 'reject')}
-            >
-              Reject
-            </Button>
-          </Box>
-        </Paper>
-        );
-      })}
+            </Paper>
+            {renderCard(current)}
+          </>
+        ) : (
+          <Typography sx={{ textAlign: 'center', color: '#888', mt: 6 }}>
+            Nothing left to review here 🎉 {filtered.length > 0 ? '(the rest already have a verdict)' : ''}
+          </Typography>
+        )
+      )}
 
       <Snackbar
         open={!!toast}

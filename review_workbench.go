@@ -52,6 +52,7 @@ func registerReviewWorkbench(app core.App) {
 		g.POST("/{id}/cover", requirePerm(permReview, func(c *core.RequestEvent) error { return rwSetCover(app, c) }))
 		g.POST("/{id}/split", requirePerm(permReview, func(c *core.RequestEvent) error { return rwSplit(app, c) }))
 		g.POST("/{id}/rework", requirePerm(permReview, func(c *core.RequestEvent) error { return rwRework(app, c) }))
+		g.POST("/{id}/flag", requirePerm(permReview, func(c *core.RequestEvent) error { return rwFlag(app, c) }))
 
 		n := e.Router.Group("/api/mod-notes")
 		n.Bind(apis.RequireAuth())
@@ -166,6 +167,8 @@ type rwOverviewItem struct {
 	ArchiveDir string         `json:"archive_dir,omitempty"`
 	// data.sol_markup {at, pages, cards, model}: card markup v3 done on the laptop (sol_shift.py)
 	Markup map[string]any `json:"markup,omitempty"`
+	// data.review_flag {kind, note, by, at}: a moderator's verdict short of approve/reject (rwFlag)
+	Flag map[string]any `json:"flag,omitempty"`
 }
 
 func rwOverview(app core.App, c *core.RequestEvent) error {
@@ -193,6 +196,9 @@ func rwOverview(app core.App, c *core.RequestEvent) error {
 			}
 			if mk, ok := data["sol_markup"].(map[string]any); ok {
 				it.Markup = mk
+			}
+			if fl, ok := data["review_flag"].(map[string]any); ok && len(fl) > 0 {
+				it.Flag = fl
 			}
 			if si, ok := data["static_info"].(map[string]any); ok {
 				it.Version, _ = si["version"].(string)
@@ -478,6 +484,63 @@ func rwRework(app core.App, c *core.RequestEvent) error {
 		After: map[string]any{"state": reviewReworkState}, Note: note})
 	postSystemNote(app, "review", rec.Id, noteAuthor(c), "↺ Sent to rework: "+note)
 	return c.JSON(http.StatusOK, map[string]any{"ok": true, "state": reviewReworkState})
+}
+
+// Review flags: a moderator's verdict short of approve/reject. The row stays awaiting_review and
+// leaves the one-game-at-a-time stream; the full list (owner) filters by flag and decides.
+//
+//	junk     – "probably not worth publishing": an agent double-checks, the owner has the last word
+//	escalate – "comment and pass it up": needs someone with more say (note required)
+//	ready    – checked and fine, but a static game waits for card markup before it may be approved
+//	clear    – remove the flag (back to the stream)
+var rwFlagKinds = map[string]string{"junk": "🗑 Marked as probable junk", "escalate": "⬆ Passed up",
+	"ready": "✓ Checked, waits for card markup"}
+
+func rwFlag(app core.App, c *core.RequestEvent) error {
+	rec, err := rwItem(app, c, "awaiting_review")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Kind string `json:"kind"`
+		Note string `json:"note"`
+	}
+	if err := c.BindBody(&body); err != nil {
+		return c.BadRequestError("invalid body", err)
+	}
+	note := truncateRunes(strings.TrimSpace(body.Note), 2000)
+	label, known := rwFlagKinds[body.Kind]
+	if !known && body.Kind != "clear" {
+		return c.BadRequestError("kind must be junk, escalate, ready or clear", nil)
+	}
+	if body.Kind == "escalate" && note == "" {
+		return c.BadRequestError("passing a game up needs a comment: what is the question", nil)
+	}
+	data, err := rwData(rec)
+	if err != nil {
+		return c.InternalServerError("cannot read pipeline entry", err)
+	}
+	before := data["review_flag"]
+	text := ""
+	if body.Kind == "clear" {
+		delete(data, "review_flag")
+		text = "Flag removed"
+	} else {
+		data["review_flag"] = map[string]any{"kind": body.Kind, "note": note, "by": rwActor(c),
+			"at": time.Now().UTC().Format(time.RFC3339)}
+		text = label
+	}
+	if note != "" {
+		text += ": " + note
+	}
+	rec.Set("data", data)
+	if err := app.Save(rec); err != nil {
+		return c.InternalServerError("save failed", err)
+	}
+	logModAction(app, c, modAction{Action: "review.flag." + body.Kind, Target: pqQueueCol + ":" + rec.Id,
+		Before: before, After: data["review_flag"], Note: note})
+	postSystemNote(app, "review", rec.Id, noteAuthor(c), text)
+	return c.JSON(http.StatusOK, map[string]any{"ok": true, "flag": data["review_flag"]})
 }
 
 // POST {plan: {"<src page name>": [y, ...] (source pixels)}, note} → data.split_plan. From review the

@@ -226,6 +226,14 @@ routerAdd("POST", "/api/pipeline/review/{id}/approve", (e) => {
     if (r.get("state") !== "awaiting_review") {
       return e.json(400, { message: "game is not awaiting review (state=" + r.get("state") + ")" });
     }
+    // Owner's rule (2026-12-03): static games are released clickable only – no approve until the card
+    // markup is done (data.sol_markup, laptop). Use the "ready" flag (/api/review/{id}/flag) meanwhile.
+    let data = {};
+    try { data = JSON.parse(String(r.get("data") || "{}")) || {}; } catch (_) { data = {}; }
+    const isStatic = r.get("img_or_link") === "img" || data.static === true || data.kind === "static";
+    if (isStatic && !data.sol_markup) {
+      return e.json(400, { message: "static game has no card markup yet – mark it \"ready\" instead; it can be approved once it is clickable" });
+    }
     r.set("state", "approved");
     $app.save(r);
     console.log("[pipeline/approve]", r.get("slug"), "-> approved");

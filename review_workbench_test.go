@@ -197,3 +197,38 @@ func TestReviewWorkbenchPagesReworkSplitNotes(t *testing.T) {
 	rwRun(t, app, "rework", http.MethodPost, "/api/review/"+id+"/rework", `{"note":"credits first"}`, tok, 200)
 	rwRun(t, app, "overview", http.MethodGet, "/api/review/overview", "", tok, 200, `"items":[]`)
 }
+
+func TestReviewWorkbenchFlags(t *testing.T) {
+	app, id, tok := rwTestApp(t)
+	defer app.Cleanup()
+	rwHandler = rwMux(t, app)
+	base := "/api/review/" + id + "/flag"
+
+	rwRun(t, app, "anon denied", http.MethodPost, base, `{"kind":"junk"}`, "", 401)
+	rwRun(t, app, "bad kind", http.MethodPost, base, `{"kind":"publish"}`, tok, 400)
+	rwRun(t, app, "escalate needs a note", http.MethodPost, base, `{"kind":"escalate"}`, tok, 400)
+	rwRun(t, app, "escalate", http.MethodPost, base, `{"kind":"escalate","note":"is this a mod?"}`, tok, 200,
+		`"kind":"escalate"`, `"note":"is this a mod?"`)
+	rwRun(t, app, "overview shows flag", http.MethodGet, "/api/review/overview", "", tok, 200, `"flag":{`, `"kind":"escalate"`)
+	rwRun(t, app, "ready", http.MethodPost, base, `{"kind":"ready"}`, tok, 200, `"kind":"ready"`)
+
+	rec, _ := app.FindRecordById(pqQueueCol, id)
+	data, _ := rwData(rec)
+	if data["keep"] != "me" || rec.GetString("state") != "awaiting_review" {
+		t.Fatalf("flag must keep data and state: %v %s", data, rec.GetString("state"))
+	}
+	notes, _ := app.FindRecordsByFilter(modNotesColl, "target = {:t}", "", 0, 0, map[string]any{"t": id})
+	if len(notes) != 2 {
+		t.Fatalf("want 2 thread notes, got %d", len(notes))
+	}
+
+	rwRun(t, app, "clear", http.MethodPost, base, `{"kind":"clear"}`, tok, 200, `"flag":null`)
+	rec, _ = app.FindRecordById(pqQueueCol, id)
+	data, _ = rwData(rec)
+	if _, ok := data["review_flag"]; ok {
+		t.Fatalf("clear must drop review_flag: %v", data)
+	}
+	rec.Set("state", "approved")
+	_ = app.Save(rec)
+	rwRun(t, app, "only awaiting_review", http.MethodPost, base, `{"kind":"junk"}`, tok, 400)
+}

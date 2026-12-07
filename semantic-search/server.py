@@ -19,7 +19,7 @@ index/catalog_meta.json rows: {id, title, source, snippet, h}
 
 API (same shape the frontend already expects):
   GET /api/semantic-search?q=...&mode=...   mode accepted, ignored (desc-only)
-  GET /api/similar-games/{id}               neighbours by stored vector (no embed)
+  GET /api/similar-games/{id}?rating=all|sfw|nsfw   neighbours by stored vector (no embed)
   GET /healthz
 
 Queries are normalised (trim+lowercase) to lift the disk-cache hit rate, and a
@@ -42,6 +42,7 @@ import json
 import os
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -205,8 +206,17 @@ def _norm_q(q: str) -> str:
     return " ".join(q.lower().split())
 
 
+def _rating_ok(m: dict, rating: str) -> bool:
+    """Site sfw/all/nsfw toggle. `adult` (has NSFW or Extreme tag) comes from sync; rows from an
+    index built before that field existed pass, and the strip's own name filter catches them."""
+    if rating == "all" or "adult" not in m:
+        return True
+    return m["adult"] == (rating == "nsfw")
+
+
 def _rank(vecs: np.ndarray, meta: list[dict], qv: np.ndarray, *,
-          top_k: int, floor: float, exclude: int | None = None) -> list[dict]:
+          top_k: int, floor: float, exclude: int | None = None,
+          rating: str = "all") -> list[dict]:
     sims = vecs @ qv
     results = []
     for r in np.argsort(-sims):
@@ -216,6 +226,8 @@ def _rank(vecs: np.ndarray, meta: list[dict], qv: np.ndarray, *,
         if cos < floor:
             break
         m = meta[r]
+        if not _rating_ok(m, rating):
+            continue
         results.append({
             "id": m["id"],
             "title": m["title"],
@@ -229,17 +241,28 @@ def _rank(vecs: np.ndarray, meta: list[dict], qv: np.ndarray, *,
     return results
 
 
+def _adult_tag_ids(token: str) -> set[str]:
+    """Ids of the NSFW and Extreme tags: the same rule as the site's sfw/nsfw toggle (by name)."""
+    d = _pb_json('/collections/tags/records?perPage=200&fields=id,name'
+                 '&filter=' + urllib.parse.quote('name~"nsfw"||name~"extreme"'), token=token)
+    ids = {t["id"] for t in d["items"] if t["name"].strip().lower() in ("nsfw", "extreme")}
+    if not ids:
+        raise RuntimeError("NSFW/Extreme tags not found — rating filter would pass adult games")
+    return ids
+
+
 def sync_index() -> None:
     global VECS, META, LAST_SYNC
     token = _pb_token()
     games, page = [], 1
     while True:
         d = _pb_json(f"/collections/games/records?perPage=200&page={page}"
-                     "&fields=id,title,description,rich_description,hidden", token=token)
+                     "&fields=id,title,description,rich_description,hidden,tags", token=token)
         games += d["items"]
         if page >= d["totalPages"]:
             break
         page += 1
+    adult_tags = _adult_tag_ids(token)
 
     old_vecs, old_meta = VECS, META
     by_hash = {m["h"]: r for r, m in enumerate(old_meta) if m.get("h")}
@@ -252,7 +275,8 @@ def sync_index() -> None:
         ei = embed_input(g, text)
         h = text_hash(ei)
         meta.append({"id": g["id"], "title": g["title"], "source": source,
-                     "snippet": " ".join(text.split())[:300], "h": h})
+                     "snippet": " ".join(text.split())[:300], "h": h,
+                     "adult": bool(adult_tags & set(g.get("tags") or []))})
         if h in by_hash:
             rows.append(old_vecs[by_hash[h]])
         else:
@@ -341,18 +365,26 @@ def semantic_search(request: Request,
 # requests this under "Similar games" — nearly every site visit. A day of Cloudflare + browser
 # cache takes that load off the service entirely; the answer is public and user-independent.
 SIMILAR_CACHE_SECONDS = int(os.environ.get("SIMILAR_CACHE_SECONDS", "86400"))
+# A 404 means "not synced yet" and turns into 200 after the next sync. Cached for a day it kept new
+# games on the tag fallback for hours after they were indexed (Cloudflare HIT, age 3.5 h).
+SIMILAR_MISS_CACHE_SECONDS = int(os.environ.get("SIMILAR_MISS_CACHE_SECONDS", "600"))
 
 
 @app.get("/api/similar-games/{game_id}")
-def similar_games(request: Request, response: Response, game_id: str):
+def similar_games(request: Request, response: Response, game_id: str,
+                  rating: str = Query("all", pattern="^(all|sfw|nsfw)$")):
     """Games closest to `game_id` by its stored catalog vector. No embed call —
-    vectors are L2-normalised, so cosine = dot of the game's own vector."""
+    vectors are L2-normalised, so cosine = dot of the game's own vector.
+    `rating` filters BEFORE top_k: some sfw games have their 6th sfw neighbour at rank ~200, so
+    filtering top-12 on the client left gaps that the tag fallback filled."""
     _guard(request)
     vecs, meta = VECS, META  # snapshot refs — sync may swap mid-request
     idx = next((i for i, m in enumerate(meta) if m["id"] == game_id), None)
     if idx is None:
-        raise HTTPException(status_code=404, detail="game not in semantic index")
+        raise HTTPException(
+            status_code=404, detail="game not in semantic index",
+            headers={"Cache-Control": f"public, max-age={SIMILAR_MISS_CACHE_SECONDS}"})
     results = _rank(vecs, meta, vecs[idx], top_k=SIMILAR_TOP_K,
-                    floor=SIMILAR_MIN_COS, exclude=idx)
+                    floor=SIMILAR_MIN_COS, exclude=idx, rating=rating)
     response.headers["Cache-Control"] = f"public, max-age={SIMILAR_CACHE_SECONDS}"
     return {"results": results, "total_found": len(results), "mode_used": "similar"}

@@ -2,9 +2,12 @@
 // links in rendered DOM, none to games — Googlebot render check 2026-09-20): a dead end for readers
 // and a crawl break that left 598 URLs as "Discovered, not indexed". Links are real <a href> to
 // canonical /game/<slug> (RouterLink), serving both people and bots.
-// Data: semantic neighbors first (/api/similar-games/<id>, nearest description vectors + similarity
-// %). Many games aren't in the index (404), so fallback: games with shared tags by likes. No % in
-// the fallback — a made-up number is worse than none.
+// Data: semantic neighbors (/api/similar-games/<id>?rating=<mode>, nearest description vectors +
+// similarity %); the server applies the sfw/nsfw filter before top_k, so every indexed game gets a
+// full row. Tag fallback only for games not synced into the index yet (new ones, up to a sync
+// interval): ranked by Jaccard (share of tags), not by the count of shared tags — the count put
+// games with 30+ tags (VRSlut) on most cards. No % in the fallback — a made-up number is worse
+// than none.
 // Nothing is hidden from readers for "SEO": what the bot sees, people see. The opposite is
 // cloaking, penalized by Google.
 
@@ -27,10 +30,10 @@ import type { FilterMode } from '../../types';
 // One row of six: a footnote under the game, not a second feed.
 const MAX_ITEMS = 6;
 // Over-request candidates: the rating filter (sfw/nsfw) drops an unknown number.
-const FALLBACK_FETCH_LIMIT = 24;
+const FALLBACK_FETCH_LIMIT = 60;
 const THUMB_WIDTH = 320;
 // expand.tags.name only to filter nsfw/extreme for the current mode (filterByRating); tags aren't
-// shown. Flat `tags` ids rank the fill: more shared tags beats more likes.
+// shown. Flat `tags` ids rank the fill by Jaccard.
 const STRIP_FIELDS = 'id,collectionId,slug,title,image,tags,expand.tags.name';
 
 // View preference, site-wide (collapsed on one card = collapsed on the next). ⚠️ Default 'normal'
@@ -108,7 +111,8 @@ function thumbURL(game: StripGame): string | null {
 // on index rebuild, tag fill as the catalog grows). Stored in localStorage for a day. Key includes
 // the filter mode: sfw and nsfw are DIFFERENT rows; a shared key would show adult cards to someone
 // who disabled them. The cache only speeds things up.
-const CACHE_KEY = 'similarGames.cache.v1';
+// v2: v1 rows were mostly tag-filled in sfw/nsfw mode (client-side rating filter on 12 neighbours).
+const CACHE_KEY = 'similarGames.cache.v2';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Storage is shared site-wide and we're a guest: keep a fingerprint of recently viewed cards, not
 // all-time history.
@@ -163,12 +167,12 @@ function writeCachedItems(gameId: string, filterMode: FilterMode, items: StripIt
   }
 }
 
-// Semantic neighbors; [] on any failure (404 not indexed, embedding service down) — the caller
-// decides on fallback. Not trimmed to MAX_ITEMS here: backend caps at top_k and the rating filter
-// drops more.
-async function fetchSemanticNeighbours(gameId: string): Promise<SimilarApiResult[]> {
+// Semantic neighbors already filtered by rating on the server; [] on any failure (404 not indexed,
+// embedding service down) — the caller decides on fallback. Not trimmed to MAX_ITEMS here: hidden
+// cards and the name filter below may still drop a few.
+async function fetchSemanticNeighbours(gameId: string, filterMode: FilterMode): Promise<SimilarApiResult[]> {
   try {
-    const res = await fetch(`/api/similar-games/${gameId}`);
+    const res = await fetch(`/api/similar-games/${gameId}?rating=${filterMode}`);
     if (!res.ok) return [];
     const data: SimilarApiResponse = await res.json();
     return data.results ?? [];
@@ -236,7 +240,7 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
           ratingConds.push(`(${restrictedTagIds.map((id) => `tags ~ "${id}"`).join(' || ')})`);
         }
 
-        const neighbours = await fetchSemanticNeighbours(game.id);
+        const neighbours = await fetchSemanticNeighbours(game.id, filterMode);
         let found: StripItem[] = [];
 
         if (neighbours.length > 0) {
@@ -281,26 +285,27 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
           // (getRatingTagIds), then only this filters.
           const pool = filterByRating(res.items as unknown as StripGame[], filterMode)
             .filter((g) => g.id !== game.id && !alreadyIn.has(g.id));
-          // PB matches by one shared tag of five, so without re-sorting the most-liked card floated
-          // up — "similar" by the word "Interactive". Count overlap and rank higher; ties keep PB
-          // order (likes).
+          // PB matches by one shared tag of five, so rank the pool by Jaccard (shared / union, adult
+          // tags left out on both sides). A plain shared count favoured games with 30+ tags: they
+          // share something with everyone. Ties keep PB order (likes).
           const extra = pool
-            .map((g, i) => ({
-              g,
-              i,
-              shared: (g.tags ?? []).filter((id) => seedTagSet.has(id)).length,
-            }))
-            .sort((a, b) => b.shared - a.shared || a.i - b.i)
+            .map((g, i) => {
+              const own = (g.tags ?? []).filter((id) => !restrictedTagIds.includes(id));
+              const shared = own.filter((id) => seedTagSet.has(id)).length;
+              const union = own.length + seedTagSet.size - shared;
+              return { g, i, score: union ? shared / union : 0 };
+            })
+            .sort((a, b) => b.score - a.score || a.i - b.i)
             .slice(0, MAX_ITEMS - found.length)
             .map(({ g }) => ({ game: g }));
           found = [...found, ...extra];
         };
 
-        // The rating filter may cut semantic neighbors (or there were none) — fill the shortfall
-        // via tags, not only when semantic is empty. Otherwise sfw mode showed 2–3 tiles.
+        // Fill whatever semantic left short: normally nothing; the whole row for a game not in the
+        // index yet.
         if (found.length < MAX_ITEMS) {
-          // Fallback: shared tags, most-liked first. At most five tags in the query (long relation
-          // ORs are slow in PB); ranking below still uses ALL shared tags.
+          // Candidates: games sharing any of the first five tags, most-liked first (long relation ORs
+          // are slow in PB); ranking below is Jaccard over ALL tags.
           const tagIds = seedTagIds.slice(0, 5);
           if (tagIds.length > 0) {
             // `tags ~ "id"` compares the flat relation field without a join, so it coexists with

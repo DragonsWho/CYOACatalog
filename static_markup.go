@@ -1196,13 +1196,18 @@ func (s *markupSvc) notify(uids []string, kind, actor, game, why string) {
 	if len(uids) == 0 {
 		return
 	}
-	gameID := ""
+	gameID, page := "", ""
 	if d, _, err := s.store.get(game + "/manifest.json"); err == nil {
 		var m struct {
-			Game string `json:"game"`
+			Game    string `json:"game"`
+			Card    string `json:"card"`    // a version's bundle (key = variant id): the card it belongs to
+			Version string `json:"version"` // ...and the version label (/game/<card>?v=<label>)
 		}
 		_ = json.Unmarshal(d, &m)
 		gameID = m.Game
+		if m.Card != "" {
+			gameID, page = m.Card, "?v="+url.QueryEscape(m.Version)
+		}
 	}
 	for _, u := range uids {
 		if s.bell != nil {
@@ -1214,11 +1219,11 @@ func (s *markupSvc) notify(uids []string, kind, actor, game, why string) {
 		if why != "" {
 			body += ": " + why
 		}
-		url := "/"
+		link := "/"
 		if gameID != "" {
-			url = "/game/" + gameID
+			link = "/game/" + gameID + page
 		}
-		go s.push(uids, mkNotifyTitle[kind], body, url)
+		go s.push(uids, mkNotifyTitle[kind], body, link)
 	}
 }
 

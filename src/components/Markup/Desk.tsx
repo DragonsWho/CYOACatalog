@@ -28,10 +28,18 @@ import { BAD, Btn, DIM, Fld, OK, Seg, Tag, WARN } from './ui';
 
 type View = 'proposed' | 'all' | 'ask' | 'mine';
 
-// the game page: the lab in dev, the live page for beta testers (the lab route does not exist there)
-const gameHref = (id: string) => (import.meta.env.DEV ? `/game-lab/${id}` : `/game/${id}`);
+// the game page: the lab in dev, the live page for beta testers (the lab route does not exist there).
+// A version's bundle (static pages under an interactive card) is keyed by the variant id: its page is
+// the card's page with ?v=<label> (manifest.card / manifest.version, build.py --variant-id).
+const gameHref = (id: string, m?: BundleManifest | null) => {
+  const base = import.meta.env.DEV ? '/game-lab/' : '/game/';
+  return m?.card ? `${base}${m.card}?v=${encodeURIComponent(m.version ?? '')}` : `${base}${id}`;
+};
 // the game at the edit's card (a group op has no card: the page only)
-const placeHref = (r: SrvRow) => `${gameHref(r.game)}?mk=${r.op.page}${r.op.card ? `~${encodeURIComponent(r.op.card)}` : ''}`;
+const placeHref = (r: SrvRow, m?: BundleManifest | null) => {
+  const href = gameHref(r.game, m);
+  return `${href}${href.includes('?') ? '&' : '?'}mk=${r.op.page}${r.op.card ? `~${encodeURIComponent(r.op.card)}` : ''}`;
+};
 // an open item older than this has waited long enough to be marked (the night agent used to take it at 3 days)
 const STALE = 3 * 86400e3;
 const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now() - at) / 60e3)); return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
@@ -96,7 +104,7 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
           <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: 12.5 }}>
             <ButtonBase title="Only this game's edits" onClick={() => filter({ game: r.game })} sx={{ color: '#90caf9', fontSize: 12.5, verticalAlign: 'baseline' }}>{m?.title ?? r.game}</ButtonBase>
-            <Box component={RouterLink} to={placeHref(r)} title="Show the place in the game" sx={{ color: DIM, textDecoration: 'none' }}> · p.{op.page + 1}</Box>
+            <Box component={RouterLink} to={placeHref(r, m)} title="Show the place in the game" sx={{ color: DIM, textDecoration: 'none' }}> · p.{op.page + 1}</Box>
           </Typography>
           {waited > STALE && <Tag color={BAD}>waits {Math.floor(waited / 86400e3)} d</Tag>}
           <Tag color={color}>{label}</Tag>
@@ -120,7 +128,7 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
           </Typography>
         ))}
         <Box sx={{ display: 'flex', gap: 0.6, mt: 0.8, flexWrap: 'wrap' }}>
-          <Btn small icon={<PlaceOutlined />} label="Open the game at this card" onClick={() => nav(placeHref(r))}>Show</Btn>
+          <Btn small icon={<PlaceOutlined />} label="Open the game at this card" onClick={() => nav(placeHref(r, m))}>Show</Btn>
           {r.mine && !mod ? (open && <Btn small icon={<UndoIcon />} onClick={() => void withdrawEdit(r.game, r.id).then(done)}>Take back</Btn>) : (
             <>
               {r.mine && open && <Btn small icon={<UndoIcon />} onClick={() => void withdrawEdit(r.game, r.id).then(done)}>Take back</Btn>}
@@ -130,7 +138,7 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
               </>}
               <Btn small on={say === 'comment'} icon={<ChatBubbleOutline />} label="Comment" onClick={() => setSay(say === 'comment' ? null : 'comment')} />
               {req ? strong && r.state === 'proposed' && <>
-                <Btn small onClick={() => nav(gameHref(r.game))}>Open the game</Btn>
+                <Btn small onClick={() => nav(gameHref(r.game, m))}>Open the game</Btn>
                 <Btn small kind="primary" label="The rule is made on the game page" onClick={() => void decideEdit(r.game, r.id, true, 'Done').then(done)}>Done</Btn>
                 <Btn small on={say === 'reason'} onClick={() => setSay(say === 'reason' ? null : 'reason')}>Can’t be done</Btn>
               </> : <>
@@ -211,7 +219,7 @@ export default function MarkupDesk() {
       <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 1, rowGap: 0.75, mb: 1, flexWrap: 'wrap' }}>
         <Seg small value={view} onChange={(v) => { setRows(null); setView(v); }} options={[['proposed', 'Waiting'], ['all', 'All'], ['ask', 'Requests'], ['mine', 'Mine']]} />
         {fGame && <Tag color="#90caf9">{mans[fGame]?.title ?? 'This game'} <ButtonBase aria-label="Show all games" onClick={() => filter({ game: '' })}><CloseIcon sx={{ fontSize: 13 }} /></ButtonBase></Tag>}
-        {fGame && <ButtonBase component={RouterLink} to={gameHref(fGame)} sx={{ color: '#90caf9', fontSize: 12.5 }}>Open the game</ButtonBase>}
+        {fGame && <ButtonBase component={RouterLink} to={gameHref(fGame, mans[fGame])} sx={{ color: '#90caf9', fontSize: 12.5 }}>Open the game</ButtonBase>}
         {fBy && view !== 'mine' && <Tag color="#90caf9">by {fName || 'one player'} <ButtonBase aria-label="Everyone's edits" onClick={() => filter({ by: '', name: '' })}><CloseIcon sx={{ fontSize: 13 }} /></ButtonBase></Tag>}
         {!user && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Guests’ votes are shown but do not decide. <ButtonBase component={RouterLink} to="/login" sx={{ color: '#90caf9', fontSize: 12.5, verticalAlign: 'baseline' }}>Log in</ButtonBase></Typography>}
       </Box>

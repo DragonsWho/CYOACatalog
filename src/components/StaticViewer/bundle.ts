@@ -36,6 +36,8 @@ export interface BundleManifest {
   v: number;
   key: string;
   game: string | null;
+  card?: string;    // a version's bundle: the card it belongs to (key = variant id)
+  version?: string; // ...and its version label, for /game/<card>?v=<label>
   title: string;
   srcLang: string;
   source: string;

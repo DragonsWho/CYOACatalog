@@ -304,6 +304,37 @@
    "op": "unrule",
    "page": 0,
    "rid": "a0"
+  },
+  {
+   "card": "0:a",
+   "op": "ups",
+   "page": 0,
+   "ups": [
+    {
+     "c": [
+      [
+       -5,
+       null
+      ]
+     ],
+     "n": "Long range"
+    },
+    {
+     "c": [
+      [
+       -7,
+       null
+      ]
+     ],
+     "n": "Group link"
+    }
+   ]
+  },
+  {
+   "card": "0:b",
+   "op": "ups",
+   "page": 0,
+   "ups": []
   }
  ],
  "ops": [
@@ -651,6 +682,85 @@
    "page": 0,
    "rid": "a0",
    "share": true,
+   "why": "w"
+  },
+  {
+   "at": 40,
+   "card": "0:a",
+   "id": "u1",
+   "op": "ups",
+   "page": 0,
+   "share": true,
+   "ups": [
+    {
+     "c": [
+      [
+       -5,
+       null
+      ]
+     ],
+     "n": "Long range"
+    }
+   ],
+   "why": "w"
+  },
+  {
+   "at": 41,
+   "card": "0:b",
+   "id": "u2",
+   "op": "ups",
+   "page": 0,
+   "share": true,
+   "ups": [
+    {
+     "c": [
+      [
+       -2,
+       null
+      ]
+     ],
+     "n": ""
+    }
+   ],
+   "why": "w"
+  },
+  {
+   "at": 42,
+   "card": "0:a",
+   "id": "u3",
+   "op": "ups",
+   "page": 0,
+   "share": true,
+   "ups": [
+    {
+     "c": [
+      [
+       -5,
+       null
+      ]
+     ],
+     "n": "Long range"
+    },
+    {
+     "c": [
+      [
+       -7,
+       null
+      ]
+     ],
+     "n": "Group link"
+    }
+   ],
+   "why": "w"
+  },
+  {
+   "at": 43,
+   "card": "0:b",
+   "id": "u4",
+   "op": "ups",
+   "page": 0,
+   "share": true,
+   "ups": [],
    "why": "w"
   }
  ]

@@ -12,8 +12,8 @@ import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import CheckIcon from '@mui/icons-material/Check';
 import { useGameLab } from '../GameLab/flags';
-import { CardView, MkCard, MkRule, pickText, priceText, ruleLine, viewCard } from './model';
-import { dropTake, takeCard } from './play';
+import { CardView, MkCard, MkRule, pickText, priceText, ruleLine, upName, upsText, viewCard } from './model';
+import { dropTake, dropUp, takeCard, takeUp, upNext, upsOwned } from './play';
 import { cardLook, mkUi, useMk } from './store';
 import { CardStyle, styleCss } from './looks';
 import { GroupIcon, RuleIcon, hasRuleIcon } from './ui';
@@ -37,6 +37,7 @@ export default function CardLayer({ page }: { page: number }) {
   const pointing = !!ui.point;
   const floats = gl('ptsFloat');
   const swap = gl('grpSwap');
+  const upsOn = gl('cardUps');
   const looks = gl('cardStyles');
   const shapes = gl('cardShapes');
   const pickLook = looks ? cardLook(prefs, mk.gstyle, 'pick') : null;
@@ -170,10 +171,15 @@ export default function CardLayer({ page }: { page: number }) {
         const badge = !markup && !pointing && rulesLook !== 'off' && (kinds.length > 0 || !!lim);
         const many = c.takes !== 1;
         const full = !!t && c.takes > 0 && t.times >= c.takes;
+        // a card with upgrades (cardUps): its pill counts levels – the card is level 1 – not takes (more takes: its popover)
+        const ups = upsOn && c.ups?.length ? c.ups : null;
+        const own = ups ? upsOwned(t) : 0;
+        const nextUp = ups && t ? upNext(t) : -1;
+        const pill = many || !!ups;
         if (!markup && !pointing && (t || sel)) {
           top.push(
             <div key={c.id} className={cls.join(' ')} style={{ ...st, pointerEvents: 'none', cursor: 'default' }}>
-              {t && !many && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
+              {t && !pill && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
             </div>,
           );
         }
@@ -196,19 +202,27 @@ export default function CardLayer({ page }: { page: number }) {
                 {kinds.map((k) => <RuleIcon key={k} k={k} />)}
               </span>
             )}
-            {!markup && t && many && (
+            {!markup && t && ups && (
+              <Stepper>
+                <button type="button" aria-label={own ? 'Remove the last upgrade' : 'One less'} onClick={(e) => { e.stopPropagation(); const at = { x: e.clientX, y: e.clientY }; if (own) dropUp(game, c, t, { at, floats }); else dropTake(game, c, t, { at, floats }); }}><RemoveIcon /></button>
+                <b title={ups.map((u, i) => `${t.up?.[i]?.length ? '✓' : '·'} ${upName(u, i)} ${priceText(u.c)}`).join('\n')}>Lv {own + 1}/{ups.length + 1}</b>
+                <button type="button" aria-label={nextUp < ups.length ? `Upgrade: ${upName(ups[nextUp], nextUp)} ${priceText(ups[nextUp].c)}` : 'All upgrades taken'} disabled={nextUp >= ups.length} onClick={(e) => { e.stopPropagation(); takeUp(game, c, t, { at: { x: e.clientX, y: e.clientY }, floats }); }}><AddIcon /></button>
+              </Stepper>
+            )}
+            {!markup && t && many && !ups && (
               <Stepper>
                 <button type="button" aria-label="One less" onClick={(e) => { e.stopPropagation(); dropTake(game, c, t, { at: { x: e.clientX, y: e.clientY }, floats }); }}><RemoveIcon /></button>
                 <b>×{t.times}</b>
                 <button type="button" aria-label="One more" disabled={full || (prefs.unmet === 'lock' && stuck(v))} onClick={(e) => { e.stopPropagation(); take(c, v, e.clientX, e.clientY); }}><AddIcon /></button>
               </Stepper>
             )}
-            {!markup && t && !many && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
+            {!markup && t && !pill && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
             {markup && (
               <span className="mk-head">
                 <b>{c.n || 'unnamed'}</b>
                 {!c.gone && <i className={c.c.some((x) => x[0] > 0) && !c.c.some((x) => x[0] < 0) ? 'mk-gain' : undefined}>{priceText(c.c)}</i>}
                 {!c.gone && many && <i className="mk-x">{c.takes ? `×${c.takes}` : '×∞'}</i>}
+                {!c.gone && ups && <span className="mk-rule">Levels: {upsText(ups)}</span>}
                 {!c.gone && gs.map((g) => <span key={g.id} className="mk-grp" style={{ color: g.col }}><GroupIcon max={g.max} size={12} /> {g.n || 'unnamed group'}{g.max ? ` · ${pickText(g)}` : ''}</span>)}
                 {!c.gone && c.rules.map((r) => <span key={r.id} className="mk-rule"><RuleIcon k={r.k} size={12} /> {line(r)}</span>)}
               </span>

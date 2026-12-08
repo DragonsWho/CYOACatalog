@@ -672,3 +672,51 @@ func TestMarkupFeedByIDs(t *testing.T) {
 		t.Fatalf("junk ids kept: %v", got)
 	}
 }
+
+// A newbie's group / new card waits as a proposal; their next actions on it used to be refused ("no such group").
+// Now they land as proposals too and go out only after what they build on.
+func TestMarkupBuildsOnOwnProposal(t *testing.T) {
+	env := newMkEnv(t)
+	nb := env.user("Newbie", false)
+	tr := env.trusted("Trusted")
+	mod := env.user("Mod", true)
+	sec := env.send(nb, mkOp("sec", "", "g", "g-new", "n", "Girls", "max", float64(0), "min", float64(0), "free", float64(0), "pool", nil, "by", "takes", "t", ""))
+	join := env.send(nb, mkOp("group", "0:sword", "g", "g-new", "on", true))
+	// the frame editor sends a new card unnamed; its name and price come after, as their own action
+	add := env.send(nb, mkOp("add", "0:new-x1", "b", []any{float64(100), float64(1000), float64(300), float64(1100)}, "n", "", "c", []any{}))
+	name := env.send(nb, mkOp("name", "0:new-x1", "n", "Ruby"))
+	for _, r := range [][]mkResult{sec, join, add, name} {
+		if r[0].State != "proposed" {
+			t.Fatalf("want proposed: %+v", r)
+		}
+	}
+	// another player can't build on someone else's proposal
+	if _, _, err := env.s.create(mkGameKey, env.user("Other", false), mkOps(t, mkOp("group", "0:bow", "g", "g-new", "on", true))); errCode(err) != 400 || !strings.Contains(err.Error(), "not on the site") {
+		t.Fatalf("other player: %v", err)
+	}
+	// letting the follow-up out before its group: refused with a reason
+	if _, err := env.s.decide(mkGameKey, join[0].SID, mod, true, ""); errCode(err) != 409 || !strings.Contains(err.Error(), "a new group") {
+		t.Fatalf("decide before the group: %v", err)
+	}
+	// a trusted "for" is kept; the edit waits for its group
+	if st, err := env.s.vote(mkGameKey, join[0].SID, tr, 1, ""); err != nil || st != "proposed" {
+		t.Fatalf("vote before the group: %s %v", st, err)
+	}
+	// the group goes out → the follow-up with its vote goes out too
+	if st, err := env.s.decide(mkGameKey, sec[0].SID, mod, true, ""); err != nil || st != "accepted" {
+		t.Fatalf("group: %s %v", st, err)
+	}
+	if env.stateOf(join[0].SID) != "accepted" {
+		t.Fatalf("follow-up not released: %s", env.stateOf(join[0].SID))
+	}
+	// a trusted player's edit of a card that is only proposed waits too
+	if r := env.send(tr, mkOp("takes", "0:sword", "takes", float64(2))); r[0].State != "accepted" {
+		t.Fatalf("trusted plain edit: %+v", r)
+	}
+	if _, err := env.s.decide(mkGameKey, add[0].SID, mod, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := env.s.decide(mkGameKey, name[0].SID, mod, true, ""); err != nil || st != "accepted" {
+		t.Fatalf("name after add: %s %v", st, err)
+	}
+}

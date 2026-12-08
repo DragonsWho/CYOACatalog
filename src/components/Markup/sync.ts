@@ -8,13 +8,14 @@ import type { GroupRule, MkCard, MkGroup, MkOp } from './model';
 
 export type SrvState = 'queued' | 'refused' | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'reverted';
 // what the server says about one of my operations; checked = accepted and looked at by a person
-export interface Sync { sid?: string; st: SrvState; checked?: boolean; err?: string }
+// fail / tries: while it waits, when the server first failed to save it and how often (see mkFlush)
+export interface Sync { sid?: string; st: SrvState; checked?: boolean; err?: string; fail?: number; tries?: number }
 export type Level = 'guest' | 'newbie' | 'probation' | 'trusted' | 'mod' | 'blocked';
 
 export interface SrvNote { by: string; guest?: boolean; v: number; text: string; at: string }
 // the card / group before an edit as the server keeps them (static_markup_state.go mkCard, the feed's wasG):
 // only these fields – the client's derived ones (hints, edited, a group's cards and colour) are not there
-export type SrvCard = Pick<MkCard, 'id' | 'page' | 'b' | 'n' | 'c' | 'takes' | 'rules' | 'gs' | 'gone' | 'sh'>;
+export type SrvCard = Pick<MkCard, 'id' | 'page' | 'b' | 'n' | 'c' | 'takes' | 'rules' | 'gs' | 'gone' | 'sh' | 'ups'>;
 export type SrvGroup = Pick<MkGroup, 'id' | 'page' | 'b' | 'gone'> & GroupRule;
 // one action of the feed (TZ §8.3); id = the action's first row: vote / decide / withdraw use it
 export interface SrvRow {
@@ -68,7 +69,13 @@ export async function sendAction(game: string, ops: MkOp[]): Promise<Record<stri
     return out;
   }
   if (res.status === 409) { for (const o of ops) out[o.id] = { st: 'proposed' }; return out; } // sent before, the answer was lost
-  if (res.status === 400 || res.status === 403) { for (const o of ops) out[o.id] = { st: 'refused', err: j.error }; return out; }
+  // a client error other than "log in again" / "too many" / "timeout" will not pass on a retry: final, with its reason.
+  // As "try later" it held the whole queue of this game – the queue goes in order and stops at it
+  if (res.status >= 400 && res.status < 500 && ![401, 408, 429].includes(res.status)) {
+    const why = j.error ?? (res.status === 404 ? 'the game is not on the site any more' : res.status === 413 ? 'the action is too big' : `error ${res.status}`);
+    for (const o of ops) out[o.id] = { st: 'refused', err: why };
+    return out;
+  }
   throw new Transient(j.error ?? String(res.status));
 }
 

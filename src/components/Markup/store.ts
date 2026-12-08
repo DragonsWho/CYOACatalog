@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { BundleManifest, fetchBundleJson } from '../StaticViewer/bundle';
 import { MkCard, MkCtx, MkGroup, MkOp, MkRule, NewOp, Price, Px, applyOps, groupAt, mkCtx, mkId } from './model';
 import { CardStyle, OFF_DEF, OFF_PRESETS, PICK_DEF, PICK_PRESETS, cleanStyle, presetOf } from './looks';
+import { LIM, fitOp } from './fit';
 import { SrvRow, SrvState, Sync, Transient, fetchFeedIds, loadSync, saveSync, sendAction, srvTime, withdrawEdit } from './sync';
 
 export interface MkPrefs {
@@ -37,7 +38,7 @@ export interface MkUi {
 }
 const UI_DEF: MkUi = { mode: 'play', pop: null, fix: null, frame: null, panel: null, grp: null, point: null, flash: null };
 
-export interface Taken { times: number; ids: string[]; color: string }
+export interface Taken { times: number; ids: string[]; color: string; up?: string[][] } // up[i]: the build's lines of upgrade i
 
 export interface MkState {
   game: string | null;
@@ -243,8 +244,10 @@ export function mkOpen(game: string, manifest: BundleManifest) {
     const ops = upgrade(state.ops);
     if (ops !== state.ops) lsSet(opsKey(game), JSON.stringify(ops));
     set({ ready: true, checked: a.checked, ...rebuild(ops) });
-    // edits suggested to everyone before there was a server to take them
-    const old = ops.filter((o) => o.share && !state.sync[o.id]);
+    // edits suggested to everyone before there was a server to take them; and ones the old server refused (before
+    // 2026-12 it refused a new card without a name, edits of my own new card / group, real games' long prices and
+    // currencies…) – sent again once, fitted; the new server's texts never match, so a refusal now stays
+    const old = ops.filter((o) => o.share && (!state.sync[o.id] || OLD_REFUSAL.test(state.sync[o.id].err ?? '')));
     if (old.length) setSync(Object.fromEntries(old.map((o) => [o.id, { st: 'queued' } as Sync])));
     void mkFlush();
     void checkLent(game);
@@ -258,8 +261,10 @@ export function mkClose() {
 export function mkEdit(...ops: NewOp[]): MkOp[] {
   if (!state.game || !ops.length) return [];
   const at = Date.now();
-  const batch = ops.length > 1 ? mkId() : undefined; // one action = one line in the list of edits
-  const made = ops.map((o) => ({ ...(batch ? { batch } : {}), ...o, id: mkId(), at }) as MkOp);
+  // one action = one line in the list of edits; past the server's batch size it goes as several
+  const batches = ops.length > 1 ? Array.from({ length: Math.ceil(ops.length / LIM.batchOps) }, () => mkId()) : [];
+  // fitted to the server's limits here, once for every sheet: an edit it refuses is lost for everyone else
+  const made = ops.map((o, i) => { const batch = batches[Math.floor(i / LIM.batchOps)]; return { ...(batch ? { batch } : {}), ...fitOp(o), id: mkId(), at } as MkOp; });
   const all = [...state.ops, ...made];
   lsSet(opsKey(state.game), JSON.stringify(all));
   set(rebuild(all));
@@ -285,6 +290,19 @@ export function mkUndo(ids: string[]) {
   set({ sync });
 }
 
+// the old server's refusal texts: "operation 2 (group): no such group", "1–50 operations per request"
+const OLD_REFUSAL = /^operation \d+ \(|^1–\d+ operations per request/;
+
+// a refused edit, sent again as it is (the server may take it now: what it built on is there, a limit changed)
+export function mkResend(ids: string[]) {
+  if (!state.game) return;
+  const mine = new Set(state.ops.filter((o) => o.share).map((o) => o.id));
+  const p = Object.fromEntries(ids.filter((id) => mine.has(id) && state.sync[id]?.st === 'refused').map((id) => [id, { st: 'queued' } as Sync]));
+  if (!Object.keys(p).length) return;
+  setSync(p);
+  void mkFlush();
+}
+
 function setSync(p: Record<string, Sync>) {
   if (!state.game) return;
   const sync = { ...state.sync, ...p };
@@ -307,10 +325,22 @@ export async function mkFlush() {
       const key = q[0].batch ?? q[0].id;
       const action = q.filter((o) => (o.batch ?? o.id) === key);
       try {
-        setSync(await sendAction(game, action));
+        setSync(await sendAction(game, action.map(fitOp))); // ops saved before fitOp existed get fitted too
       } catch (e) {
-        if (e instanceof Transient) return;
-        throw e;
+        if (!(e instanceof Transient)) throw e;
+        // the server answered with an error (not "offline"): a day of such answers, three tries or more – it will
+        // not pass; it is marked not sent with the reason, so the edits after it go on
+        if (e.message !== 'offline') {
+          const now = Date.now();
+          const first = state.sync[action[0].id]?.fail ?? now;
+          const tries = (state.sync[action[0].id]?.tries ?? 0) + 1;
+          const stuck = tries >= 3 && now - first > 24 * 3600e3;
+          setSync(Object.fromEntries(action.map((o) => [o.id, stuck
+            ? { st: 'refused', err: `the site kept failing to save it for a day (${e.message})` } as Sync
+            : { st: 'queued', fail: first, tries } as Sync])));
+          if (stuck) continue;
+        }
+        return;
       }
     }
   } finally { flushing = false; }

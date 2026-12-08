@@ -42,6 +42,7 @@ import { BAR_BG, BTN_BD, BTN_BG, FG, PANEL_BD } from '../Notebook/v2/look';
 import { BundleManifest, fileUrl } from '../StaticViewer/bundle';
 import { NewOp, Px, mkId, samePx } from './model';
 import { PageTiles } from './PageCanvas';
+import { LIM } from './fit';
 import { mkEdit, mkUi, mkUndo, useMk } from './store';
 import { ACCENT, BAD, Btn, DIM, Label, OK, Seg } from './ui';
 
@@ -192,6 +193,7 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
   // a new corner goes onto the side it is nearest to (any click order makes a clean outline)
   const addPoint = (bx: FBox, pt: [number, number]): number => {
     const sh = bx.sh ? [...bx.sh] : [];
+    if (sh.length >= LIM.shapePts) return -1; // the server takes up to this many corners
     let at = sh.length;
     if (sh.length >= 3) {
       let best = Infinity;
@@ -339,7 +341,7 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
       const ptEl = t.closest<HTMLElement>('[data-pt]');
       const [wx, wy] = world(e.clientX, e.clientY);
       if (ptEl) { keep(); g.current = { k: 'pt', id: sc.id, i: Number(ptEl.dataset.pt) }; return; }
-      if (wx >= sc.b[0] && wx <= sc.b[2] && wy >= sc.b[1] && wy <= sc.b[3]) { keep(); g.current = { k: 'pt', id: sc.id, i: addPoint(sc, pct(sc, wx, wy)) }; return; }
+      if (wx >= sc.b[0] && wx <= sc.b[2] && wy >= sc.b[1] && wy <= sc.b[3]) { const i = addPoint(sc, pct(sc, wx, wy)); if (i >= 0) { keep(); g.current = { k: 'pt', id: sc.id, i }; } return; }
       g.current = { k: 'pan', x: e.clientX, y: e.clientY, v: viewRef.current, moved: false, hit: undefined };
       return;
     }

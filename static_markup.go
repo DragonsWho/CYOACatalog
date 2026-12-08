@@ -425,7 +425,7 @@ func (s *markupSvc) state(game string, acc []*core.Record, before float64) (*mar
 func mkFieldKey(o markupOp) (fine, coarse string) {
 	c := o.str("card")
 	switch op := o.str("op"); op {
-	case "box", "name", "cost", "takes":
+	case "box", "name", "cost", "takes", "ups":
 		return c + "|" + op, c + ":" + op
 	case "del", "undel":
 		return c + "|del", c + ":del"
@@ -568,7 +568,9 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 	case p == "trusted" && lvl != mkMod && lvl != mkTrusted:
 		return nil, lvl, mkFail(http.StatusForbidden, "this game's markup is protected: trusted players only")
 	}
-	if !s.rateOK(a, len(ops)) {
+	// one big action (a group of 40 cards, a page of frames) costs as 10: by op count it could never fit the
+	// guest's 30 / 10 min and would wait in the player's queue forever, holding back every edit after it
+	if !s.rateOK(a, min(len(ops), 10)) {
 		return nil, lvl, mkFail(http.StatusTooManyRequests, "too many edits for now, try again later")
 	}
 	acc := s.accepted(game)
@@ -576,12 +578,23 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 	if err != nil {
 		return nil, lvl, mkFail(http.StatusNotFound, "no bundle")
 	}
-	if err := st.game(s.frozen(game)).checkMarkupBatch(ops); err != nil {
+	fr := s.frozen(game)
+	out := st.game(fr) // what is out now
+	// checked against what is out plus the author's own open proposals: a card or group they made a moment ago is
+	// there for them (an edit of it waits for it, see waitsFor); without this every follow-up of a newbie's new
+	// card or group was refused as "no such card / group"
+	ck := out
+	if own := s.ownOpen(game, a); len(own) > 0 {
+		if st2, err := s.state(game, mkBySeq(acc, own), 0); err == nil {
+			ck = st2.game(fr)
+		}
+	}
+	if err := ck.checkMarkupBatch(ops); err != nil {
 		return nil, lvl, mkFail(http.StatusBadRequest, "%s", err.Error())
 	}
-	state, checked := markupNewState(lvl)
+	state0, checked0 := markupNewState(lvl)
 	if len(hold) > 0 && hold[0] {
-		state, checked = "proposed", false
+		state0, checked0 = "proposed", false
 	}
 
 	// one request = actions grouped by the client's batch (an op without one is its own action)
@@ -627,6 +640,11 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 	moved := false
 	for _, b := range order {
 		group := actions[b]
+		// an action that builds on a card / group not out yet waits as a proposal whatever the level
+		state, checked := state0, checked0
+		if state == "accepted" && len(out.waitsFor(group)) > 0 {
+			state, checked = "proposed", false
+		}
 		others := false
 		for _, o := range group {
 			if k, _ := mkFieldKey(o); k != "" && accBy[k] != "" && accBy[k] != me && lvl != mkTrusted && lvl != mkMod {
@@ -643,7 +661,7 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 				page, _ := mkNum(o["page"])
 				r.Set("game", game)
 				r.Set("page", int(page))
-				r.Set("card", o.str("card"))
+				r.Set("card", mkCardCol(o.str("card")))
 				r.Set("op", o.str("op"))
 				r.Set("data", o)
 				r.Set("batch", b)
@@ -682,15 +700,89 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 			moved = true
 			s.supersede(game, a, head, group)
 			s.afterAccept(game, group, a.User)
+			for _, o := range group {
+				st.apply(o)
+			}
+			out = st.game(fr)
 		}
 	}
 	if a.User != "" {
 		s.forget(a.User)
 	}
 	if moved {
+		s.release(game, a)
 		s.scheduleBake(game, lvl == mkMod)
 	}
 	return res, lvl, nil
+}
+
+// mkCardCol: the card id as the `card` column holds it (text, max 160). An auto id is the card's name and may be
+// longer; the full id stays in `data`. Without the cut such an edit failed to save (500) and, being "try again
+// later" to the client, held the player's whole queue.
+func mkCardCol(id string) string {
+	if r := []rune(id); len(r) > 160 {
+		return string(r[:160])
+	}
+	return id
+}
+
+// ownOpen: the author's proposals in a game, as the author themselves sees them.
+func (s *markupSvc) ownOpen(game string, a mkActor) []*core.Record {
+	var out []*core.Record
+	for _, r := range s.rows(dbx.HashExp{"game": game, "state": "proposed"}, a.authorExp()) {
+		if a.owns(r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// mkBySeq joins row lists in log order.
+func mkBySeq(lists ...[]*core.Record) []*core.Record {
+	var out []*core.Record
+	for _, l := range lists {
+		out = append(out, l...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rowSeq(out[i]) < rowSeq(out[j]) })
+	return out
+}
+
+// waits: what an action still waits for before it can go out (cards / groups only its author's proposals make).
+func (s *markupSvc) waits(game string, ops []markupOp) []string {
+	st, err := s.state(game, s.accepted(game), 0)
+	if err != nil {
+		return nil
+	}
+	return st.game(nil).waitsFor(ops)
+}
+
+// headAuthor: the author of an action, as an actor (to find their other proposals).
+func headAuthor(head *core.Record) mkActor {
+	return mkActor{User: head.GetString("user"), Guest: head.GetString("guest")}
+}
+
+// release: once an action is out, the author's proposals that waited for it are counted again: one that already
+// had the votes to go out goes now. Proposals without votes stay as they are (people still decide them).
+func (s *markupSvc) release(game string, a mkActor) {
+	if a.User == "" && a.Guest == "" {
+		return
+	}
+	seen := map[string]bool{}
+	for _, r := range s.ownOpen(game, a) {
+		b := r.GetString("batch")
+		if seen[b] {
+			continue
+		}
+		seen[b] = true
+		rows := s.batchRows(game, b)
+		if len(rows) == 0 || rows[0].GetString("state") != "proposed" {
+			continue
+		}
+		if n, _ := s.app.CountRecords(mkVotes, dbx.HashExp{"edit": rows[0].Id}); n == 0 {
+			continue
+		}
+		_, _ = s.recount(game, rows)
+	}
 }
 
 func (s *markupSvc) actionsSince(a mkActor, d time.Duration) map[string]bool {
@@ -907,6 +999,11 @@ func (s *markupSvc) recount(game string, rows []*core.Record) (string, error) {
 	if ns == state && nc == checked {
 		return state, nil
 	}
+	if ns == "accepted" && state == "proposed" {
+		if w := s.waits(game, batchOps(rows)); len(w) > 0 {
+			return state, nil // goes out with its votes once what it builds on is out (release)
+		}
+	}
 	switch {
 	case ns == "accepted" && nc:
 		why := "votes"
@@ -917,6 +1014,7 @@ func (s *markupSvc) recount(game string, rows []*core.Record) (string, error) {
 		if state == "proposed" {
 			s.afterAccept(game, batchOps(rows), head.GetString("user"))
 			s.notifyHead(head, "accepted", strong, "")
+			defer s.release(game, headAuthor(head))
 		}
 	case ns == "rejected":
 		s.setBatchState(rows, ns, "", "votes against")
@@ -991,6 +1089,11 @@ func (s *markupSvc) decide(game, id string, a mkActor, accept bool, why string) 
 	default:
 		return "", mkFail(http.StatusConflict, "nothing to decide here (%s)", st)
 	}
+	if ns == "accepted" && st != "accepted" {
+		if w := s.waits(game, batchOps(rows)); len(w) > 0 {
+			return "", mkFail(http.StatusConflict, "this edit builds on %s that is not out yet – let the edit that makes it out first (or turn this one down)", strings.Join(w, ", "))
+		}
+	}
 	if ns == "proposed" {
 		s.setBatchState(rows, ns, "", "")
 		rows[0].Set("decided_why", why)
@@ -1003,6 +1106,7 @@ func (s *markupSvc) decide(game, id string, a mkActor, accept bool, why string) 
 		if st != "accepted" {
 			s.afterAccept(game, batchOps(rows), head.GetString("user"))
 			s.notifyHead(head, "accepted", a.User, why)
+			defer s.release(game, headAuthor(head))
 		}
 	case "rejected", "reverted":
 		s.notifyHead(head, "rejected", a.User, why)
@@ -1375,7 +1479,7 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 		q = q.AndWhere(dbx.HashExp{"state": f.State})
 	}
 	if f.Card != "" {
-		q = q.AndWhere(dbx.HashExp{"card": f.Card})
+		q = q.AndWhere(dbx.HashExp{"card": mkCardCol(f.Card)})
 	}
 	if f.User != "" {
 		q = q.AndWhere(dbx.HashExp{"user": f.User})
@@ -1734,7 +1838,7 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 		if err := mkBody(e, &req); err != nil {
 			return mkReply(e, err)
 		}
-		if req.Card == "" || len(req.Card) > 160 || !contains([]string{"box", "name", "cost", "takes", "rules", "group", "del"}, req.Field) {
+		if req.Card == "" || len(req.Card) > 160 || !contains([]string{"box", "name", "cost", "takes", "ups", "rules", "group", "del"}, req.Field) {
 			return mkReply(e, mkFail(http.StatusBadRequest, "card and field are needed"))
 		}
 		a, err := s.actorOf(e, "")

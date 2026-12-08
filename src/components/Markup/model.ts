@@ -30,7 +30,11 @@ export interface MkRule {
   ref?: MkRef;
 }
 
-export type MkField = 'box' | 'name' | 'cost' | 'takes' | 'rules' | 'group';
+export type MkField = 'box' | 'name' | 'cost' | 'takes' | 'rules' | 'group' | 'ups';
+
+// An upgrade: a level bought on top of the taken card ("+5 for the improved version"), with its own price as the game
+// writes it – not a change of the card's price. Levels go in order: the second only after the first.
+export interface MkUp { n: string; c: Price[] }
 
 export interface MkCard {
   id: string;
@@ -48,6 +52,7 @@ export interface MkCard {
   gone: boolean;          // "not a card" in my layer
   shared?: boolean;       // changed by the shared (accepted) patch
   sh?: [number, number][]; // its outline as a polygon, in % of the frame (Brew's shapePoints); none = the frame itself
+  ups?: MkUp[];           // its upgrades, in order (none = the card has no levels)
 }
 
 // A group is a list of cards, not a zone: the auto layer makes one per heading, people regroup by tapping cards.
@@ -85,6 +90,7 @@ export type MkOp = OpBase & (
   | { op: 'name'; n: string }
   | { op: 'cost'; c: Price[] }
   | { op: 'takes'; takes: number }
+  | { op: 'ups'; ups: MkUp[] }            // the card's whole list of upgrades ([] = none)
   | { op: 'rule'; rule: MkRule }          // add, or replace the rule with this id
   | { op: 'unrule'; rid: string }
   | { op: 'add'; b: Px; n: string; c: Price[] }
@@ -134,6 +140,7 @@ export const REASONS = {
   cost: ['Read wrong', 'Price is elsewhere on the card', 'Free'],
   box: ['Frame is off'],
   takes: ['Says so on the card'],
+  ups: ['Says so on the card'],
   rule: ['Says so on the card', 'Says so elsewhere'],
   group: ['Wrong group'],
   sec: ['Says so in the heading', 'Says so in the text', 'Grouped wrong'],
@@ -190,6 +197,7 @@ export function applyOps(auto: MkCard[], autoGroups: MkGroup[], ops: MkOp[]): { 
       case 'name': c.n = o.n; mark(c, 'name'); break;
       case 'cost': c.c = o.c; mark(c, 'cost'); break;
       case 'takes': c.takes = o.takes; mark(c, 'takes'); break;
+      case 'ups': c.ups = o.ups.length ? o.ups.map((u) => ({ n: u.n, c: u.c })) : undefined; mark(c, 'ups'); break;
       case 'shape': c.sh = o.sh.length >= 3 ? o.sh : undefined; mark(c, 'box'); break;
       case 'rule': {
         const i = c.rules.findIndex((r) => r.id === o.rule.id);
@@ -281,7 +289,8 @@ const modText = (mode: CostMode, n: number) => (mode === 'mul' ? `×${n}` : mode
 function modPrice(price: Price[], unit: string | null | undefined, mode: CostMode, n: number) {
   const at = Math.max(0, price.findIndex((p) => !unit || unitKey(p[1]) === unitKey(unit)));
   const p = price[at];
-  if (!p) { if (mode !== 'mul') price.push([-n, unit ?? null]); return; }
+  // no such part: a surcharge or a set price adds it; a discount has nothing to take from (a free card stays free)
+  if (!p) { if (mode === 'set' ? n !== 0 : mode === 'add' && n > 0) price.push([-Math.abs(n), unit ?? null]); return; }
   const d = p[0];
   price[at] = [mode === 'mul' ? Math.round(d * n) : mode === 'set' ? -Math.abs(n) : d < 0 ? Math.min(0, d - n) : d - n, p[1]];
 }
@@ -304,7 +313,12 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
   const earlier = before.times.get(card.id) ?? 0;
   const unmet = (w: string, soft = false) => { if (state === 'ok') state = 'unmet'; if (!soft) hard = true; why.push(w); };
   const clash = (w: string) => { state = 'clash'; hard = true; why.push(w); };
-  const mod = (mode: CostMode, n: number, unit: string | null | undefined, by: string) => { modPrice(price, unit, mode, n); mods.push(`${modText(mode, n)} ${by}`); };
+  // a change that changed nothing (a discount on a free card) is not written on the line
+  const mod = (mode: CostMode, n: number, unit: string | null | undefined, by: string) => {
+    const was = JSON.stringify(price);
+    modPrice(price, unit, mode, n);
+    if (JSON.stringify(price) !== was) mods.push(`${modText(mode, n)} ${by}`);
+  };
 
   for (const r of card.rules) {
     const ids = (r.cards ?? []).filter((i) => i !== card.id && x.byId.has(i) && !x.byId.get(i)!.gone);
@@ -408,12 +422,21 @@ export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string)
 // does the rule point at something (else it is words: a hint only)
 export const ruleLinked = (r: MkRule): boolean => !!r.cards?.length || !!r.g || (r.n != null && (r.k === 'requires' || r.k === 'scale'));
 
+// an upgrade's name: the game's, else its place ("second upgrade" – no digits: a build pasted back as text would
+// read a number in a name as a price)
+const UP_WORDS = ['upgrade', 'second upgrade', 'third upgrade', 'fourth upgrade', 'fifth upgrade', 'sixth upgrade', 'seventh upgrade', 'eighth upgrade', 'ninth upgrade'];
+export const upName = (u: MkUp | undefined, i: number): string => u?.n.trim() || UP_WORDS[i] || 'upgrade';
+// its line in the build: "Telepathy: Long range"
+export const upLabel = (card: Pick<MkCard, 'n' | 'ups'>, i: number): string => `${card.n.trim() || 'Card'}: ${upName(card.ups?.[i], i)}`;
+export const upsText = (ups: MkUp[] | undefined): string => (ups?.length ? ups.map((u, i) => `${upName(u, i)} ${priceText(u.c)}`).join(' · ') : 'no upgrades');
+
 export function opText(o: MkOp): string {
   switch (o.op) {
     case 'box': return 'frame moved';
     case 'name': return `name → “${o.n}”`;
     case 'cost': return `price → ${priceText(o.c)}`;
     case 'takes': return o.takes === 1 ? 'once only' : o.takes ? `up to ×${o.takes}` : 'any number of times';
+    case 'ups': return o.ups.length ? `upgrades: ${upsText(o.ups)}` : 'no upgrades';
     case 'rule': return `rule: ${ruleDef(o.rule.k).label}${o.rule.t ? ` – ${o.rule.t}` : ''}`;
     case 'unrule': return 'rule removed';
     case 'add': return `new card “${o.n || 'unnamed'}”`;

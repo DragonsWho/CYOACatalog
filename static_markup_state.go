@@ -45,7 +45,8 @@ type mkCard struct {
 	Rules []any    `json:"rules"`
 	Gs    []string `json:"gs"`
 	Gone  bool     `json:"gone"`
-	Sh    []any    `json:"sh,omitempty"` // polygon in % of the frame (op shape)
+	Sh    []any    `json:"sh,omitempty"`  // polygon in % of the frame (op shape)
+	Ups   []any    `json:"ups,omitempty"` // upgrades [{n, c}] (op ups)
 }
 
 type mkGroup struct {
@@ -246,6 +247,8 @@ func (s *markupState) apply(o markupOp) {
 		c.C = o["c"]
 	case "takes":
 		c.Takes = o["takes"]
+	case "ups":
+		c.Ups, _ = o["ups"].([]any)
 	case "shape":
 		c.Sh, _ = o["sh"].([]any)
 	case "rule":
@@ -308,15 +311,22 @@ func (s *markupState) card(id string) *mkCard {
 // game: what the input checks need. frozen: "card:field" → why.
 func (s *markupState) game(frozen map[string]string) *markupGame {
 	g := &markupGame{Pages: s.Pages, Cards: map[string]bool{}, Groups: map[string]bool{},
-		Rules: map[string]int{}, GsOf: map[string]int{}, Frozen: frozen}
+		Rules: map[string][]string{}, GsOf: map[string][]string{}, Frozen: frozen, Names: map[string]string{}}
 	for id := range s.Cards {
 		c := s.card(id)
 		g.Cards[id] = true
-		g.Rules[id] = len(c.Rules)
-		g.GsOf[id] = len(c.Gs)
+		for _, r := range c.Rules {
+			if m, _ := r.(map[string]any); m != nil {
+				rid, _ := m["id"].(string)
+				g.Rules[id] = append(g.Rules[id], rid)
+			}
+		}
+		g.GsOf[id] = c.Gs
+		g.Names[id] = c.N
 	}
-	for id := range s.Groups {
+	for id, x := range s.Groups {
 		g.Groups[id] = true
+		g.Names[id] = x.Rule.str("n")
 	}
 	if g.Frozen == nil {
 		g.Frozen = map[string]string{}

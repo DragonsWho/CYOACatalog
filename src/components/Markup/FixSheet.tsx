@@ -22,7 +22,7 @@ import { nbHost } from '../Notebook/v2/bridge';
 import { FG, PANEL_BD, PANEL_BG, ROW_BG, Z } from '../Notebook/v2/look';
 import { PageText, fetchBundleJson } from '../StaticViewer/bundle';
 import { Dim, Foot, PointBar } from './Foot';
-import { About, CostMode, MkCard, MkRef, MkRule, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleDef, ruleLine, ruleLinked, samePrice } from './model';
+import { About, CostMode, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleDef, ruleLine, ruleLinked, samePrice, upName } from './model';
 import { PageCut } from './PageCanvas';
 import { mkEdit, mkUi, mkUndo, useMk } from './store';
 import { Btn, Chip, DIM, Fld, GroupIcon, Row, RuleIcon, Seg, Strip, WARN } from './ui';
@@ -36,6 +36,16 @@ const rowsOf = (c: Price[]): PRow[] => c.map(([d, u]) => ({ gain: d > 0, v: Stri
 const priceOfRows = (rows: PRow[]): Price[] => rows
   .filter((r) => r.v.trim() !== '' && Number.isFinite(num(r.v)) && num(r.v) !== 0)
   .map((r): Price => [(r.gain ? 1 : -1) * Math.abs(num(r.v)), r.u.trim() || null]);
+
+// an upgrade on the sheet: name, amount ("+5" = it gives points), unit; price parts past the first (a moderator's or
+// an agent's) ride along untouched
+interface URow { n: string; v: string; u: string; rest: Price[] }
+const upRowsOf = (ups: MkUp[] | undefined): URow[] => (ups ?? []).map((x) => ({
+  n: x.n, v: x.c[0] ? `${x.c[0][0] > 0 ? '+' : ''}${Math.abs(x.c[0][0])}` : '', u: x.c[0]?.[1] ?? '', rest: x.c.slice(1),
+}));
+const upsOfRows = (rows: URow[]): MkUp[] => rows
+  .filter((r) => r.n.trim() || r.v.trim() || r.rest.length) // a row left empty is not an upgrade
+  .map((r) => ({ n: r.n.trim(), c: [...priceOfRows([{ gain: /^\s*\+/.test(r.v), v: r.v.replace(/^\s*\+/, ''), u: r.u }]), ...r.rest] }));
 
 export function useKeyboard(): { inset: number; height: number } {
   const [v, setV] = useState({ inset: 0, height: typeof window !== 'undefined' ? window.innerHeight : 800 });
@@ -67,6 +77,8 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   const [n, setN] = useState(card.n);
   const [rows, setRows] = useState<PRow[]>(() => rowsOf(card.c));
   const [takes, setTakes] = useState(card.takes);
+  const upsOn = gl('cardUps');
+  const [ups, setUps] = useState<URow[]>(() => upRowsOf(card.ups));
   const [rules, setRules] = useState<MkRule[]>(card.rules);
   const [gone, setGone] = useState(card.gone);
   const [why, setWhy] = useState<string | null>(null);
@@ -129,6 +141,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   }, [lines, units]);
 
   const price = priceOfRows(rows);
+  const upsNow = upsOfRows(ups);
   const ch = {
     gone: gone !== card.gone,
     name: n.trim() !== card.n,
@@ -136,6 +149,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     takes: takes !== card.takes,
     group: gsel.length !== card.gs.length || gsel.some((g) => !card.gs.includes(g)),
     rules: JSON.stringify(rules) !== JSON.stringify(card.rules),
+    ups: upsOn && JSON.stringify(upsNow) !== JSON.stringify(card.ups ?? []),
   };
   const any = Object.values(ch).some(Boolean);
   const reasons = useMemo(() => {
@@ -147,8 +161,9 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     if (ch.takes) add(REASONS.takes);
     if (ch.group) add(REASONS.group);
     if (ch.rules) add(REASONS.rule);
+    if (ch.ups) add(REASONS.ups);
     return out;
-  }, [ch.gone, ch.name, ch.cost, ch.takes, ch.group, ch.rules, gone]);
+  }, [ch.gone, ch.name, ch.cost, ch.takes, ch.group, ch.rules, ch.ups, gone]);
   const picked = why && reasons.includes(why) ? why : reasons[0];
   const reason = (whyOwn && whyText.trim()) || picked || 'Fix';
 
@@ -160,6 +175,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     if (ch.name) ops.push({ ...base, op: 'name', n: n.trim() });
     if (ch.cost) ops.push({ ...base, op: 'cost', c: price });
     if (ch.takes) ops.push({ ...base, op: 'takes', takes });
+    if (ch.ups) ops.push({ ...base, op: 'ups', ups: upsNow });
     for (const g of gsel) if (!card.gs.includes(g)) ops.push({ ...base, op: 'group', g, on: true });
     for (const g of card.gs) if (!gsel.includes(g)) ops.push({ ...base, op: 'group', g, on: false });
     for (const r of rules) {
@@ -226,6 +242,9 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   const mode: CostMode = rule?.mode ?? 'add';
   const newRule = (k: string) => { setRule({ id: mkId(), k, t: '' }); setMore(false); setWords(null); };
   const setRow = (i: number, p: Partial<PRow>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const setUp = (i: number, p: Partial<URow>) => setUps(ups.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  // "Price grows" by a minus is how players faked an upgrade: next takes cheaper, then free without end (cardUps)
+  const scaleDown = upsOn && rule?.k === 'scale' && (rule.n ?? 0) < 0;
   const refName = ref ? (ref.card ? mk.byId.get(ref.card)?.n : null) || `page ${ref.page + 1}` : null;
   const takeOpts: [number, string][] = [[1, 'once'], [2, '×2'], [3, '×3'], [5, '×5'], [0, 'any']];
   if (!takeOpts.some(([v]) => v === takes)) takeOpts.splice(4, 0, [takes, `×${takes}`]);
@@ -280,6 +299,23 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
         <Row label="Takes">
           <Seg grow value={takes} onChange={setTakes} options={takeOpts} />
         </Row>
+
+        {upsOn && (
+          <Row label="Levels">
+            {ups.map((r, i) => (
+              <Box key={i} sx={{ display: 'flex', gap: 0.6, alignItems: 'center' }}>
+                <Fld value={r.n} onChange={(v) => setUp(i, { n: v })} placeholder={upName(undefined, i)} label={`Name of upgrade ${i + 1}`} />
+                <Fld value={r.v} onChange={(v) => setUp(i, { v })} placeholder="0" w={54} label={`Price of upgrade ${i + 1}; +5 = it gives`} />
+                <Fld value={r.u} onChange={(v) => setUp(i, { u: v })} placeholder={units[0] ?? 'points'} w={70} label="Unit" />
+                <Btn kind="ghost" icon={<CloseIcon />} label="Remove this upgrade" onClick={() => setUps(ups.filter((_, j) => j !== i))} sx={{ minWidth: 28, width: 28 }} />
+              </Box>
+            ))}
+            <Strip>
+              <Chip icon={<AddIcon />} onClick={() => setUps([...ups, { n: '', v: '', u: ups[ups.length - 1]?.u ?? rows[0]?.u ?? units[0] ?? '', rest: [] }])}>{ups.length ? 'another upgrade' : 'upgrade'}</Chip>
+              {!ups.length && <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.3 }}>pay more for a better version – each level its own price</Typography>}
+            </Strip>
+          </Row>
+        )}
 
         <Row label="Group">
           <Strip>
@@ -362,9 +398,10 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
                 </Box>
               )}
               {def.num === 'count' && <Fld value={ruleN} onChange={setNum} placeholder="+1 = one more pick" label="Number" />}
+              {scaleDown && <Typography sx={{ fontSize: 12, color: WARN, lineHeight: 1.35 }}>Each next take cheaper? To pay extra for a better version, add an upgrade under “Levels” instead.</Typography>}
               <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end' }}>
                 <Btn small onClick={() => setRule(null)}>Cancel</Btn>
-                <Btn small kind="primary" onClick={saveRule}>{rules.some((x) => x.id === rule.id) ? 'Update the rule' : 'Add the rule'}</Btn>
+                <Btn small kind="primary" off={scaleDown} onClick={() => { if (!scaleDown) saveRule(); }}>{rules.some((x) => x.id === rule.id) ? 'Update the rule' : 'Add the rule'}</Btn>
               </Box>
             </Box>
           )}

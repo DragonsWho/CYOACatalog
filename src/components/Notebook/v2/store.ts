@@ -16,7 +16,7 @@ import { Cost, cardName, Cur, fmt, priceText, renderPick, renderSection, rollDic
 export const PALETTE = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#ba68c8', '#fff176', '#4db6ac', '#ff8a65'];
 
 export interface Pos { page: number; y: number; x?: number } // page index + fraction of its height (+ of its width: notePins)
-export interface CardRef { key: string; page: number; box?: [number, number, number, number] }
+export interface CardRef { key: string; page: number; box?: [number, number, number, number]; up?: number } // up: the line is that upgrade of the card (Markup), not a take
 
 interface Base { id: string; run: string; at: number; v: 2; x?: Record<string, unknown> }
 export interface CurEv extends Base { k: 'cur'; cur: string; name: string; short: string[]; start: number; color: string; step?: number }

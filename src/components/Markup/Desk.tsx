@@ -19,7 +19,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { AuthContext } from '../../pocketbase/pocketbase';
 import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
 import type { MkOp, Px } from './model';
-import { opText, pickText, priceText } from './model';
+import { opText, pickText, priceText, upsText } from './model';
 import { PageCut } from './PageCanvas';
 import MkSafe from './Safe';
 import { mkLentFrom, mkVoted } from './store';
@@ -59,8 +59,8 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
   const old = op.op === 'box' ? r.was?.b : null;
   const name = op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
   const wasText = op.op === 'sec' ? (r.wasG ? pickText(r.wasG) : null)
-    : !r.was ? null : op.op === 'name' ? `“${r.was.n}”` : op.op === 'cost' ? priceText(r.was.c) : op.op === 'takes' ? takesText(r.was.takes) : null;
-  const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes)
+    : !r.was ? null : op.op === 'name' ? `“${r.was.n}”` : op.op === 'cost' ? priceText(r.was.c) : op.op === 'takes' ? takesText(r.was.takes) : op.op === 'ups' ? upsText(r.was.ups) : null;
+  const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups)
     : op.op === 'group' ? all.filter((o) => o.op === 'group').map((o) => (o.op === 'group' ? `${o.on ? 'in' : 'out of'} ${groupName(o.g)}` : '')).join(', ')
       : op.op === 'sec' ? `${r.wasG ? '' : 'new group, '}${pickText(op)}` : opText(op);
   const req = isRequest(op);

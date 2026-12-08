@@ -5,7 +5,7 @@ import { Cost, Cur, autoShort, nameForUnit, resolveUnit } from '../Notebook/v2/f
 import { Line, NewEv, State, activeRun, addCurrency, addPick, derive, dropIds, ensureRun, livePicks, push, snapshot } from '../Notebook/v2/store';
 import { nbHost } from '../Notebook/v2/bridge';
 import { PointDelta, floatPoints } from './floats';
-import { CardView, MkCard, Price, mkCtx, priceText, viewCard } from './model';
+import { CardView, MkCard, Price, mkCtx, priceText, upLabel, viewCard } from './model';
 import { Taken, mkState, secOf } from './store';
 
 const GREEN = '#81c784';
@@ -16,19 +16,35 @@ export function stateOf(game: string): State | null {
   return run ? derive(d, run) : null;
 }
 
-// card id → its takes in the open build
+// card id → its takes in the open build, and the upgrades bought on it
 export function takenOf(st: State | null): Map<string, Taken> {
   const out = new Map<string, Taken>();
   if (!st) return out;
+  const ups: Line[] = [];
   for (const g of st.groups) for (const l of g.lines) {
     const key = l.card?.key;
     if (!key || l.note || l.roll || l.adjust) continue;
+    if (l.card!.up != null) { ups.push(l); continue; } // a level of the card, not one more take of it
     const color = st.curs.find((c) => c.id === l.costs[0]?.cur)?.color ?? GREEN;
     const was = out.get(key);
     out.set(key, was ? { times: was.times + l.times, ids: [...was.ids, ...l.ids], color: was.color } : { times: l.times, ids: [...l.ids], color });
   }
+  // levels count only on a card that is taken (its lines left alone in the build stay plain lines)
+  for (const l of ups) {
+    const t = out.get(l.card!.key);
+    if (!t) continue;
+    const up = t.up ?? (t.up = []);
+    const i = l.card!.up!;
+    up[i] = [...(up[i] ?? []), ...l.ids];
+  }
   return out;
 }
+
+// the upgrades of a taken card: how many are bought, the next one to buy, the last one bought (-1 = none)
+export const upsOwned = (t: Taken | undefined): number => (t?.up ?? []).filter((x) => x?.length).length;
+export function upNext(t: Taken | undefined): number { let i = 0; while (t?.up?.[i]?.length) i++; return i; }
+export function upTop(t: Taken | undefined): number { const u = t?.up ?? []; for (let i = u.length - 1; i >= 0; i--) if (u[i]?.length) return i; return -1; }
+const upIds = (t: Taken): string[] => (t.up ?? []).flatMap((x) => x ?? []);
 
 // the build's points by unit, as the rules ask for them: every name of a currency, '' = the main one
 export function cursOf(st: State | null): Map<string, number> {
@@ -91,10 +107,15 @@ function showDiff(before: State | null, game: string, at?: { x: number; y: numbe
 // swap: the card is one of a "pick one" group and another of them is in the build – that one goes back (Brew's radio)
 export interface TapOpts { at?: { x: number; y: number }; floats?: boolean; swap?: boolean }
 
-function addLine(run: string, card: MkCard, view: CardView): string[] {
+// the card's frame in parts of its page: where its lines point in the game
+function boxOf(card: MkCard): [number, number, number, number] | null {
   const p = mkState().manifest?.pages[card.page];
-  if (!p) return [];
-  const box: [number, number, number, number] = [card.b[0] / p.w, card.b[1] / p.h, card.b[2] / p.w, card.b[3] / p.h];
+  return p ? [card.b[0] / p.w, card.b[1] / p.h, card.b[2] / p.w, card.b[3] / p.h] : null;
+}
+
+function addLine(run: string, card: MkCard, view: CardView): string[] {
+  const box = boxOf(card);
+  if (!box) return [];
   return addPick(run, {
     label: card.n, costs: costsFor(run, view.price) ?? [], times: 1, memo: view.mods.join(', '), sec: secOf(card), src: 'tap',
     pos: { page: card.page, y: Math.round(box[1] * 1000) / 1000 }, card: { key: card.id, page: card.page, box },
@@ -129,14 +150,43 @@ export function takeCard(game: string, card: MkCard, view: CardView, o: TapOpts 
   return ids;
 }
 
-// all = the card leaves the build (a second tap); otherwise its last take goes (a ×3 card loses one)
+// all = the card leaves the build (a second tap); otherwise its last take goes (a ×3 card loses one).
+// The card's upgrades go with its last take.
 export function dropTake(game: string, card: MkCard, t: Taken, o: TapOpts & { all?: boolean } = {}) {
   const before = stateOf(game);
   const run = ensureRun(game);
-  const ids = o.all ? t.ids : t.ids.slice(-1);
+  const ids = o.all || t.ids.length <= 1 ? [...t.ids, ...upIds(t)] : t.ids.slice(-1);
   if (!ids.length) return;
   const made = dropIds(run, ids);
   report(o, before, game, `Removed ${card.n}`, () => dropIds(run, made));
+}
+
+// One more level of a taken card: its own line in the build ("Telepathy: Long range"), at the upgrade's own price –
+// no discount, free pick or group limit touches it.
+export function takeUp(game: string, card: MkCard, t: Taken, o: TapOpts = {}): string[] {
+  const i = upNext(t);
+  const u = card.ups?.[i];
+  const box = boxOf(card);
+  if (!u || !box) return [];
+  const before = stateOf(game);
+  const run = ensureRun(game);
+  const ids = addPick(run, {
+    label: upLabel(card, i), costs: costsFor(run, u.c) ?? [], times: 1, memo: '', sec: secOf(card), src: 'tap',
+    pos: { page: card.page, y: Math.round(box[1] * 1000) / 1000 }, card: { key: card.id, page: card.page, box, up: i },
+  });
+  report(o, before, game, `✓ ${upLabel(card, i)} ${priceText(u.c)}`, () => dropIds(run, ids));
+  try { navigator.vibrate?.(8); } catch { /* no haptics */ }
+  return ids;
+}
+
+// the last upgrade bought goes back
+export function dropUp(game: string, card: MkCard, t: Taken, o: TapOpts = {}) {
+  const i = upTop(t);
+  if (i < 0) return;
+  const before = stateOf(game);
+  const run = ensureRun(game);
+  const made = dropIds(run, t.up![i]);
+  report(o, before, game, `Removed ${upLabel(card, i)}`, () => dropIds(run, made));
 }
 
 // The build's tapped lines priced again by the markup and the build as they are now: a discount that came with a
@@ -156,6 +206,14 @@ export function reprice(game: string, o: TapOpts = {}): number {
   for (const { pick, hand } of livePicks(d, run)) {
     const card = pick.card ? mk.byId.get(pick.card.key) : undefined;
     if (!card || card.gone) continue;
+    const up = pick.card?.up;
+    if (up != null) {
+      // an upgrade's line: the upgrade's price as the markup has it now; never counted as a take of the card
+      const u = card.ups?.[up];
+      const costs = u && pick.src === 'tap' && !hand ? costsFor(run, u.c, false) : null;
+      if (costs && (!same(costs, pick.costs) || (pick.memo ?? '') !== '')) evs.push({ k: 'edit', target: pick.id, costs, memo: '', x: { auto: 1 } });
+      continue;
+    }
     if (pick.src === 'tap' && !hand) {
       const v = viewCard(card, mk.ctx, mkCtx(mk.cards, mk.groups, seen, mk.cur));
       const costs = costsFor(run, v.price, false); // a unit the build has no currency for: leave the line alone
@@ -173,7 +231,7 @@ export function reprice(game: string, o: TapOpts = {}): number {
 
 export function lineOf(st: State | null, cardId: string): Line | null {
   if (!st) return null;
-  for (const g of st.groups) for (const l of g.lines) if (l.card?.key === cardId) return l;
+  for (const g of st.groups) for (const l of g.lines) if (l.card?.key === cardId && l.card.up == null) return l;
   return null;
 }
 

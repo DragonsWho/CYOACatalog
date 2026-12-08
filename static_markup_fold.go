@@ -57,7 +57,7 @@ func foldMarkupOps(ops []markupOp) []markupOp {
 				added[card] = true
 				emit(i, o)
 			}
-		case "box", "name", "cost", "takes":
+		case "box", "name", "cost", "takes", "ups":
 			field[card+"|"+op] = i
 		case "del", "undel":
 			field[card+"|del"] = i

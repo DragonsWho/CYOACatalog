@@ -31,10 +31,10 @@ import FixSheet from './FixSheet';
 import { Floats } from './floats';
 import FrameEditor from './FrameEditor';
 import GroupSheet from './GroupSheet';
-import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, samePrice, viewCard } from './model';
+import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, samePrice, upName, upsText, viewCard } from './model';
 import { PageCut } from './PageCanvas';
-import { cursOf, dropTake, priceOf, reprice, sameCosts, stateOf, takeCard, takenOf } from './play';
-import { MkPrefs, mkBefore, mkClose, mkEdit, mkOpen, mkLentFrom, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
+import { cursOf, dropTake, dropUp, priceOf, reprice, sameCosts, stateOf, takeCard, takeUp, takenOf, upNext, upTop } from './play';
+import { MkPrefs, mkBefore, mkClose, mkEdit, mkOpen, mkLentFrom, mkResend, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
 import { Level, SrvCard, SrvGroup, SrvNote, SrvRow, SrvState, decideEdit, fetchFeed, fetchPages, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
 import { ACCENT, BAD, Btn, DIM, GroupIcon, INFO, Label, OK, RuleIcon, Seg, Tag, Tick, WARN } from './ui';
 import MkSafe from './Safe';
@@ -248,6 +248,9 @@ function CardPopover() {
   const where = { at: { x: pop.x, y: pop.y }, floats, swap };
   const stuck = swap ? v.hard : v.state !== 'ok'; // something stands in the way of one more take
   const locked = stuck && mk.prefs.unmet === 'lock';
+  const ups = gl('cardUps') && card.ups?.length ? card.ups : null; // its levels, bought one after another on the taken card
+  const nextUp = upNext(t);
+  const topUp = upTop(t);
   const cn = (i: string) => mk.byId.get(i)?.n || '?';
   const gn = (i: string) => mk.ctx.groups.get(i)?.n || 'group';
   return (
@@ -290,6 +293,23 @@ function CardPopover() {
             </Box>
           ))}
           {card.hints.map((h) => <Typography key={h} sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.3 }}>{h}</Typography>)}
+        </Box>
+      )}
+      {ups && (
+        <Box sx={{ px: 1.25, py: 0.75, borderTop: `1px solid ${PANEL_BD}`, display: 'flex', flexDirection: 'column', gap: 0.4 }}>
+          {ups.map((u, i) => {
+            const own = !!t?.up?.[i]?.length;
+            return (
+              <Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minHeight: 28, fontSize: 12.5, lineHeight: 1.3 }}>
+                <Box component="span" sx={{ color: own ? OK : DIM, fontWeight: 800, width: 14, textAlign: 'center', flexShrink: 0 }}>{own ? '✓' : '↑'}</Box>
+                <Box sx={{ flex: 1, minWidth: 0, color: own ? FG : 'text.secondary' }}><b>{upName(u, i)}</b></Box>
+                <PriceText c={u.c} size={12.5} />
+                {t && i === nextUp && <Btn small icon={<AddIcon />} onClick={() => takeUp(game, card, t, where)}>Take</Btn>}
+                {t && i === topUp && <Btn small kind="ghost" icon={<CloseIcon />} label="Remove this upgrade" onClick={() => dropUp(game, card, t, where)} />}
+              </Box>
+            );
+          })}
+          {!t && <Typography sx={{ fontSize: 11.5, color: DIM, lineHeight: 1.3 }}>Upgrades – after the card is taken</Typography>}
         </Box>
       )}
       <Box sx={{ display: 'flex', gap: 0.6, alignItems: 'center', px: 1, py: 0.9, borderTop: `1px solid ${PANEL_BD}`, bgcolor: 'rgba(255,255,255,.03)' }}>
@@ -469,7 +489,7 @@ function StateTag({ it }: { it: FeedItem }) {
   if (it.local && !it.op.share) return <Tag>only you</Tag>;
   switch (it.st) {
     case 'queued': return <Tag>not sent yet</Tag>;
-    case 'refused': return <Tag color={BAD}>refused</Tag>;
+    case 'refused': return <Tag color={BAD}>not sent</Tag>;
     case 'accepted': return <Tag color={OK}>{it.checked ? 'out' : 'out · unchecked'}</Tag>;
     case 'rejected': return <Tag color={BAD}>turned down</Tag>;
     case 'withdrawn': return <Tag>taken back</Tag>;
@@ -501,16 +521,16 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const box = op.op === 'box' || op.op === 'add' ? op.b : isG ? grp?.b ?? lead?.b : (card ?? was)?.b;
   const boxPage = isG && !grp?.b && lead ? lead.page : op.page;
   const old = op.op === 'box' ? was?.b : null;
-  const kind = op.op === 'name' ? 'Name' : op.op === 'cost' ? 'Price' : op.op === 'takes' ? 'Takes' : op.op === 'group' ? 'Group' : null;
+  const kind = op.op === 'name' ? 'Name' : op.op === 'cost' ? 'Price' : op.op === 'takes' ? 'Takes' : op.op === 'ups' ? 'Upgrades' : op.op === 'group' ? 'Group' : null;
   // joined / left: every group operation of the action (several cards into one group, or one card's groups)
   const gops = op.op === 'group' ? (moved.length ? [op, ...moved] : [op]).filter((o) => o.op === 'group') : [];
   const gcards = new Set(gops.map((o) => o.card)).size;
   const gtext = [...new Set(gops.map((o) => (o.op === 'group' ? `${o.on ? 'in' : 'out of'} ${gname(o.g)}` : '')))].join(', ');
   const renamed = op.op === 'sec' && !!it.wasG && it.wasG.n !== op.n && pickText(it.wasG) === pickText(op);
   const wasText = op.op === 'sec' ? (!it.wasG ? null : renamed ? `“${it.wasG.n}”` : pickText(it.wasG))
-    : !was ? null : op.op === 'name' ? `“${was.n}”` : op.op === 'cost' ? priceText(was.c) : op.op === 'takes' ? takesText(was.takes) : null;
+    : !was ? null : op.op === 'name' ? `“${was.n}”` : op.op === 'cost' ? priceText(was.c) : op.op === 'takes' ? takesText(was.takes) : op.op === 'ups' ? upsText(was.ups) : null;
   const cardsText = moved.length ? ` · ${moved.filter((o) => o.op === 'group' && o.on).length} in${moved.some((o) => o.op === 'group' && !o.on) ? `, ${moved.filter((o) => o.op === 'group' && !o.on).length} out` : ''}` : '';
-  const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'group' ? gtext
+  const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups) : op.op === 'group' ? gtext
     : op.op === 'sec' ? `${renamed ? `“${op.n}”` : `${it.wasG ? '' : 'new group, '}${pickText(op)}`}${cardsText}` : opText(op);
   const title = op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
   const show = () => { mkUi({ panel: null }); showCard(isG ? lead?.id ?? '' : op.card); };
@@ -565,14 +585,21 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
           {ref && <> · <ButtonBase onClick={() => { mkUi({ panel: null }); if (ref.card) showCard(ref.card); }} sx={{ fontSize: 11.5, color: '#90caf9', verticalAlign: 'baseline', gap: 0.25 }}><PlaceOutlined sx={{ fontSize: 13 }} />{ref.card ? mk.byId.get(ref.card)?.n ?? 'a place' : `page ${ref.page + 1}`}</ButtonBase></>}
           {(gup > 0 || gdown > 0) && <> · guests {gup > 0 && `+${gup}`}{gup > 0 && gdown > 0 && ' '}{gdown > 0 && `−${gdown}`}</>}
         </Typography>
-        {(it.err || it.decidedWhy) && <Typography sx={{ fontSize: 11.5, lineHeight: 1.35, color: it.st === 'refused' || it.st === 'rejected' || it.st === 'reverted' ? BAD : DIM }}>{it.err || it.decidedWhy}</Typography>}
+        {it.st === 'refused' ? (
+          <Typography sx={{ fontSize: 11.5, lineHeight: 1.35, color: BAD }}>
+            The site did not take this edit, so only you see it – nobody can vote on it or get it.{it.err ? <> Why: {it.err}</> : null}
+          </Typography>
+        ) : (it.err || it.decidedWhy) && <Typography sx={{ fontSize: 11.5, lineHeight: 1.35, color: it.st === 'rejected' || it.st === 'reverted' ? BAD : DIM }}>{it.err || it.decidedWhy}</Typography>}
         {it.notes?.map((n, i) => (
           <Typography key={i} sx={{ fontSize: 12, lineHeight: 1.35, mt: 0.3 }}>
             <b>{n.by}</b>{n.guest && <Box component="span" sx={{ color: DIM }}> (guest)</Box>}{n.v > 0 ? ' (for)' : n.v < 0 ? ' (against)' : ''}: {n.text}
           </Typography>
         ))}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, mt: 0.7, flexWrap: 'wrap' }}>
-          {it.mine ? (canTakeBack && <Btn small icon={<UndoIcon />} onClick={takeBack}>Take back</Btn>) : it.sid && (
+          {it.mine ? (<>
+            {it.local && it.st === 'refused' && <Btn small kind="primary" onClick={() => mkResend([op.id, ...moved.map((o) => o.id)])}>Send again</Btn>}
+            {canTakeBack && <Btn small icon={<UndoIcon />} onClick={takeBack}>Take back</Btn>}
+          </>) : it.sid && (
             <>
               {(it.st === 'proposed' || it.st === 'accepted') && <>
                 <Btn small on={vote === 1} icon={<ThumbUpOutlined />} label="This edit is right" onClick={() => cast(1)}>{up}</Btn>
@@ -703,7 +730,7 @@ function BuildFixPrompt({ game }: { game: string }) {
     if (!st) return;
     for (const e of fresh.reverse()) {
       const pick = d.events.find((x): x is PickEv => x.id === e.target && x.k === 'pick');
-      const card = pick?.card ? mk.byId.get(pick.card.key) : undefined;
+      const card = pick?.card && pick.card.up == null ? mk.byId.get(pick.card.key) : undefined; // an upgrade's line is not the card's price
       if (!card || pick!.run !== st.run.id) continue;
       const name = e.label != null && e.label.trim() && e.label.trim() !== card.n ? e.label.trim() : undefined;
       const price = e.costs && !sameCosts(st, e.costs, card.c) ? priceOf(st, e.costs) : undefined;

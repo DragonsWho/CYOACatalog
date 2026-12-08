@@ -91,10 +91,27 @@ export interface PointsProps {
   onFreshDone: () => void;
   openRow: string | null;        // the currency whose ⋯ is open
   onOpenRow: (id: string | null) => void;
+  emptyRow?: boolean;            // lab ptsEmptyRow: no points yet = one row like Dice's, no lone heading above a button
 }
 
-export function PointsList({ st, series, toast, area, hold, soft, mark, found, fresh, onAdd, onFreshDone, openRow, onOpenRow }: PointsProps) {
+// ptsEmptyRow: the label column shared by the Points and Dice rows, so they read as one table
+export const ROW_LABEL_W = 50;
+
+export function PointsList({ st, series, toast, area, hold, soft, mark, found, fresh, onAdd, onFreshDone, openRow, onOpenRow, emptyRow }: PointsProps) {
   const curs = st?.curs ?? [];
+  if (emptyRow && !curs.length) {
+    return (
+      <Stack data-lab="pointsList ptsEmptyRow" direction="row" alignItems="center" spacing={0.75} sx={{ p: '4px 6px', borderRadius: '9px', bgcolor: ROW_BG }}>
+        <Typography sx={{ ...HEAD, width: ROW_LABEL_W, flexShrink: 0 }}>Points</Typography>
+        <ButtonBase onClick={() => onAdd(true)} sx={{
+          height: 34, px: 1.25, gap: 0.5, flexShrink: 0, borderRadius: '8px', border: `1px solid ${BTN_BD}`, bgcolor: FIELD_BG, fontSize: 14, fontWeight: 700, color: FG,
+        }}>
+          <Add sx={{ fontSize: 18 }} />Count points
+        </ButtonBase>
+        <Typography noWrap sx={{ fontSize: 12.5, color: 'text.secondary', minWidth: 0 }}>what does this game give you?</Typography>
+      </Stack>
+    );
+  }
   return (
     <Box data-lab="pointsList">
       <Stack direction="row" alignItems="center" sx={{ minHeight: 30, mb: 0.25 }}>
@@ -292,8 +309,9 @@ export function quickRoll(run: () => string, f: string, pos: Pos | null): string
 }
 
 // like CYOA Calc: the formula, the die, the last result, older ones faded
-export function DiceRow({ st, run, getPos, area, formula, onFormula }: {
+export function DiceRow({ st, run, getPos, area, formula, onFormula, labelW = 40 }: {
   st: State | null; run: () => string; getPos: () => Pos | null; area: boolean; formula: string; onFormula: (f: string) => void;
+  labelW?: number;               // ptsEmptyRow: the Points row's label width, the two rows line up
 }) {
   const [text, setText] = useState(formula);
   useEffect(() => { setText(formula); }, [formula]);
@@ -309,7 +327,7 @@ export function DiceRow({ st, run, getPos, area, formula, onFormula }: {
   };
   return (
     <Stack data-lab="sheetDice" direction="row" alignItems="center" spacing={0.75} sx={{ mt: 0.5, p: '4px 6px', borderRadius: '9px', bgcolor: ROW_BG }}>
-      <Typography sx={{ ...HEAD, width: 40, flexShrink: 0 }}>Dice</Typography>
+      <Typography sx={{ ...HEAD, width: labelW, flexShrink: 0 }}>Dice</Typography>
       <Box sx={{ ...fieldBox, width: 74, flexShrink: 0, py: '5px', borderColor: text.trim() && !f ? ORANGE : BTN_BD }}>
         <Field area={area} value={text} onChange={setText} onEnter={roll} placeholder={DICE_DEFAULT} label="Dice: 20, 4d6+2, d100-5" enterHint="go"
           style={{ textAlign: 'center', fontWeight: 700, fontSize: 15 }} />

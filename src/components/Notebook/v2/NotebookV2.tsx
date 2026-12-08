@@ -78,7 +78,7 @@ import PcWindow, { WinCtx } from './PcWindow';
 import { usePin } from './pin';
 import { useHold } from './hold';
 import CurPanel, { CurMode } from './CurPanel';
-import { DICE_DEFAULT, DiceRow, Fresh, PointsList, SheetTools, addPointsRow, quickRoll } from './Points';
+import { DICE_DEFAULT, DiceRow, Fresh, PointsList, ROW_LABEL_W, SheetTools, addPointsRow, quickRoll } from './Points';
 import {
   BAR_BG, BTN_BD, BTN_BG, FG, FIELD_BG, Field, LINE, MENU_BG, Num, ORANGE, PANEL_BD, PANEL_BG, PmBtn, RED, SqBtn, ToastLine, ToastMsg, Z, negLine, negText,
 } from './look';
@@ -319,7 +319,7 @@ export default function NotebookV2({ game, manifest, wide, getPos, onJump, view,
       mode={sheetMode} onMode={(m) => { setSheetMode(m); setQuick(false); }} quick={quick} onBrowse={() => setQuick(false)} onAdded={onAdded}
       share={share} nav={nav} unmapped={unmapped}
       win={win} chips={win && (
-        <ChipGrid st={st} series={series} cols={win.cols} side={win.toolsSide} rollLabel={diceF} onRoll={rollNow}
+        <ChipGrid st={st} series={series} cols={win.cols} side={win.toolsSide} xs={win.tier === 'XS'} rollLabel={diceF} onRoll={rollNow}
           onSetup={() => { series.flush(); setSheetMode('points'); }} onAdd={() => addPoints(true)} />
       )}
     />
@@ -1060,9 +1060,9 @@ function Panel({
         <SheetTools full={inPts || split} shrink={!!w && w.tier === 'L' && !split && !inPts}>
           {pts && (
             <PointsList st={st} run={run} series={series} toast={toast} area={lab('noAutofill')} hold={lab('holdRepeat')} soft={lab('softPM')} mark={mark} found={found}
-              fresh={fresh} onAdd={(setup) => onAdd(setup, !w || w.tier !== 'L')} onFreshDone={onFreshDone} openRow={openRow} onOpenRow={onOpenRow} />
+              fresh={fresh} onAdd={(setup) => onAdd(setup, !w || w.tier !== 'L')} onFreshDone={onFreshDone} openRow={openRow} onOpenRow={onOpenRow} emptyRow={lab('ptsEmptyRow')} />
           )}
-          {sheetDice && <DiceRow st={st} run={run} getPos={getPos} area={lab('noAutofill')} formula={dice} onFormula={onDice} />}
+          {sheetDice && <DiceRow st={st} run={run} getPos={getPos} area={lab('noAutofill')} formula={dice} onFormula={onDice} labelW={lab('ptsEmptyRow') ? ROW_LABEL_W : undefined} />}
         </SheetTools>
   ) : null;
   const curPanelEl = curPanel ? <Box sx={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>{curPanel}</Box> : null;
@@ -1509,15 +1509,22 @@ function FloatBar({ st, series, ocr, run, getPos, toast, onAdd, onRoll, rollLabe
 // pcWindow S / M: the points as − 7p + cells, as many per line as the window's width takes (PcWindow.chipLayout);
 // the die (a quick roll of the dice row's formula) and ⋯ (points & dice: rename, add, start, colour) at the end.
 // The numbers only show, like on the phone bar: setup is behind ⋯, or in the full rows of a taller window.
-function ChipGrid({ st, series, cols, side, rollLabel, onRoll, onSetup, onAdd }: {
-  st: State | null; series: Series; cols: number; side: boolean; rollLabel: string; onRoll: () => void; onSetup: () => void; onAdd: () => void;
+// XS (winBar): one line – the window's grip moves from a strip on top to dots at the left, and the right side
+// keeps clear of the corner's resize mark.
+function ChipGrid({ st, series, cols, side, xs, rollLabel, onRoll, onSetup, onAdd }: {
+  st: State | null; series: Series; cols: number; side: boolean; xs?: boolean; rollLabel: string; onRoll: () => void; onSetup: () => void; onAdd: () => void;
 }) {
   const lab = useNbLab();
   const hold = lab('holdRepeat');
   const curs = st?.curs ?? [];
   const [spin, setSpin] = useState(0);
   return (
-    <Stack data-lab="pcWindow" direction="row" alignItems="center" spacing={0.75} sx={{ px: 1, pt: 0.75, pb: 0.75, flexShrink: 0 }}>
+    <Stack data-lab={xs ? 'pcWindow winBar' : 'pcWindow'} direction="row" alignItems="center" spacing={0.75} sx={{ px: 1, pt: 0.75, pb: 0.75, flexShrink: 0, ...(xs ? { pl: 0.5, pr: '18px' } : {}) }}>
+      {xs && (
+        <Box aria-hidden sx={{ flexShrink: 0, alignSelf: 'stretch', width: 10, display: 'grid', gridTemplateColumns: 'repeat(2, 3px)', gap: '3px', alignContent: 'center', justifyContent: 'center' }}>
+          {[0, 1, 2, 3, 4, 5].map((i) => <Box key={i} sx={{ width: 3, height: 3, borderRadius: '50%', bgcolor: 'rgba(255,255,255,.3)' }} />)}
+        </Box>
+      )}
       {curs.length ? (
         <Box sx={{ flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: '6px 4px', alignItems: 'center', justifyItems: 'center' }}>
           {curs.map((c) => (

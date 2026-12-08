@@ -225,7 +225,7 @@ export default function PcWindow({ n, tone, split, fold, bar, toast, children }:
   const st = { l: x <= 0.5, r: vp.vw - (x + w) <= 0.5, t: yNow - vp.top <= 0.5, b: vp.vh - (yNow + hNow) <= 0.5 };
   const corner = `${st.b && !st.t ? 't' : 'b'}${st.r && !st.l ? 'l' : 'r'}` as WinCorner;
   const below = vp.vh - (yNow + HEAD_H);
-  const lay = chipLayout(w, n);
+  const lay = chipLayout(tier === 'XS' ? w - 12 : w, n); // XS: the grip dots and the corner's room (cells shrink a bit)
   const two = !!split && !auto && w >= SPLIT_W; // the left side always has the full points rows (it scrolls)
   const ctx: WinCtx = {
     tier: two ? 'L' : tier, corner, cols: lay.cols, toolsSide: lay.side, split: two, paneW: clamp(Math.round(w * 0.42), 340, 420),
@@ -245,7 +245,7 @@ export default function PcWindow({ n, tone, split, fold, bar, toast, children }:
     const sx = e.clientX, sy = e.clientY;
     // the floor: its cells for the width being pulled + the input line as it is now (winBar: the cells alone)
     const lineH = bar ? 0 : (el.querySelector('[data-nb-line]') as HTMLElement | null)?.offsetHeight || LINE_H - 6;
-    const floor = (wd: number) => Math.max(MIN_H, 2 + STRIP_H + chipsH(wd, nRef.current) + lineH);
+    const floor = (wd: number) => Math.max(MIN_H, 2 + (bar ? 0 : STRIP_H) + chipsH(wd, nRef.current) + lineH);
     let last = r0;
     let wall = false;
     let on = edge !== 'move'; // a move starts after a few px: a click on the head stays a click
@@ -298,8 +298,8 @@ export default function PcWindow({ n, tone, split, fold, bar, toast, children }:
         ...(live?.wall ? { borderColor: 'rgba(255,255,255,.55)', boxShadow: '0 0 0 3px rgba(255,255,255,.14), 0 14px 44px rgba(0,0,0,.62)' } : {}),
         transition: 'border-color .12s, box-shadow .12s',
       }}>
-        {/* S / XS have no head: a grip like a sheet's says "this moves" */}
-        {auto && (
+        {/* S has no head: a grip like a sheet's says "this moves" (XS: dots at the left, ChipGrid) */}
+        {tier === 'S' && (
           <Box sx={{ height: STRIP_H, flexShrink: 0, display: 'flex', justifyContent: 'center', alignItems: 'flex-end', touchAction: 'none' }}>
             <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'rgba(255,255,255,.22)' }} />
           </Box>

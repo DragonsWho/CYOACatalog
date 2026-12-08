@@ -35,6 +35,8 @@ import { BUMP_COOLDOWN_MS } from './bumpCooldown';
 
 export { BUMP_COOLDOWN_MS };
 const SELF_DELETE_WINDOW_MS = 60 * 60 * 1000;
+// Below the edge proxy's ~100 MB request cap (the server itself takes up to 256 MB, game_edits.go).
+const EDIT_UPLOAD_MAX_BYTES = 95 * 2 ** 20;
 
 async function extractError(res: Response, fallback: string): Promise<string> {
   try {
@@ -152,6 +154,12 @@ export function GameEditDialog({ open, onClose, game, isModerator, isOwner, onSa
         } catch {
           formData.append('cyoa_pages', f);
         }
+      }
+      // The edge proxy rejects requests over ~100 MB with a bare 413: say what to do instead.
+      let uploadBytes = imageFile?.size ?? 0;
+      for (const v of formData.getAll('cyoa_pages')) if (v instanceof Blob) uploadBytes += v.size;
+      if (uploadBytes > EDIT_UPLOAD_MAX_BYTES) {
+        throw new Error(`New pages are too large for one save (${Math.round(uploadBytes / 2 ** 20)} MB, max ${EDIT_UPLOAD_MAX_BYTES / 2 ** 20} MB). Add them in several saves – a few pages at a time.`);
       }
 
       if (Object.keys(payload).length === 0 && !imageFile && newPages.length === 0) {

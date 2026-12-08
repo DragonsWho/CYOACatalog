@@ -43,20 +43,23 @@ export function useLabBundle(game: Game | null | undefined): LabReading {
   const [plainRaw, setPlainRaw] = useState(readPlain);
   const id = game?.id;
   const n = game?.cyoa_pages?.length ?? 0;
+  // The bundle is a cut copy of the pages at build time: after an edit (reorder, swap) it is stale even
+  // with the same count, so it must match the record page by page.
+  const pagesKey = (game?.cyoa_pages ?? []).join('\n');
 
   useEffect(() => {
     setManifest(null);
     if (!inLab || !id || !n) return undefined;
     let off = false;
     fetchManifest(id).then((m) => {
-      if (off || !m || m.pages.length !== n) return;
+      if (off || !m || m.pages.map((p) => p.name).join('\n') !== pagesKey) return;
       setManifest(m);
       let saved: string | null = null;
       try { saved = localStorage.getItem(lsKeyLang(id)); } catch { /* private mode */ }
       setLangRaw(saved && m.langs[saved] ? saved : null);
     }).catch(() => {});
     return () => { off = true; };
-  }, [inLab, id, n]);
+  }, [inLab, id, n, pagesKey]);
 
   const setPlain = (v: boolean) => {
     setPlainRaw(v);

@@ -467,7 +467,9 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 			return c.JSON(http.StatusOK, map[string]any{
 				"success": true, "changed": fields, "revision": rev.Id,
 			})
-		}).Bind(apis.RequireAuth())
+			// Without its own BodyLimit the PB default (32 MB) cuts the body before MaxBytesReader above:
+			// a few tall lossless-webp pages got "Request entity too large".
+		}).Bind(apis.RequireAuth(), apis.BodyLimit(maxEditFormBytes))
 
 		type bumpPayload struct {
 			Note string `json:"note"`

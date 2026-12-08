@@ -747,7 +747,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             </Typography>
           )}
         </Box>
-        {gl('mkCredits') && <MarkupCredits game={game.id} />}
+        {gl('mkCredits') && <MarkupCredits game={(contentGame ?? game).id} />}
 
         {/* Language and version switchers share one row (each renders nothing with <2 options). */}
         {(langOptions.length > 1 || versionOpts.length > 1) && (

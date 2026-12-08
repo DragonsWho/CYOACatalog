@@ -1,7 +1,7 @@
 // Shared look of the new notebook pieces: the cheat menu's point bar colours (cheat_shim.js .bar),
 // a one-line field that can be a textarea (no Chrome autofill row above the keyboard), a toast with Undo.
 
-import { forwardRef, ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { forwardRef, ReactNode, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { CSSProperties, KeyboardEvent as RKeyboardEvent } from 'react';
 import { Box, ButtonBase, Typography } from '@mui/material';
 import type { ButtonBaseProps } from '@mui/material';
@@ -82,15 +82,29 @@ export interface FieldProps {
 
 export function Field({ value, onChange, onEnter, onKeyDown, area, grow, maxLines, multi, newline, inputMode, placeholder, autoFocus, label, enterHint = 'enter', autoCapitalize = 'off', style, inputRef, onFocus, onBlur }: FieldProps) {
   const ta = useRef<HTMLTextAreaElement | null>(null);
-  useLayoutEffect(() => {
+  // the growing textarea's height. Empty = one line: Chrome counts a wrapped placeholder in scrollHeight, and a
+  // hint is no reason for two lines. Hidden (display: none – scrollHeight 0) = not measured: that used to leave
+  // the field 0px tall once shown; the observer below measures it again when it gets a width.
+  const fit = useCallback(() => {
     const el = ta.current;
-    if (!el || !grow) return;
+    if (!el || !grow || !el.getClientRects().length) return;
+    if (!el.value) { el.style.height = '22px'; el.style.overflowY = 'hidden'; return; }
     el.style.height = 'auto';
     if (!maxLines) { el.style.height = `${Math.min(el.scrollHeight, 3 * 22 + 12)}px`; return; }
     const max = maxLines * 22;
     el.style.height = `${Math.min(el.scrollHeight, max)}px`;
     el.style.overflowY = el.scrollHeight > max + 1 ? 'auto' : 'hidden';
-  }, [value, grow, maxLines]);
+  }, [grow, maxLines]);
+  useLayoutEffect(fit, [value, fit]);
+  // a new width (the window resized, the field shown again) re-wraps the text: measure again
+  useEffect(() => {
+    const el = ta.current;
+    if (!el || !grow) return undefined;
+    let wd = -1;
+    const ro = new ResizeObserver(() => { const n = el.clientWidth; if (n !== wd) { wd = n; fit(); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [grow, fit]);
   const common = {
     value, placeholder, autoFocus, inputMode, enterKeyHint: enterHint, autoCapitalize, 'aria-label': label,
     autoComplete: 'off', autoCorrect: 'off', spellCheck: false, onFocus, onBlur,

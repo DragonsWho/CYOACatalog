@@ -9,7 +9,8 @@ export type NbDock = 'tl' | 'tc' | 'tr' | 'bl' | 'bc' | 'br';
 // to it) or free (null). Both sides of an axis held = stretched along it (w / h then only remember the size
 // it goes back to). t = 0 is stuck under the site header – it follows the header when that scrolls away;
 // a free top is px from the top of the screen (pushed down only while the header would cover it).
-export interface NbWin { l: number | null; r: number | null; t: number | null; b: number | null; w: number; h: number }
+// bar: lab winBar – the window pulled down to its points alone (no input line)
+export interface NbWin { l: number | null; r: number | null; t: number | null; b: number | null; w: number; h: number; bar?: boolean }
 
 export interface NbPrefs {
   off: boolean;               // the player hid the calculator: only the game description's button brings it back
@@ -29,7 +30,7 @@ const edge = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math
 function winOf(v: unknown): NbWin {
   if (!v || typeof v !== 'object') return WIN_DEF;
   const o = v as Record<string, unknown>;
-  const w: NbWin = { l: edge(o.l), r: edge(o.r), t: edge(o.t), b: edge(o.b), w: Number(o.w) || WIN_DEF.w, h: Number(o.h) || WIN_DEF.h };
+  const w: NbWin = { l: edge(o.l), r: edge(o.r), t: edge(o.t), b: edge(o.b), w: Number(o.w) || WIN_DEF.w, h: Number(o.h) || WIN_DEF.h, ...(o.bar === true ? { bar: true } : {}) };
   if (w.l == null && w.r == null) w.l = WIN_DEF.l;
   if (w.t == null && w.b == null) w.b = WIN_DEF.b;
   return w;

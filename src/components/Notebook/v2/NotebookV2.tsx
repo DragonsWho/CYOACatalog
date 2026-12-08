@@ -341,7 +341,7 @@ export default function NotebookV2({ game, manifest, wide, getPos, onJump, view,
   return (
     <>
       {off ? null : pcWin ? (
-        <PcWindow key={st?.run.id ?? ''} n={st?.curs.length ?? 0} tone={lab('winTone')} split={lab('winSplit')} fold={lab('ptsFold')} toast={toastEl}>{(w) => panelFor(w)}</PcWindow>
+        <PcWindow key={st?.run.id ?? ''} n={st?.curs.length ?? 0} tone={lab('winTone')} split={lab('winSplit')} fold={lab('ptsFold')} bar={lab('winBar')} toast={toastEl}>{(w) => panelFor(w)}</PcWindow>
       ) : folded ? (
         <FloatBar st={st} series={series} ocr={ocr} run={run} getPos={getPos} toast={toast} onAdd={() => { setNbPrefs({ folded: false }); addPoints(true); }}
           onRoll={roll} rollLabel={diceF} />
@@ -708,7 +708,7 @@ function Panel({
   const ptsM = pts && lab('ptsMode');
   // window S / M: ⋯ by the cells opens the points rows and dice in place of the build (L shows them anyway)
   const inPts = w ? w.tier !== 'L' && mode === 'points' : ptsM && mode === 'points' && !pcAll;
-  const small = w?.tier === 'S';
+  const small = w?.tier === 'S' || w?.tier === 'XS';
   const { side, foldPts, hideNotes } = useNbPrefs();
   // ptsFold (window M / L): the points fold into totals in the head, the build gets their room – by the button
   // (remembered), or by themselves while a long entry is typed (the field wrapped); a click on a total unfolds
@@ -1192,7 +1192,7 @@ function Panel({
       </>
   );
   const composerEl = (
-      <Box data-nb-nograb={w ? '' : undefined} sx={{ display: curPanel || inPts ? 'none' : 'contents' }}>
+      <Box data-nb-nograb={w ? '' : undefined} sx={{ display: curPanel || inPts || w?.tier === 'XS' ? 'none' : 'contents' }}>
         <Composer st={st} ocr={ocr} run={run} getPos={getPos} toast={toast} editing={editing} onDoneEdit={() => setEditing(null)}
           onCurCreated={(c) => openCur(c, true)} prefill={prefill} onFocusChange={setComposing} autoFocus={quick} onAdded={added}
           lines={w ? 4 : 3} onTall={setTall} notes={!notesOn ? 'off' : showNotes ? 'shown' : 'hidden'} />
@@ -2172,10 +2172,10 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
         {look ? (
           <Box data-lab="inputLook noAutofill" sx={{
             flex: 1, minWidth: 0, bgcolor: FIELD_BG, border: '1px solid', borderColor: issues.length ? ORANGE : 'rgba(255,255,255,.22)', borderRadius: '10px',
-            px: 1.25, py: '8px', '&:focus-within': { borderColor: issues.length ? ORANGE : 'rgba(255,255,255,.6)' },
+            px: 1.25, py: '8px', '&:focus-within': { borderColor: issues.length ? ORANGE : 'rgba(255,255,255,.6)' }, ...oneLineHint,
           }}>{field}</Box>
         ) : area ? (
-          <Box data-lab="noAutofill" sx={{ flex: 1, minWidth: 0, px: 1.25, py: '6px', borderRadius: 2, bgcolor: 'action.hover', border: 1, borderColor: issues.length ? ORANGE : 'transparent' }}>{field}</Box>
+          <Box data-lab="noAutofill" sx={{ flex: 1, minWidth: 0, px: 1.25, py: '6px', borderRadius: 2, bgcolor: 'action.hover', border: 1, borderColor: issues.length ? ORANGE : 'transparent', ...oneLineHint }}>{field}</Box>
         ) : field}
         {look ? (
           <Button data-lab="inputLook" variant="contained" disableElevation onClick={apply} onMouseDown={pd} disabled={blank} sx={{
@@ -2190,6 +2190,9 @@ function Composer({ st, ocr, run, getPos, toast, editing, onDoneEdit, onCurCreat
     </Box>
   );
 }
+
+// a narrow field: the hint stays on one line and ends in "…" instead of wrapping under itself
+const oneLineHint = { '& textarea::placeholder': { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } } as const;
 
 // buildNotes: off = the lab switch is off (notes only in the journal); shown / hidden = the Notes button over the build
 type NotesMode = 'off' | 'shown' | 'hidden';

@@ -5,6 +5,8 @@
 // head (build menu, ⚙) and the build, L – + the full points rows and the dice. Place and size: prefs.win.
 // Round 8: the tier changes when the window is resized, not when points are added; S never gets smaller than
 // its cells; the top follows the site header when that scrolls away (no gap above a window stuck to the top).
+// winBar: pulled shorter than S, the window drops the input line – XS, just the points (for clickable games
+// where the cards count by themselves); pulled taller, the line is back. Remembered as prefs.win.bar.
 
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as RPointerEvent } from 'react';
@@ -12,7 +14,7 @@ import { Box } from '@mui/material';
 import { NbWin, setNbPrefs, useNbPrefs } from './prefs';
 import { FG, PANEL_BD, PANEL_BG, Z } from './look';
 
-export type WinTier = 'S' | 'M' | 'L';
+export type WinTier = 'XS' | 'S' | 'M' | 'L';
 export type WinCorner = 'tl' | 'tr' | 'bl' | 'br';
 export interface WinCtx {
   tier: WinTier;
@@ -28,7 +30,7 @@ export interface WinCtx {
 const MAG = 18;        // closer than this to a screen edge = stuck to it
 const SPLIT_W = 700;   // winSplit: from this width the window has two sides
 export const WIN_MIN_W = 280;
-const MIN_H = 90;
+const MIN_H = 48;
 const RAD = 12;
 // rough heights of the parts for the size → tier thresholds: stable numbers, so the tier never flips while typing
 const HEAD_H = 42, LINE_H = 58, STRIP_H = 14, LOG_MIN = 110, LOG_L = 150, CHIP_W = 90, CHIP_H = 34, TOOL = 32, GAP = 4;
@@ -73,6 +75,9 @@ function chipsH(w: number, n: number): number {
   const { rows, side } = chipLayout(w, n);
   return Math.max(rows * CHIP_H + (rows - 1) * 6, side ? CHIP_H : 2 * TOOL + GAP) + 12;
 }
+
+// winBar: shorter than this, the input line goes (XS)
+const barCut = (w: number, n: number) => 2 + STRIP_H + chipsH(w, n) + LINE_H / 2;
 
 function thresholds(w: number, n: number, folded: boolean) {
   // what stands between the head and the build: the cells, or (ptsFold) a line or two of totals
@@ -135,8 +140,9 @@ const FLIP: Record<WinCorner, string> = { br: 'none', bl: 'scaleX(-1)', tr: 'sca
 // controls and the areas that scroll or take text: a press there is theirs, not a grab of the window
 const NO_GRAB = 'button, input, textarea, select, a, [role="button"], [role="menu"], [data-nb-nograb]';
 
-export default function PcWindow({ n, tone, split, fold, toast, children }: {
+export default function PcWindow({ n, tone, split, fold, bar, toast, children }: {
   n: number; tone: boolean;
+  bar?: boolean;                         // lab winBar: below S – the points alone (XS)
   split?: boolean;                       // lab winSplit
   fold?: boolean;                        // lab ptsFold: folded points (prefs.foldPts) leave the build more room
   toast?: ReactNode;                     // shown by the window, over its edge – where the eyes are
@@ -190,8 +196,10 @@ export default function PcWindow({ n, tone, split, fold, toast, children }: {
   const resizing = !!live && /[ns]/.test(live.edge);
   const sNat = 2 + STRIP_H + chipsH(w, n) + LINE_H - 6; // S at its natural height (cells + line)
   const big = want >= (resizing ? Math.max(th.live, sNat) : th.m);
-  const tier: WinTier = !big ? 'S' : want >= th.l && w >= 320 ? 'L' : 'M';
-  const auto = tier === 'S'; // S is as tall as what is in it; while pulled taller, as tall as pulled
+  // XS: kept from the drop (prefs.win.bar) – only pulling the height past the cut changes it
+  const xs = !!bar && (resizing ? live!.r.h < barCut(w, n) : !!win.bar);
+  const tier: WinTier = xs ? 'XS' : !big ? 'S' : want >= th.l && w >= 320 ? 'L' : 'M';
+  const auto = tier === 'S' || tier === 'XS'; // as tall as what is in it; while pulled taller, as tall as pulled
   const pulledH = auto && resizing ? live!.r.h : 0;
   const hNow = auto ? Math.max(mh, pulledH) : live ? live.r.h : want;
 
@@ -218,7 +226,7 @@ export default function PcWindow({ n, tone, split, fold, toast, children }: {
   const corner = `${st.b && !st.t ? 't' : 'b'}${st.r && !st.l ? 'l' : 'r'}` as WinCorner;
   const below = vp.vh - (yNow + HEAD_H);
   const lay = chipLayout(w, n);
-  const two = !!split && tier !== 'S' && w >= SPLIT_W; // the left side always has the full points rows (it scrolls)
+  const two = !!split && !auto && w >= SPLIT_W; // the left side always has the full points rows (it scrolls)
   const ctx: WinCtx = {
     tier: two ? 'L' : tier, corner, cols: lay.cols, toolsSide: lay.side, split: two, paneW: clamp(Math.round(w * 0.42), 340, 420),
     fading: resizing && want < th.m,
@@ -235,8 +243,8 @@ export default function PcWindow({ n, tone, split, fold, toast, children }: {
     const s = el.getBoundingClientRect();
     const r0: Rect = { x: s.left, y: s.top, w: s.width, h: s.height };
     const sx = e.clientX, sy = e.clientY;
-    // the S floor: its cells for the width being pulled + the input line as it is now
-    const lineH = (el.querySelector('[data-nb-line]') as HTMLElement | null)?.offsetHeight ?? LINE_H - 6;
+    // the floor: its cells for the width being pulled + the input line as it is now (winBar: the cells alone)
+    const lineH = bar ? 0 : (el.querySelector('[data-nb-line]') as HTMLElement | null)?.offsetHeight || LINE_H - 6;
     const floor = (wd: number) => Math.max(MIN_H, 2 + STRIP_H + chipsH(wd, nRef.current) + lineH);
     let last = r0;
     let wall = false;
@@ -259,7 +267,11 @@ export default function PcWindow({ n, tone, split, fold, toast, children }: {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       if (frame) cancelAnimationFrame(frame);
-      if (on) { setNbPrefs({ win: anchorsOf(last, vpRef.current) }); setNAt(nRef.current); }
+      if (on) {
+        const xsNow = !!bar && (/[ns]/.test(edge) ? last.h < barCut(last.w, nRef.current) : !!win.bar);
+        setNbPrefs({ win: { ...anchorsOf(last, vpRef.current), bar: xsNow || undefined } });
+        setNAt(nRef.current);
+      }
       setLive(null);
     };
     window.addEventListener('pointermove', move);
@@ -286,8 +298,8 @@ export default function PcWindow({ n, tone, split, fold, toast, children }: {
         ...(live?.wall ? { borderColor: 'rgba(255,255,255,.55)', boxShadow: '0 0 0 3px rgba(255,255,255,.14), 0 14px 44px rgba(0,0,0,.62)' } : {}),
         transition: 'border-color .12s, box-shadow .12s',
       }}>
-        {/* S has no head: a grip like a sheet's says "this moves" */}
-        {tier === 'S' && (
+        {/* S / XS have no head: a grip like a sheet's says "this moves" */}
+        {auto && (
           <Box sx={{ height: STRIP_H, flexShrink: 0, display: 'flex', justifyContent: 'center', alignItems: 'flex-end', touchAction: 'none' }}>
             <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'rgba(255,255,255,.22)' }} />
           </Box>

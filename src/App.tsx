@@ -11,6 +11,8 @@ import OverloadNotice from './components/OverloadNotice';
 import SearchPage from './components/Search/SearchPage';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import './utils/beta'; // ?beta=1 / ?beta=0 on any page (testers)
+import { installWheelX } from './utils/wheelX';
+installWheelX(); // a mouse wheel scrolls the sideways strips marked data-wheel-x
 import BetaLab from './components/GameLab/BetaLab';
 import PrepaintFallback from './components/PrepaintFallback';
 

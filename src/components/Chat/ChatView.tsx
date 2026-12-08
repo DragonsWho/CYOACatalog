@@ -2661,7 +2661,7 @@ export default function ChatView({
 
   // Room strip memoized: typing must not rebuild every pill.
   const channelBar = useMemo(() => (
-    <Box sx={CHANBAR_SX}>
+    <Box data-wheel-x sx={CHANBAR_SX}>
       {midView ? (
         // When topics occupy the center, the top bar talks about them, not the room you came from
         // ("#Magocratic Beta Test" above a list of other topics). The Back arrow lives in this bar;

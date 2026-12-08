@@ -7,7 +7,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, CardActionArea, CardContent, Chip, CircularProgress, Container,
-  IconButton, MenuItem, Paper, Select, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery,
+  IconButton, MenuItem, Pagination, Paper, Select, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import type { Theme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
@@ -28,6 +28,44 @@ import { BADGE_ICON, DeadlineIcon, PickIcon } from './icons';
 import { DeskPathContext } from './lab/flags';
 import { useReleaseLine } from './release';
 import { RatingProps, ratingFits } from './rating';
+
+const LS_REL_OPEN = 'tr.relOpen';
+const REL_PAGE = 6;
+
+// Released games: a collapsible block (remembered per browser) paged by REL_PAGE cards, so a long
+// catalogue of releases doesn't stretch the hub.
+function ReleasedSection({ released }: { released: ProjectMeta[] }) {
+  const t = useT();
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(LS_REL_OPEN) !== '0'; } catch { return true; } });
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(released.length / REL_PAGE));
+  const cur = Math.min(page, pages);
+  const toggle = (_: unknown, v: boolean) => {
+    setOpen(v);
+    try { localStorage.setItem(LS_REL_OPEN, v ? '1' : '0'); } catch { /* private mode */ }
+  };
+  return (
+    <Accordion expanded={open} onChange={toggle} disableGutters elevation={0}
+      sx={{ mt: 3, bgcolor: 'transparent', '&::before': { display: 'none' } }}>
+      <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0, minHeight: 0, '& .MuiAccordionSummary-content': { my: 0.5 } }}>
+        <Typography variant="h6">{t('Released – still taking fixes', '공개됨 – 계속 수정 가능')}</Typography>
+        <Chip size="small" label={released.length} sx={{ ml: 1, alignSelf: 'center' }} />
+      </AccordionSummary>
+      <AccordionDetails sx={{ px: 0, pt: 0 }}>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          {t('These are in the catalogue. Found a mistake while playing? Fix it here: accepted fixes go into the game every week.',
+            '카탈로그에 공개된 게임이에요. 플레이하다 어색한 부분을 찾으면 여기서 고쳐 주세요: 채택된 수정은 매주 게임에 반영돼요.')}
+        </Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
+          {released.slice((cur - 1) * REL_PAGE, cur * REL_PAGE).map((p) => <ProjectCard key={p.key} p={p} />)}
+        </Box>
+        {pages > 1 && (
+          <Pagination count={pages} page={cur} onChange={(_, v) => setPage(v)} size="small" sx={{ mt: 1.5, display: 'flex', justifyContent: 'center' }} />
+        )}
+      </AccordionDetails>
+    </Accordion>
+  );
+}
 
 export default function TranslateHub(rating: RatingProps) {
   const [ui, setUi] = useState<UiLang>(initialUiLang);
@@ -167,18 +205,7 @@ function HubBody({ ui, setUi, filterMode, onFilterModeChange }: { ui: UiLang; se
                 )}
               </Typography>
             )}
-            {released.length > 0 && (
-              <>
-                <Typography variant="h6" sx={{ mt: 3, mb: 0.25 }}>{t('Released – still taking fixes', '공개됨 – 계속 수정 가능')}</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  {t('These are in the catalogue. Found a mistake while playing? Fix it here: accepted fixes go into the game every week.',
-                    '카탈로그에 공개된 게임이에요. 플레이하다 어색한 부분을 찾으면 여기서 고쳐 주세요: 채택된 수정은 매주 게임에 반영돼요.')}
-                </Typography>
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
-                  {released.map((p) => <ProjectCard key={p.key} p={p} />)}
-                </Box>
-              </>
-            )}
+            {released.length > 0 && <ReleasedSection released={released} />}
             {done.length > 0 && (
               <>
                 <Typography variant="h6" sx={{ mt: 3, mb: 1 }}>{t('Finished', '완료')}</Typography>

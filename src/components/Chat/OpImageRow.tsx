@@ -84,7 +84,7 @@ export default function OpImageRow({ slots, onSlots, urls, onInsert, hasToken, d
       />
 
       {slots.length > 0 && (
-        <Box sx={{
+        <Box data-wheel-x sx={{
           display: 'flex',
           gap: 0.75,
           // Horizontal scroll, not wrap: five tiles don't fit on a phone and a height-jumping form

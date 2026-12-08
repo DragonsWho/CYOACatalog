@@ -192,6 +192,8 @@ function StaticPage(props: Props) {
         position: 'relative',
         width: mode === 'orig' ? `${page.w}px` : mode === 'wide' ? '100%' : `min(100%, ${page.w}px)`,
         flexShrink: 0,
+        // 1:1: the host scroller is flex-start (left edge reachable); auto margins center the page while it fits
+        ...(mode === 'orig' && { mx: 'auto' }),
         aspectRatio: `${page.w} / ${page.h}`,
         containerType: 'inline-size',
         backgroundImage: `url("${fileUrl(bundleKey, page.thumb)}")`,

@@ -36,15 +36,19 @@ type modCommentRow struct {
 	ParentAuthor  string `db:"parent_author" json:"parent_author"`
 }
 
-const modCommentSelect = `SELECT c.id, c.content, c.created, c.updated, c.parent, c.game, c.author,
+// modCommentSelect expects a preceding CTE page(id) holding one page of comment ids.
+// Reply counts are one grouped scan over that page: comments.parent has no index, so a
+// per-row COUNT subquery over every matching comment is quadratic (minutes at 13k rows).
+const modCommentSelect = ` SELECT c.id, c.content, c.created, c.updated, c.parent, c.game, c.author,
  c.deleted, c.pinned, COALESCE(g.title, 'Deleted game') AS game_title,
  COALESCE(NULLIF(g.slug,''),c.game) AS game_slug,
  COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),'Deleted user') AS author_name,
- (SELECT COUNT(*) FROM comments r WHERE r.parent=c.id) AS replies,
+ COALESCE(rc.n,0) AS replies,
  COALESCE(substr(p.content,1,240),'') AS parent_content,
  COALESCE(NULLIF(pu.name,''),NULLIF(pu.username,''),'') AS parent_author
- FROM comments c LEFT JOIN games g ON g.id=c.game LEFT JOIN users u ON u.id=c.author
- LEFT JOIN comments p ON p.id=c.parent LEFT JOIN users pu ON pu.id=p.author `
+ FROM page JOIN comments c ON c.id=page.id LEFT JOIN games g ON g.id=c.game LEFT JOIN users u ON u.id=c.author
+ LEFT JOIN comments p ON p.id=c.parent LEFT JOIN users pu ON pu.id=p.author
+ LEFT JOIN (SELECT parent, COUNT(*) AS n FROM comments WHERE parent IN (SELECT id FROM page) GROUP BY parent) rc ON rc.parent=c.id `
 
 type modCommentCursor struct {
 	Created string `json:"created"`
@@ -104,10 +108,10 @@ func registerModCommentRoutes(app core.App, e *core.ServeEvent) {
 			}
 		}
 		if q.Get("replies") == "yes" {
-			where += " AND EXISTS (SELECT 1 FROM comments r WHERE r.parent=c.id)"
+			where += " AND c.id IN (SELECT parent FROM comments WHERE parent<>'')"
 		}
 		if q.Get("replies") == "no" {
-			where += " AND NOT EXISTS (SELECT 1 FROM comments r WHERE r.parent=c.id)"
+			where += " AND c.id NOT IN (SELECT parent FROM comments WHERE parent<>'')"
 		}
 		if q.Get("cursor") != "" {
 			cur, err := decodeModCommentCursor(q.Get("cursor"))
@@ -118,7 +122,8 @@ func registerModCommentRoutes(app core.App, e *core.ServeEvent) {
 			params["created"], params["id"] = cur.Created, cur.ID
 		}
 		rows := []modCommentRow{}
-		if err := app.DB().NewQuery(modCommentSelect + where + " ORDER BY c.created DESC,c.id DESC LIMIT {:limit}").Bind(params).All(&rows); err != nil {
+		if err := app.DB().NewQuery("WITH page(id) AS (SELECT c.id FROM comments c LEFT JOIN games g ON g.id=c.game LEFT JOIN users u ON u.id=c.author " +
+			where + " ORDER BY c.created DESC,c.id DESC LIMIT {:limit})" + modCommentSelect + "ORDER BY c.created DESC,c.id DESC").Bind(params).All(&rows); err != nil {
 			return c.InternalServerError("Could not load comments", err)
 		}
 		next := ""
@@ -159,7 +164,8 @@ func registerModCommentRoutes(app core.App, e *core.ServeEvent) {
 		}
 		// UNION (not UNION ALL) also terminates cycles.
 		sql := `WITH RECURSIVE branch(id) AS (SELECT id FROM comments WHERE id={:root}
-   UNION SELECT child.id FROM comments child JOIN branch b ON child.parent=b.id WHERE child.game={:game}) ` + modCommentSelect + where + " ORDER BY c.created,c.id LIMIT {:limit}"
+   UNION SELECT child.id FROM comments child JOIN branch b ON child.parent=b.id WHERE child.game={:game}),
+ page(id) AS (SELECT c.id FROM comments c` + where + " ORDER BY c.created,c.id LIMIT {:limit})" + modCommentSelect + "ORDER BY c.created,c.id"
 		rows := []modCommentRow{}
 		if err := app.DB().NewQuery(sql).Bind(params).All(&rows); err != nil {
 			return c.InternalServerError("Could not load thread", err)

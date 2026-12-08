@@ -1977,7 +1977,8 @@ func registerTranslationDesk(app *pocketbase.PocketBase) {
 				log.Printf("tr_desk: image fixes: %v", err)
 				return trErr(e, http.StatusInternalServerError, "save failed")
 			}
-			if rep != nil && !req.Undo && !rep.GetBool("resolved") {
+			// A minor_image report stays open until the coordinator closes it (it reminds her to check).
+			if rep != nil && !req.Undo && !rep.GetBool("resolved") && (rep.GetString("kind") != "minor_image" || role == trRoleCoordinator) {
 				rep.Set("resolved", true)
 				_ = app.Save(rep)
 			}

@@ -1,6 +1,7 @@
-// "Minor in picture" reports: a proofreader flags a game picture showing a minor (or someone who
-// looks like one) and may attach a replacement (file / paste / link). One tr_comments row,
-// kind=minor_image; the text carries machine-readable lines the card turns back into thumbnails:
+// Picture reports: a proofreader flags a game picture showing a minor (or someone who looks like one),
+// kind=minor_image, or with untranslated text in it, kind=image_text, and may attach a replacement
+// (file / paste / link; for image_text usually the translated picture). One tr_comments row; the text
+// carries machine-readable lines the card turns back into thumbnails:
 //   picture: <url of the picked game image>
 //   replacement: tr-img:<uploaded name> | <url>
 
@@ -132,14 +133,17 @@ function usePictureInput() {
   return { node, onPaste, reset, resolve, empty };
 }
 
-export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
-  u: string; picked: string; open: boolean; onClose: () => void; onDone: () => void;
+export type PictureReportKind = 'minor_image' | 'image_text';
+
+export function MinorImageDialog({ u, picked, open, onClose, onDone, kind = 'minor_image' }: {
+  u: string; picked: string; open: boolean; onClose: () => void; onDone: () => void; kind?: PictureReportKind;
 }) {
   const t = useT();
   const d = useDesk();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const pic = usePictureInput();
+  const minor = kind === 'minor_image';
 
   useEffect(() => { if (!open) { setNote(''); pic.reset(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -147,11 +151,15 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
     setBusy(true);
     try {
       const replacement = await pic.resolve();
-      const lines = [note.trim() || t('This picture shows a minor.', '이 그림에 미성년자가 나와요.')];
+      const lines = [note.trim() || (minor
+        ? t('This picture shows a minor.', '이 그림에 미성년자가 나와요.')
+        : t('There is untranslated text in a picture here.', '여기 그림 속에 번역되지 않은 글자가 있어요.'))];
       if (picked) lines.push(PIC + picked);
       if (replacement) lines.push(REPL + replacement);
-      await trApi.comment(d.key, { u, kind: 'minor_image', text: lines.join('\n') });
-      d.toast(t('Reported, thanks! We will replace it before publishing.', '알려 주셔서 고마워요! 게시 전에 교체할게요.'), 'success');
+      await trApi.comment(d.key, { u, kind, text: lines.join('\n') });
+      d.toast(minor
+        ? t('Reported, thanks! We will replace it before publishing.', '알려 주셔서 고마워요! 게시 전에 교체할게요.')
+        : t('Reported, thanks!', '알려 주셔서 고마워요!'), 'success');
       onDone();
     } catch (e) {
       d.toast(e instanceof ApiError ? e.message : String((e as Error).message ?? e), 'error');
@@ -162,11 +170,14 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
-      <DialogTitle>{t('Minor in this picture', '이 그림에 미성년자가 있어요')}</DialogTitle>
+      <DialogTitle>{minor ? t('Minor in this picture', '이 그림에 미성년자가 있어요') : t('Untranslated text in this picture', '그림 속 글자가 번역 안 됨')}</DialogTitle>
       <DialogContent onPaste={pic.onPaste}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          {t('The picture of this option shows a child or someone who looks underage. We replace such pictures before the game is published. A replacement suggestion helps a lot.',
-            '이 선택지의 그림에 아이나 미성년자로 보이는 인물이 나와요. 이런 그림은 게시 전에 교체합니다. 교체할 그림을 제안해 주시면 큰 도움이 돼요.')}
+          {minor
+            ? t('The picture of this option shows a child or someone who looks underage. We replace such pictures before the game is published. A replacement suggestion helps a lot.',
+              '이 선택지의 그림에 아이나 미성년자로 보이는 인물이 나와요. 이런 그림은 게시 전에 교체합니다. 교체할 그림을 제안해 주시면 큰 도움이 돼요.')
+            : t('The picture of this option has text that is not translated. If you have a translated version of the picture (same size and proportions), attach it: a trusted proofreader can put it into the game.',
+              '이 선택지의 그림에 번역되지 않은 글자가 있어요. 번역된 그림(같은 크기와 비율)이 있으면 첨부해 주세요. 검수자가 게임에 넣을 수 있어요.')}
         </Typography>
         {picked
           ? <Box sx={{ mb: 1 }}><ReportImage src={picked} label={t('Picked in the game', '게임에서 고른 그림')} /></Box>
@@ -179,12 +190,14 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone }: {
           label={t('What is wrong (optional)', '무엇이 문제인지 (선택)')} fullWidth multiline minRows={2} size="small"
           value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 1500 }}
         />
-        <Typography variant="subtitle2" sx={{ mt: 1.5 }}>{t('Replacement (optional)', '교체할 그림 (선택)')}</Typography>
+        <Typography variant="subtitle2" sx={{ mt: 1.5 }}>
+          {minor ? t('Replacement (optional)', '교체할 그림 (선택)') : t('Translated picture (optional)', '번역된 그림 (선택)')}
+        </Typography>
         {pic.node}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} color="inherit">{t('Cancel', '취소')}</Button>
-        <Button variant="contained" color="error" disabled={busy} onClick={send}>{t('Report', '알리기')}</Button>
+        <Button variant="contained" color={minor ? 'error' : 'primary'} disabled={busy} onClick={send}>{t('Report', '알리기')}</Button>
       </DialogActions>
     </Dialog>
   );
@@ -258,7 +271,8 @@ export function lineTarget(u: string): string {
   return u.split('#')[0].replace(/\/[qs]\d+$/, '');
 }
 
-// Trusted+: turn a report into a decision. Accepting resolves the report (server side).
+// Trusted+: turn a report into a decision. Accepting resolves the report (server side; a minor_image
+// report stays open until the coordinator closes it). A text-in-picture report only offers its picture.
 export function MinorReportActions({ c, onChanged }: { c: Comment; onChanged?: () => void }) {
   const t = useT();
   const d = useDesk();
@@ -266,6 +280,8 @@ export function MinorReportActions({ c, onChanged }: { c: Comment; onChanged?: (
   if (!d.canModerate || !c.u) return null;
   const target = lineTarget(c.u);
   const { replacement } = parseMinorReport(c.text);
+  const minor = c.kind === 'minor_image';
+  if (!minor && !replacement) return null;
   const act = async (f: { src?: string; remove?: boolean; cut?: boolean }, done: string) => {
     setBusy(true);
     try {
@@ -286,14 +302,16 @@ export function MinorReportActions({ c, onChanged }: { c: Comment; onChanged?: (
           {t('Use this picture', '이 그림으로 교체')}
         </Button>
       )}
-      <Button size="small" variant="outlined" disabled={busy}
-        onClick={() => act({ remove: true }, t('Picture removed', '그림을 뺐어요'))}>
-        {t('Remove picture', '그림 빼기')}
-      </Button>
-      <Button size="small" variant="outlined" color="error" disabled={busy}
-        onClick={() => act({ cut: true }, t('The option will be cut on publish', '게시할 때 이 선택지를 빼요'))}>
-        {t('Cut option', '선택지 빼기')}
-      </Button>
+      {minor && (<>
+        <Button size="small" variant="outlined" disabled={busy}
+          onClick={() => act({ remove: true }, t('Picture removed', '그림을 뺐어요'))}>
+          {t('Remove picture', '그림 빼기')}
+        </Button>
+        <Button size="small" variant="outlined" color="error" disabled={busy}
+          onClick={() => act({ cut: true }, t('The option will be cut on publish', '게시할 때 이 선택지를 빼요'))}>
+          {t('Cut option', '선택지 빼기')}
+        </Button>
+      </>)}
     </Stack>
   );
 }

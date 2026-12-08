@@ -97,7 +97,8 @@ const LIST_STATES = ['approved', 'publish_failed', 'dismissed', 'published'] as 
 type ListState = typeof LIST_STATES[number];
 
 export default function PublicationQueuePanel() {
-  const { signedIn, isModerator, user } = useContext(AuthContext);
+  const { signedIn, isModerator, user, hasModPerm } = useContext(AuthContext);
+  const canPublish = hasModPerm('queue_publish'); // skip the timer / retune it
   const navigate = useNavigate();
 
   const [status, setStatus] = useState<Status | null>(null);
@@ -300,27 +301,34 @@ export default function PublicationQueuePanel() {
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
           <FormControlLabel
-            control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} color="primary" />}
+            control={<Switch checked={enabled} disabled={!canPublish} onChange={(e) => setEnabled(e.target.checked)} color="primary" />}
             label={enabled ? 'Auto-publish ON' : 'Auto-publish OFF'}
           />
-          <TextField label="Interval (min)" type="number" size="small" value={interval}
+          <TextField label="Interval (min)" type="number" size="small" value={interval} disabled={!canPublish}
             onChange={(e) => { if (e.target.value !== '') setIntervalMin(Number(e.target.value)); }}
             InputLabelProps={{ style: { color: '#aaa' } }} InputProps={{ style: { color: '#e0e0e0' } }}
             sx={{ width: 140, ...tf }} />
-          <TextField label="Jitter (± min)" type="number" size="small" value={jitter}
+          <TextField label="Jitter (± min)" type="number" size="small" value={jitter} disabled={!canPublish}
             onChange={(e) => setJitter(Number(e.target.value))}
             InputLabelProps={{ style: { color: '#aaa' } }} InputProps={{ style: { color: '#e0e0e0' } }}
             sx={{ width: 140, ...tf }} />
           <Tooltip title="users record id for games.uploader (system account)">
-            <TextField label="Uploader (user id)" size="small" value={uploader}
+            <TextField label="Uploader (user id)" size="small" value={uploader} disabled={!canPublish}
               onChange={(e) => setUploader(e.target.value)}
               InputLabelProps={{ style: { color: '#aaa' } }} InputProps={{ style: { color: '#e0e0e0' } }}
               sx={{ width: 220, ...tf }} />
           </Tooltip>
-          <Button variant="contained" onClick={saveSettings} disabled={busy}
-            startIcon={busy ? <CircularProgress size={18} color="inherit" /> : null}>Save</Button>
-          <Button variant="outlined" color="secondary" onClick={publishNow} disabled={busy}>Publish now</Button>
+          {canPublish && (<>
+            <Button variant="contained" onClick={saveSettings} disabled={busy}
+              startIcon={busy ? <CircularProgress size={18} color="inherit" /> : null}>Save</Button>
+            <Button variant="outlined" color="secondary" onClick={publishNow} disabled={busy}>Publish now</Button>
+          </>)}
         </Box>
+        {!canPublish && (
+          <Alert severity="info" sx={{ mt: 2 }}>
+            Approved games go out one by one on the timer, so a game you approve appears in the catalogue soon, just not at once.
+          </Alert>
+        )}
         <Box sx={{ mt: 2, display: 'flex', gap: 4, flexWrap: 'wrap', color: '#bbb', fontSize: '0.9rem' }}>
           <span>Next: <b>{fmtDate(status?.next_publish_at || '')}</b></span>
           <span>Last: <b>{fmtDate(status?.last_published_at || '')}</b></span>
@@ -410,7 +418,7 @@ export default function PublicationQueuePanel() {
                 )}
                 <Box sx={{ display: 'flex', gap: 0.5 }}>
                   <Button size="small" variant="outlined" onClick={() => setEditing(it)}>Edit</Button>
-                  {tab !== 'published' && (
+                  {canPublish && tab !== 'published' && (
                     <Tooltip title="Publish this game to the catalogue immediately, bypassing the drip-feed timer">
                       <span>
                         <Button size="small" variant="contained" color="success"

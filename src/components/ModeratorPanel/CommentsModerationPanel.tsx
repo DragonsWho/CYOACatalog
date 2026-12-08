@@ -168,7 +168,7 @@ export default function CommentsModerationPanel() {
     try { await pinComment(row.id, !row.pinned); setRows(old => old.map(r => r.id === row.id ? { ...r, pinned: !r.pinned } : r)); }
     catch (e) { setError(message(e)); } finally { setSaving(false); }
   }
-  return <Box sx={{ maxWidth: 1100, mx: 'auto', py: 3 }}>
+  return <Box sx={{ width: 1, maxWidth: 1100, mx: 'auto', px: { xs: 1, sm: 2 }, py: 3, boxSizing: 'border-box' }}>
     <Typography variant="h4" component="h1">Comment moderation</Typography>
     <Typography color="text.secondary" sx={{ my: 1 }}>Site-wide comments, newest first. Internal notes and review checkpoints stay private.</Typography>
     <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }}>

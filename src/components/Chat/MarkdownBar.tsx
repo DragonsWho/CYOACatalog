@@ -130,7 +130,7 @@ export default function MarkdownBar({ areaRef, value, onChange, max, disabled }:
   );
 
   return (
-    <Box sx={{
+    <Box data-wheel-x sx={{
       display: 'flex',
       alignItems: 'center',
       gap: 0.25,

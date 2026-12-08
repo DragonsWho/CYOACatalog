@@ -30,7 +30,7 @@ import { Diff } from './diff';
 import { ApiError, Comment, Edit, WallItem, trApi } from './api';
 import { CommentBox, CommentCard, EditCard } from './cards';
 import { useLab } from './lab/flags';
-import { MinorImageDialog, PictureFixStatus, ReplacePictureDialog } from './MinorImage';
+import { MinorImageDialog, PictureFixStatus, PictureReportKind, ReplacePictureDialog } from './MinorImage';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
 import { checkText, isLeftover, lostTags, readable, restoreSpacing, richSafe, textColors } from './text';
@@ -63,6 +63,7 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [minorOpen, setMinorOpen] = useState(false);
+  const [picKind, setPicKind] = useState<PictureReportKind>('minor_image');
   const [replaceOpen, setReplaceOpen] = useState(false);
   const lab = useLab();
   const [reportAt, setReportAt] = useState<HTMLElement | null>(null);
@@ -208,10 +209,8 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
       setBusy(false);
     }
   };
-  const flag = async (kind: 'image_text' | 'layout') => {
-    const note = kind === 'image_text'
-      ? t('There is untranslated text in a picture here.', '여기 그림 속에 번역되지 않은 글자가 있어요.')
-      : t('The layout is broken here (text overflows / cut off).', '여기 레이아웃이 깨졌어요 (글자가 넘치거나 잘림).');
+  const flag = async (kind: 'layout') => {
+    const note = t('The layout is broken here (text overflows / cut off).', '여기 레이아웃이 깨졌어요 (글자가 넘치거나 잘림).');
     try { await trApi.comment(d.key, { u, kind, text: note }); load(); d.refresh(); d.toast(t('Reported, thanks!', '알려 주셔서 고마워요!'), 'success'); }
     catch (e) { d.toast(String((e as Error).message), 'error'); }
   };
@@ -260,13 +259,13 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
   );
   const reportMenu = (
     <Menu anchorEl={reportAt} open={!!reportAt} onClose={() => setReportAt(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-      <MenuItem onClick={() => { setReportAt(null); flag('image_text'); }}>
+      <MenuItem onClick={() => { setReportAt(null); setPicKind('image_text'); setMinorOpen(true); }}>
         <ListItemIcon><KIND_ICON.image_text fontSize="small" /></ListItemIcon>{t('Text in a picture is not translated', '그림 속 글자가 번역 안 됨')}
       </MenuItem>
       <MenuItem onClick={() => { setReportAt(null); flag('layout'); }}>
         <ListItemIcon><KIND_ICON.layout fontSize="small" /></ListItemIcon>{t('Layout is broken here (text cut off / overflows)', '레이아웃 깨짐 (글자가 잘리거나 넘침)')}
       </MenuItem>
-      <MenuItem onClick={() => { setReportAt(null); setMinorOpen(true); }} sx={{ color: 'error.light' }}>
+      <MenuItem onClick={() => { setReportAt(null); setPicKind('minor_image'); setMinorOpen(true); }} sx={{ color: 'error.light' }}>
         <ListItemIcon><KIND_ICON.minor_image fontSize="small" color="error" /></ListItemIcon>{t('A picture shows a minor…', '그림에 미성년자가 있어요…')}
       </MenuItem>
       {d.canModerate && lab('picFix') && (
@@ -279,7 +278,7 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
   const minorDialog = (
     <>
       <MinorImageDialog
-        u={u} picked={d.pickedImage(u)} open={minorOpen} onClose={() => setMinorOpen(false)}
+        u={u} kind={picKind} picked={d.pickedImage(u)} open={minorOpen} onClose={() => setMinorOpen(false)}
         onDone={() => { setMinorOpen(false); load(); d.refresh(); }}
       />
       {replaceOpen && <ReplacePictureDialog u={u} open onClose={() => setReplaceOpen(false)} onDone={() => { load(); d.refresh(); }} />}

@@ -377,7 +377,7 @@ function Problem({ c, gameKey, onChanged }: { c: Comment; gameKey: string; onCha
         <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{c.author || 'coordinator'} · {timeAgo(c.created)}</Typography>
       </Stack>
       <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.25 }}>
-        {c.kind === 'minor_image' ? c.text.replace(/tr-img:\S+/g, t('[picture attached]', '[그림 첨부]')) : c.text}
+        {c.kind === 'minor_image' || c.kind === 'image_text' ? c.text.replace(/tr-img:\S+/g, t('[picture attached]', '[그림 첨부]')) : c.text}
       </Typography>
       <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
         {/* pictures are decided next to the game: the report opens the line there */}

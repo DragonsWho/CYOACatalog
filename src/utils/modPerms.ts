@@ -18,6 +18,7 @@ export type ModPermKey =
   | 'hosting_purge'
   | 'chat'
   | 'queue'
+  | 'queue_publish'
   | 'roulette'
   | 'stats'
   | 'perms'

@@ -36,6 +36,7 @@ const (
 	permHostingPurge = "hosting_purge"
 	permChat         = "chat"
 	permQueue        = "queue"
+	permQueuePublish = "queue_publish"
 	permRoulette     = "roulette"
 	permStats        = "stats"
 	permPerms        = "perms"
@@ -61,7 +62,8 @@ var modCapabilities = []modCapability{
 	{permHosting, "Hosting", "Block, restore, re-upload and roll back hosted games"},
 	{permHostingPurge, "Hosting: purge", "Permanently delete hosted files from R2 — irreversible"},
 	{permChat, "Chat", "Delete and pin messages, mute users, manage rooms and emoji"},
-	{permQueue, "Publication queue", "Drip-feed settings, publish now, dismiss or approve items"},
+	{permQueue, "Publication queue", "See the queue, edit cards, dismiss or approve items (games go out on the timer)"},
+	{permQueuePublish, "Queue: publish now", "Skip the timer: publish a game at once, change drip-feed settings (needs Publication queue)"},
 	{permRoulette, "Bump roulette", "Roulette settings and forcing a draw"},
 	{permStats, "View stats", "First-party per-game view counters"},
 	{permPerms, "Moderator access", "Hand out the permissions on this page"},

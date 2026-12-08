@@ -1,8 +1,8 @@
 // Translation moderator: every desk game with its stage and the one next button. A finished
 // translation goes Publish on the desk (hosted copy) → card prepared by the worker (tr_card) →
-// moderator checks the card (title, description, tags, screenshot) → Publish now / Add to queue.
+// moderator checks the card (title, description, tags, screenshot) → Add to queue (coordinator: also Publish now).
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert, Autocomplete, Box, Button, Card, Chip, CircularProgress, FormControlLabel, LinearProgress, Stack, Switch, TextField, Typography,
@@ -12,6 +12,7 @@ import { ApiError, ImportJob, ReleaseItem, Role, trApi } from './api';
 import { timeAgo } from './cards';
 import { useT } from './i18n';
 import { loadTagDictionary } from '../../utils/tagDictionary';
+import { AuthContext } from '../../pocketbase/pocketbase';
 
 type Quota = Record<string, { left: number; per_day: number }>;
 
@@ -45,6 +46,7 @@ function jobLine(j: ImportJob | null | undefined, t: (en: string, ko: string) =>
 
 export default function ReleasePanel({ deskPath, role }: { deskPath: string; role: Role }) {
   const t = useT();
+  const canNow = useCanPublishNow(role);
   const [items, setItems] = useState<ReleaseItem[] | null>(null);
   const [quota, setQuota] = useState<Quota>({});
   const [workers, setWorkers] = useState(1);
@@ -81,7 +83,9 @@ export default function ReleasePanel({ deskPath, role }: { deskPath: string; rol
         <b>1.</b> {t('Proofreaders finish it (ready = enough "Finished the game").', '검수자들이 완료 (충분한 "Finished the game").')}{' '}
         <b>2.</b> {t('"Publish on the desk" puts the translated copy on our hosting.', '"Publish on the desk"로 번역본을 호스팅에 올립니다.')}{' '}
         <b>3.</b> {t('A worker prepares the catalogue card (a few minutes). Check the title, description, tags and screenshot – fix what is wrong.', '작업기가 카드를 준비합니다 (몇 분). 제목, 설명, 태그, 스크린샷을 확인하고 고치세요.')}{' '}
-        <b>4.</b> {t('"Publish now" shows it in the catalogue at once; "Add to queue" lets the timer publish it among other games.', '"Publish now"는 즉시 공개, "Add to queue"는 타이머가 순서대로 공개합니다.')}{' '}
+        <b>4.</b> {canNow
+          ? t('"Publish now" shows it in the catalogue at once; "Add to queue" lets the timer publish it among other games.', '"Publish now"는 즉시 공개, "Add to queue"는 타이머가 순서대로 공개합니다.')
+          : t('"Add to queue" sends it to the shared publication queue: the timer publishes games one by one, so it appears in the catalogue soon, just not at once.', '"Add to queue"는 공용 공개 대기열에 넣습니다. 타이머가 한 게임씩 공개하므로 곧 카탈로그에 나오지만 바로는 아닙니다.')}{' '}
         {t('Everything you press is logged and can be undone.', '모든 작업은 기록되며 되돌릴 수 있습니다.')}
       </Tip>
       {workers === 0 && <Alert severity="warning" sx={{ mb: 1 }}>{t('The worker machine is offline: jobs wait until it is back.', '작업기 오프라인: 돌아올 때까지 작업이 대기합니다.')}</Alert>}
@@ -167,8 +171,15 @@ function GameRow({ it, role, deskPath, stage, wishesLeft, act, reload }: {
   );
 }
 
-function CardEditor({ it, act, reload }: { it: ReleaseItem; role: Role; act: (f: () => Promise<unknown>, done: string) => Promise<void>; reload: () => void }) {
+// Publish now skips the shared queue: coordinator or the queue_publish grant (tr_card.go mirrors this).
+function useCanPublishNow(role: Role) {
+  const { hasModPerm } = useContext(AuthContext);
+  return role === 'coordinator' || hasModPerm('queue_publish');
+}
+
+function CardEditor({ it, role, act, reload }: { it: ReleaseItem; role: Role; act: (f: () => Promise<unknown>, done: string) => Promise<void>; reload: () => void }) {
   const t = useT();
+  const canNow = useCanPublishNow(role);
   const c = it.card;
   const [title, setTitle] = useState(c?.title ?? '');
   const [desc, setDesc] = useState(c?.description ?? '');
@@ -225,6 +236,8 @@ function CardEditor({ it, act, reload }: { it: ReleaseItem; role: Role; act: (f:
   };
   const missing = !c.has_image || !c.description || c.tags.length === 0;
   const published = c.state === 'approved';
+  const queuedMsg = t('The game is in the shared publication queue and will appear in the catalogue soon. Games go out one by one on a timer, so it is not instant – nothing else to do.',
+    '게임이 공용 공개 대기열에 들어갔습니다. 곧 카탈로그에 나옵니다. 타이머가 한 게임씩 공개하므로 바로는 아닙니다 – 더 할 일은 없습니다.');
   return (
     <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 1, bgcolor: 'action.hover' }}>
       <Tip id="card-check">
@@ -253,10 +266,14 @@ function CardEditor({ it, act, reload }: { it: ReleaseItem; role: Role; act: (f:
             {published ? (
               <Chip color="info" label={t('In the queue – the timer publishes it', '대기열에 있음')} />
             ) : (
-              <Button size="small" variant="outlined" disabled={dirty || missing || it.minor_open > 0} onClick={() => act(() => trApi.publishCard(it.key, 'queue'), t('Added to the publication queue.', '공개 대기열에 추가했습니다.'))}>{t('Add to queue', '대기열에 추가')}</Button>
+              <Button size="small" variant={canNow ? 'outlined' : 'contained'} color={canNow ? 'primary' : 'success'} disabled={dirty || missing || it.minor_open > 0}
+                onClick={() => act(() => trApi.publishCard(it.key, 'queue'), queuedMsg)}>{t('Add to queue', '대기열에 추가')}</Button>
             )}
-            <Button size="small" variant="contained" color="success" disabled={dirty || missing || it.minor_open > 0} onClick={() => act(() => trApi.publishCard(it.key, 'now'), t('Published! The card is in the catalogue.', '공개되었습니다!'))}>{t('Publish now!', '지금 공개!')}</Button>
+            {canNow && (
+              <Button size="small" variant="contained" color="success" disabled={dirty || missing || it.minor_open > 0} onClick={() => act(() => trApi.publishCard(it.key, 'now'), t('Published! The card is in the catalogue.', '공개되었습니다!'))}>{t('Publish now!', '지금 공개!')}</Button>
+            )}
           </Stack>
+          {published && <Alert severity="success" sx={{ py: 0 }}>{queuedMsg}</Alert>}
           {missing && <Typography variant="caption" color="warning.main">{t('A card needs a screenshot, a description and tags.', '스크린샷, 설명, 태그가 필요합니다.')}</Typography>}
           {dirty && <Typography variant="caption" color="text.secondary">{t('Save first, then publish.', '먼저 저장하세요.')}</Typography>}
           {c.error && <Typography variant="caption" color="error">{c.error}</Typography>}

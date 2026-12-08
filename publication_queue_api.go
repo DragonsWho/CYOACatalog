@@ -29,9 +29,10 @@ func registerPublicationQueueAPI(app core.App) {
 
 		g.GET("/status", pqGuard(func(c *core.RequestEvent) error { return pqStatus(app, c) }))
 		g.GET("/items", pqGuard(func(c *core.RequestEvent) error { return pqItems(app, c) }))
-		g.PATCH("/settings", pqGuard(func(c *core.RequestEvent) error { return pqUpdateSettings(app, c) }))
-		g.POST("/publish-now", pqGuard(func(c *core.RequestEvent) error { return pqPublishNow(app, c) }))
-		g.POST("/items/{id}/publish", pqGuard(func(c *core.RequestEvent) error { return pqPublishItemNow(app, c) }))
+		// Skipping the timer (publish at once, retune the drip) is a separate grant: moderators queue, the timer publishes.
+		g.PATCH("/settings", pqGuard(pqPublishGuard(func(c *core.RequestEvent) error { return pqUpdateSettings(app, c) })))
+		g.POST("/publish-now", pqGuard(pqPublishGuard(func(c *core.RequestEvent) error { return pqPublishNow(app, c) })))
+		g.POST("/items/{id}/publish", pqGuard(pqPublishGuard(func(c *core.RequestEvent) error { return pqPublishItemNow(app, c) })))
 		g.POST("/items/{id}/dismiss", pqGuard(func(c *core.RequestEvent) error { return pqSetItemState(app, c, "dismissed") }))
 		g.POST("/items/{id}/requeue", pqGuard(func(c *core.RequestEvent) error { return pqSetItemState(app, c, "approved") }))
 		g.POST("/items/{id}/check", pqGuard(func(c *core.RequestEvent) error { return pqCheckModUpload(app, c) }))
@@ -39,6 +40,15 @@ func registerPublicationQueueAPI(app core.App) {
 
 		return e.Next()
 	})
+}
+
+func pqPublishGuard(h func(*core.RequestEvent) error) func(*core.RequestEvent) error {
+	return func(c *core.RequestEvent) error {
+		if !hasPerm(c, permQueuePublish) {
+			return c.ForbiddenError("Games go out on the timer; publishing at once needs the \"queue_publish\" permission.", nil)
+		}
+		return h(c)
+	}
 }
 
 func pqGuard(h func(*core.RequestEvent) error) func(*core.RequestEvent) error {

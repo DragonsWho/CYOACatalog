@@ -39,8 +39,10 @@ import { NB_ALL, NbFlag, NbLabContext } from '../Notebook/v2/lab/flags';
 import { useNbRoom, useNbWide } from '../Notebook/v2/room';
 import type { GameView } from '../Notebook/v2/NotebookV2';
 import { useBeta } from '../../utils/beta';
+import { setStaticMode, useStaticMode } from '../../utils/staticMode';
 import { useGameLab, useInGameLab } from '../GameLab/flags';
 import MarkupCredits from '../Markup/Credits';
+import MkSafe from '../Markup/Safe';
 import { useLabBundle } from '../GameLab/useLabBundle';
 import { useOwnZoom } from '../Notebook/v2/lab/ownZoom';
 import { useEdgeArc } from '../GameLab/edgeArc';
@@ -52,7 +54,8 @@ const GameNotebook = lazy(() => import('../Notebook/v2/GameNotebook'));
 const CardLayer = lazy(() => import('../Markup/CardLayer')); // loaded only when the cards are on (lab / beta testers)
 // game lab notePins: the build's notes as dots on the pages, over the cards (or alone on a game without them)
 const NotePins = lazy(() => import('../Notebook/v2/NotePins'));
-const CardsAndPins = ({ page }: { page: number }) => <><CardLayer page={page} /><NotePins page={page} /></>;
+// markup failing must not take the game page down: it is an extra over the game
+const CardsAndPins = ({ page }: { page: number }) => <><MkSafe what="cards"><CardLayer page={page} /></MkSafe><NotePins page={page} /></>;
 const PinsOnly = ({ page }: { page: number }) => <NotePins page={page} />;
 const MarkupRoot = lazy(() => import('../Markup/MarkupRoot'));
 const NO_FLAGS: ReadonlySet<NbFlag> = new Set();
@@ -334,16 +337,20 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   const beta = useBeta() || inLab;
   const pagesGame = contentGame ?? game;
   const reading = useLabBundle(inLab && pagesGame?.img_or_link === 'img' ? pagesGame : null);
-  const nbOn = beta && pagesGame?.img_or_link === 'img' && (pagesGame.cyoa_pages?.length ?? 0) > 0;
+  // static mode (utils/staticMode): the player turned the notebook and the card taps off – the page stays new (exact
+  // sizes, text layer, translations), the classic calculator comes back
+  const plain = useStaticMode();
+  const pagesOn = beta && pagesGame?.img_or_link === 'img' && (pagesGame.cyoa_pages?.length ?? 0) > 0;
+  const nbOn = pagesOn && !plain;
   const nbFlags = nbOn ? NB_ALL : NO_FLAGS;
   const nbWide = useNbWide(NB_ALL);
   const nbRoom = useNbRoom(NB_ALL, nbWide);
   const [nbView, setNbView] = useState<GameView>('fit');
   const pagesBase = pagesGame ? `/api/files/${pagesGame.collectionId || 'games'}/${pagesGame.id}` : '';
-  const pageDims0 = usePageDims(nbOn ? pagesGame?.cyoa_pages : undefined, (f) => `${pagesBase}/${f}`, pagesGame?.cyoa_pages_meta, nbOn);
+  const pageDims0 = usePageDims(pagesOn ? pagesGame?.cyoa_pages : undefined, (f) => `${pagesBase}/${f}`, pagesGame?.cyoa_pages_meta, pagesOn);
   const pageDims = reading.dims ?? pageDims0; // the bundle knows every page's size up front
-  const exactPages = nbOn && !!pageDims && pageDims.length === (pagesGame?.cyoa_pages?.length ?? 0);
-  const dimsPending = nbOn && pageDims === undefined;
+  const exactPages = pagesOn && !!pageDims && pageDims.length === (pagesGame?.cyoa_pages?.length ?? 0);
+  const dimsPending = pagesOn && pageDims === undefined;
   // game lab ownZoom (phone): the whole page lives in a full-screen scroller and the game zooms itself – the page
   // never zooms, so the notebook's bar stays glued to the screen; double tap 2.5× / back (as /notebook-lab2)
   const ownOn = inLab && gl('ownZoom') && nbOn && !nbWide;
@@ -747,7 +754,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             </Typography>
           )}
         </Box>
-        {gl('mkCredits') && <MarkupCredits game={(contentGame ?? game).id} />}
+        {gl('mkCredits') && !plain && <MarkupCredits game={(contentGame ?? game).id} />}
 
         {/* Language and version switchers share one row (each renders nothing with <2 options). */}
         {(langOptions.length > 1 || versionOpts.length > 1) && (
@@ -851,7 +858,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
               }
               commentsCount={game.comments_count}
               onJumpComments={toComments}
-              calcHidden={nbPrefs.off}
+              calcHidden={nbPrefs.off && !plain}
               onShowCalc={() => setNbPrefs({ off: false })}
             />
           </Grid2>
@@ -888,7 +895,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
           onCheatReady={handleCheatReady}
           loadCode={pendingLoadCode}
           onLoadSent={() => setPendingLoadCode(null)}
-          dims={nbOn ? pageDims ?? null : null}
+          dims={pagesOn ? pageDims ?? null : null}
           dimsPending={dimsPending}
           view={nbOn && nbWide ? nbView : undefined}
           onView={setNbView}
@@ -932,7 +939,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
       <GameAbout gameId={game.id} />
       
       {game && game.img_or_link === 'img' && !nbOn && (
-        <CyoaCompanionDrawer gameId={game.id} />
+        <CyoaCompanionDrawer gameId={game.id} onNotebook={plain && pagesOn ? () => setStaticMode(false) : undefined} />
       )}
 
       {canManage && game && (editOpen || bumpOpen || dialogsLoaded) && (
@@ -985,7 +992,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         </Suspense>
       )}
       {cardsOn && MarkupRoot && reading.manifest && (
-        <Suspense fallback={null}><MarkupRoot game={game.id} manifest={reading.manifest} wide={nbWide} /></Suspense>
+        <MkSafe key={game.id} what="markup"><Suspense fallback={null}><MarkupRoot game={game.id} manifest={reading.manifest} wide={nbWide} /></Suspense></MkSafe>
       )}
       {ownOn && ownZoomV > 1 && (
         <ButtonBase data-lab="ownZoom" onClick={ownFit} sx={{

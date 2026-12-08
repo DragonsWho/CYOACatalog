@@ -5,7 +5,7 @@
 //     (game_pipeline_state, awaiting_review) into the translation's card – title, description,
 //     screenshot of the released copy, desk tags (desk.py card --apply).
 //  2. The moderator previews that card here (/translate/mod), edits title/description/tags/cover and
-//     presses Publish now (catalogue at once) or Add to queue (approved: the drip timer publishes it).
+//     presses Add to queue (approved: the drip timer publishes it); Publish now is coordinator-only.
 //  3. Whoever publishes the row (button or cron), pqAfterPublish links it back: tr_projects.game,
 //     Fresh (games.original_release) and the original language as a variant of the card.
 
@@ -434,6 +434,10 @@ func registerTrCardRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		if err := trDecode(e, 1024, &req); err != nil || (req.Mode != "now" && req.Mode != "queue") {
 			return trErr(e, http.StatusBadRequest, "mode: now or queue")
 		}
+		// Moderators release through the shared drip queue; only the coordinator skips it.
+		if req.Mode == "now" && role != trRoleCoordinator && !hasPerm(e, permQueuePublish) {
+			return trErr(e, http.StatusForbidden, "moderators add translations to the publication queue (Add to queue)")
+		}
 		st := row.GetString("state")
 		if st != "awaiting_review" && st != "approved" && st != "publish_failed" {
 			return trErr(e, http.StatusConflict, "the card is "+st)
@@ -453,6 +457,9 @@ func registerTrCardRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		}
 		if req.Mode == "queue" {
 			trLog(app, e, trActCardQueue, pqQueueCol+":"+row.Id, before, modSnapshot(row, "state"), true, "revert: state back to awaiting_review")
+			if role == trRoleModerator {
+				trNotifyCoordinator(app, "Translation card queued: "+row.GetString("title"), "by "+e.Auth.GetString("username"), "/moderator/queue")
+			}
 			return e.JSON(http.StatusOK, map[string]any{"ok": true, "state": "approved"})
 		}
 		gameID, perr := pqPublishRowNow(app, row, "moderator")

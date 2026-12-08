@@ -258,7 +258,7 @@ export function CommentCard({ c, showUnit, onChanged, nested, replies, onShowFix
         {c.resolved && <Chip size="small" color="success" label={t('done', '처리됨')} sx={{ height: 18, fontSize: 10 }} />}
       </Stack>
       {showUnit && c.u && <UnitRef u={c.u} />}
-      {c.kind === 'minor_image'
+      {c.kind === 'minor_image' || c.kind === 'image_text'
         ? <><MinorReportBody text={c.text} />{!c.resolved && <MinorReportActions c={c} onChanged={onChanged} />}</>
         : <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: nested ? 0 : 0.5 }}>{c.text}</Typography>}
       {c.kind === 'image_text' && !c.resolved && c.u && d.canModerate && lab('picFix') && (

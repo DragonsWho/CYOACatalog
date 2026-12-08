@@ -39,6 +39,7 @@ import SearchIcon from '@mui/icons-material/Search';
 
 import { DECK_REFRESH_MS, drawDeck, loadDeck, refreshDeck, saveDeck } from './randomPicks';
 import GameGrid from '../Search/GameGrid';
+import { formFilter, hasForm, hasTagName, impliedTagNames } from '../../utils/gameForms';
 import {
   AuthContext,
   CATALOG_GAME_FIELDS,
@@ -471,7 +472,9 @@ export default function HomePage({
         const isNeg = raw.startsWith('-');
         const name = (isNeg ? raw.slice(1) : raw).trim();
         if (!name) return;
-        const ids = idsByName.get(name.toLowerCase());
+        // implied names too: "Static" also finds the clickable statics
+        const found = impliedTagNames(name).flatMap((n) => idsByName.get(n) ?? []);
+        const ids = found.length ? found : undefined;
         if (!ids) {
           // Unknown tag: an empty result is more honest than silently dropping it.
           if (!isNeg) missing = true;
@@ -488,7 +491,7 @@ export default function HomePage({
       if (byRelease) c.push('release_date != ""');
       const yr = yearRange(year);
       if (yr) c.push(`release_date >= "${yr[0]}" && release_date < "${yr[1]}"`);
-      if (format !== 'all') c.push(`img_or_link = "${format}"`);
+      if (format !== 'all') c.push(formFilter(format, (n) => idsByName.get(n)));
       // Substring match on the raw relation column: no join, no id list. The old list of
       // `id = "..."` ORs broke past ~150 likes (PB rejects the filter with 400 → empty feed).
       // Combining with tag conditions is fine (checked on prod: 776 likes = 16 SFW + 760 NSFW).
@@ -517,9 +520,9 @@ export default function HomePage({
       });
       return list.filter((g) => {
         const names = (g.expand?.tags ?? []).map((t) => t.name.toLowerCase());
-        if (pos.some((p) => !names.includes(p))) return false;
-        if (neg.some((n) => names.includes(n))) return false;
-        if (format !== 'all' && (g as unknown as { img_or_link?: string }).img_or_link !== format) return false;
+        if (pos.some((p) => !hasTagName(names, p))) return false;
+        if (neg.some((n) => hasTagName(names, n))) return false;
+        if (format !== 'all' && !hasForm(g as unknown as { img_or_link?: string }, format)) return false;
         if (cutoffMs && g.created && new Date(g.created).getTime() < cutoffMs) return false;
         if (yr) {
           const rd = (g.release_date || '').slice(0, 10);

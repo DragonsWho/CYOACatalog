@@ -52,6 +52,7 @@ import { analytics } from '../../utils/analytics';
 import { buildAliasIndex, resolveAlias, AliasIndex } from '../../utils/fuzzy';
 import { inlineRatingTagIds, loadTagDictionary, tagMapOf } from '../../utils/tagDictionary';
 import { SEARCH_HOME_EVENT } from '../../utils/searchTagBus';
+import { formFilter, impliedTagNames } from '../../utils/gameForms';
 
 interface SemanticResult { id: string; score: number; }
 interface SemanticApiResponse { results: SemanticResult[]; }
@@ -189,6 +190,11 @@ export default function SearchPage({
   const [similarSourceGame, setSimilarSourceGame] = useState<Game | null>(null);
 
   const [tagMap, setTagMap] = useState<Map<string, Tag>>(new Map());
+  // lowercase tag name → every id with it (the format toggle also matches the Interactivity tags)
+  const idsOfTagName = useCallback((lower: string) => {
+      const ids = Array.from(tagMap.entries()).filter(([, t]) => t.name.toLowerCase() === lower).map(([id]) => id);
+      return ids.length ? ids : undefined;
+  }, [tagMap]);
   const [allTagsList, setAllTagsList] = useState<string[]>([]);
   const [tagAliasIndex, setTagAliasIndex] = useState<AliasIndex>(new Map());
   const [tagsLoaded, setTagsLoaded] = useState(false);
@@ -606,13 +612,17 @@ const extremeTagId = useMemo(() => {
 
             if (blockedTags.length > 0) filterConditions.push(...blockedTags.map(t => `tags !~ "${t.id}"`));
             if (negativeSelectedTagNames.length > 0) {
-                const ids = Array.from(tagMap.entries()).filter(([,t]) => negativeSelectedTagNames.includes(t.name)).map(([id]) => id);
+                const negNames = negativeSelectedTagNames.flatMap(impliedTagNames);
+                const ids = Array.from(tagMap.entries()).filter(([,t]) => negNames.includes(t.name.toLowerCase())).map(([id]) => id);
                 if (ids.length > 0) filterConditions.push(...ids.map(id => `tags !~ "${id}"`));
             }
             if (positiveSelectedTags.length > 0) {
                 // Per name ALL ids: prod has same-name duplicate tags, any of them counts.
-                const groups = positiveSelectedTags.map(name =>
-                    Array.from(tagMap.entries()).filter(([,t]) => t.name === name).map(([id]) => id));
+                // ...and the implied names: "Static" also finds the clickable statics.
+                const groups = positiveSelectedTags.map(name => {
+                    const names = impliedTagNames(name);
+                    return Array.from(tagMap.entries()).filter(([,t]) => t.name === name || names.includes(t.name.toLowerCase())).map(([id]) => id);
+                });
                 if (groups.every(g => g.length > 0)) {
                     filterConditions.push(...groups.map(g => `(${g.map(id => `tags ~ "${id}"`).join(' || ')})`));
                 } else filterConditions.push('(1=0)');
@@ -628,7 +638,7 @@ const extremeTagId = useMemo(() => {
             }
 
             if (formatFilter !== 'all') {
-                filterConditions.push(`img_or_link = "${formatFilter}"`);
+                filterConditions.push(formFilter(formatFilter, idsOfTagName));
             }
 
             // "new" includes bumps: bumped_at = created at creation and moves forward on
@@ -657,7 +667,7 @@ const extremeTagId = useMemo(() => {
             if (fetchGenerationRef.current === generation) setLoading(false);
         }
     },
-    [tagsLoaded, headerSelectedTags, headerSelectedAuthors, localSelectedTags, localSelectedAuthors, debouncedTitleQuery, filterMode, blockedTags, currentTab, topTimeFrame, tagMap, tagAliasIndex, nsfwTagId, extremeTagId, formatFilter, user]
+    [tagsLoaded, headerSelectedTags, headerSelectedAuthors, localSelectedTags, localSelectedAuthors, debouncedTitleQuery, filterMode, blockedTags, currentTab, topTimeFrame, tagMap, idsOfTagName, tagAliasIndex, nsfwTagId, extremeTagId, formatFilter, user]
 );
 
   const fetchRandomGames = async () => {
@@ -678,7 +688,7 @@ const extremeTagId = useMemo(() => {
           if (blockedTags.length > 0) filterConditions.push(...blockedTags.map(t => `tags !~ "${t.id}"`));
 
           if (formatFilter !== 'all') {
-             filterConditions.push(`img_or_link = "${formatFilter}"`);
+             filterConditions.push(formFilter(formatFilter, idsOfTagName));
           }
 
           const baseFilter = filterConditions.join(' && ');

@@ -372,6 +372,9 @@ export const CATALOG_GAME_FIELDS = [
   // Year chip in the "by release date" order (precision: "~2019" / "≤2020"); absent until the
   // backfill fields exist.
   'release_date', 'release_date_precision', 'release_date_source', 'release_date_ref',
+  // img_or_link: the format toggle (static/interactive) filters semantic and random seeds on the
+  // client (HomePage applyClientFilters); without it every game failed the check.
+  'img_or_link',
   'expand.authors.id', 'expand.authors.name',
   'expand.tags.id', 'expand.tags.name',
 ].join(',');

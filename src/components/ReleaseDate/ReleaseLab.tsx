@@ -52,7 +52,7 @@ export default function ReleaseLab({ embedded = false }: { embedded?: boolean })
         batch: 500,
         sort: '-created',
         expand: 'authors,tags',
-        fields: `${CATALOG_GAME_FIELDS},img_or_link`,
+        fields: CATALOG_GAME_FIELDS,
       })
       .then(setGames)
       .catch(() => setGames([]));

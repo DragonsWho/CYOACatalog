@@ -34,7 +34,7 @@ import GroupSheet from './GroupSheet';
 import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, samePrice, upName, upsText, viewCard } from './model';
 import { PageCut } from './PageCanvas';
 import { cursOf, dropTake, dropUp, priceOf, reprice, sameCosts, stateOf, takeCard, takeUp, takenOf, upNext, upTop } from './play';
-import { MkPrefs, mkBefore, mkClose, mkEdit, mkOpen, mkLentFrom, mkResend, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
+import { MkPrefs, SendWait, mkBefore, mkClose, mkEdit, mkFlush, mkLoggedIn, mkOpen, mkLentFrom, mkQueued, mkResend, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
 import { Level, SrvCard, SrvGroup, SrvNote, SrvRow, SrvState, decideEdit, fetchFeed, fetchPages, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
 import { ACCENT, BAD, Btn, DIM, GroupIcon, INFO, Label, OK, RuleIcon, Seg, Tag, Tick, WARN } from './ui';
 import MkSafe from './Safe';
@@ -128,7 +128,9 @@ export default function MarkupRoot({ game, manifest, wide }: { game: string; man
   const mk = useMk();
   const gl = useGameLab();
   const d = useNb2();
+  const { user } = useContext(AuthContext);
   useEffect(() => { mkOpen(game, manifest); return () => mkClose(); }, [game, manifest]);
+  useEffect(() => { if (user?.id) mkLoggedIn(); }, [user?.id]);
   useEffect(() => { const st = stateOf(game); mkSetBuild(takenOf(st), cursOf(st)); }, [d, game]);
   // the build follows the markup: a discount that came with a later card, a fixed price, a regrouped card
   const follow = gl('rePrice');
@@ -346,6 +348,7 @@ function ModeBar({ wide }: { wide: boolean }) {
   const top = useHeadBottom();
   if (mk.ui.mode !== 'markup' || mk.ui.frame || mk.ui.point) return null;
   const mine = mk.ops.length;
+  const waits = mkQueued(mk);
   return (
     <Box data-mk-bar sx={{
       position: 'fixed', top: top + 6, left: '50%', transform: 'translateX(-50%)', zIndex: Z + 4, display: 'flex', alignItems: 'center', gap: 0.6, pl: 1, pr: 0.6, height: 40,
@@ -355,7 +358,10 @@ function ModeBar({ wide }: { wide: boolean }) {
       {wide && <Typography sx={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', pr: 0.5 }}>Fixing cards <Box component="span" sx={{ fontWeight: 400, color: DIM }}>– click a card</Box></Typography>}
       <Btn small icon={<AddIcon />} onClick={() => mkUi({ frame: { page: pageAtLine(), id: null, draw: true }, fix: null, grp: null })}>{wide ? 'New card' : 'Card'}</Btn>
       <Btn small icon={<GroupIcon max={0} />} label="Group cards: pick one of them, up to N…" onClick={() => mkUi({ grp: { id: `g-${mkId()}`, fresh: true, cards: [] }, fix: null, pop: null })}>{wide ? 'New group' : 'Group'}</Btn>
-      <Btn small icon={<HistoryIcon />} onClick={() => mkUi({ panel: 'edits' })}>Edits{mine ? ` ${mine}` : ''}</Btn>
+      <Btn small icon={<HistoryIcon />} label={waits ? `${waits} not sent yet` : undefined} onClick={() => mkUi({ panel: 'edits' })}>
+        Edits{mine ? ` ${mine}` : ''}
+        {waits > 0 && <Box component="span" sx={{ ml: 0.6, px: 0.5, borderRadius: '5px', fontSize: 11, fontWeight: 800, color: '#111', bgcolor: mk.wait && mk.wait.why !== 'limit' ? BAD : WARN }}>{waits}</Box>}
+      </Btn>
       <Btn small icon={<TuneOutlined />} label="Cards look" onClick={() => mkUi({ panel: 'prefs' })} />
       <Btn small kind="primary" onClick={() => mkUi({ mode: 'play', fix: null, grp: null })}>Done</Btn>
     </Box>
@@ -486,9 +492,10 @@ const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now() - at)
 const takesText = (n: number | undefined) => (n == null ? '' : n === 1 ? 'once' : n ? `×${n}` : 'any number');
 
 function StateTag({ it }: { it: FeedItem }) {
+  const wait = useMk().wait;
   if (it.local && !it.op.share) return <Tag>only you</Tag>;
   switch (it.st) {
-    case 'queued': return <Tag>not sent yet</Tag>;
+    case 'queued': return <Tag color={wait && wait.why !== 'limit' ? BAD : WARN}>{wait?.why === 'limit' ? 'waits its turn' : wait?.why === 'offline' ? 'waits · offline' : wait ? 'not sent yet' : 'sending…'}</Tag>;
     case 'refused': return <Tag color={BAD}>not sent</Tag>;
     case 'accepted': return <Tag color={OK}>{it.checked ? 'out' : 'out · unchecked'}</Tag>;
     case 'rejected': return <Tag color={BAD}>turned down</Tag>;
@@ -630,6 +637,52 @@ const fromSrv = (r: SrvRow, local: boolean): FeedItem => ({
   up: r.up, down: r.down, gup: r.gup, gdown: r.gdown, my: r.my ?? 0, sid: r.id, st: r.state, checked: r.checked, notes: r.notes, decidedWhy: r.decidedWhy,
 });
 
+// my edits that wait to go out: how many, why, when they go on by themselves – and that they are safe
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const inMin = (ms: number) => { const m = Math.max(1, Math.ceil((ms - Date.now()) / 60e3)); return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`; };
+
+function waitText(w: SendWait | null, n: number): { head: string; body: string; bad: boolean } {
+  const edits = n === 1 ? '1 edit' : `${n} edits`;
+  const when = w?.until ? ` at ${clock(w.until)} (in ${inMin(w.until)})` : '';
+  switch (w?.why) {
+    case 'limit': return { bad: false, head: `${edits} waiting their turn`,
+      body: `You've reached the site's limit of edits per 10 minutes (it keeps spam bots out). Nothing is lost – the rest go out by themselves${when}.` };
+    case 'offline': return { bad: true, head: `${edits} not sent – no connection`,
+      body: 'They go out by themselves once you are back online.' };
+    case 'auth': return { bad: true, head: `${edits} not sent – your login has expired`,
+      body: 'Log in again and they go out by themselves.' };
+    case 'server': return { bad: true, head: `${edits} not sent – the site failed to save them`,
+      body: `${w.msg ? `The site said: “${w.msg}”. ` : ''}Trying again by itself${when}.` };
+    default: return { bad: false, head: `Sending ${edits}…`, body: '' };
+  }
+}
+
+function SendBanner() {
+  const mk = useMk();
+  const { user } = useContext(AuthContext);
+  const [, tick] = useState(0);
+  const n = mkQueued(mk);
+  useEffect(() => { if (!n) return undefined; const t = window.setInterval(() => tick((x) => x + 1), 30e3); return () => window.clearInterval(t); }, [n]);
+  if (!n) return null;
+  const w = mk.wait;
+  const t = waitText(w, n);
+  const col = t.bad ? BAD : WARN;
+  return (
+    <Box data-mk-wait sx={{ my: 1, px: 1.1, py: 0.9, borderRadius: '8px', border: `1px solid ${col}`, bgcolor: t.bad ? 'rgba(239,83,80,.08)' : 'rgba(255,167,38,.08)' }}>
+      <Typography sx={{ fontSize: 13, fontWeight: 700, color: col }}>{t.head}</Typography>
+      {t.body && <Typography sx={{ fontSize: 12.5, lineHeight: 1.4, mt: 0.3 }}>{t.body}</Typography>}
+      {w && <Typography sx={{ fontSize: 12, lineHeight: 1.4, mt: 0.4, color: DIM }}>
+        They are saved in this browser: closing the page or turning off the computer is fine – open this game again (in this browser) and they go on.
+      </Typography>}
+      {w && <Box sx={{ display: 'flex', gap: 1, mt: 0.8 }}>
+        {w.why === 'auth' && !user
+          ? <ButtonBase component={RouterLink} to="/login" sx={{ height: 28, px: 1.1, borderRadius: '7px', fontSize: 12.5, fontWeight: 700, color: '#90caf9', border: '1px solid rgba(100,181,246,.45)' }}>Log in</ButtonBase>
+          : <Btn small onClick={() => void mkFlush(true)}>{w.why === 'limit' ? 'Try now' : 'Send now'}</Btn>}
+      </Box>}
+    </Box>
+  );
+}
+
 function EditsPanel({ wide }: { wide: boolean }) {
   const mk = useMk();
   const { user } = useContext(AuthContext);
@@ -685,6 +738,7 @@ function EditsPanel({ wide }: { wide: boolean }) {
   return (
     <Panel wide={wide} title="Edits in this game" onClose={() => mkUi({ panel: null })} w={480}
       head={<Seg small value={who} onChange={setWho} options={[['all', `All ${all.length}`], ['mine', `Mine ${mine.length}`]]} />}>
+      <SendBanner />
       {!user && (
         <Box key={nudge} sx={{ display: 'flex', alignItems: 'center', gap: 1, my: 1, px: 1, py: 0.75, borderRadius: '8px', border: `1px solid ${nudge ? INFO : PANEL_BD}`, bgcolor: 'rgba(100,181,246,.07)', animation: nudge ? 'mkNudge .5s' : undefined, '@keyframes mkNudge': { '30%': { transform: 'translateX(-5px)' }, '60%': { transform: 'translateX(5px)' } } }}>
           <Typography sx={{ flex: 1, fontSize: 12.5, lineHeight: 1.35 }}>You are a guest: your votes are shown but do not decide. Log in and they count.</Typography>

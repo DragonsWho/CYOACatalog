@@ -7,7 +7,7 @@ import { BundleManifest, fetchBundleJson } from '../StaticViewer/bundle';
 import { MkCard, MkCtx, MkGroup, MkOp, MkRule, NewOp, Price, Px, applyOps, groupAt, mkCtx, mkId } from './model';
 import { CardStyle, OFF_DEF, OFF_PRESETS, PICK_DEF, PICK_PRESETS, cleanStyle, presetOf } from './looks';
 import { LIM, fitOp } from './fit';
-import { SrvRow, SrvState, Sync, Transient, fetchFeedIds, loadSync, saveSync, sendAction, srvTime, withdrawEdit } from './sync';
+import { SrvRow, SrvState, Sync, Transient, WaitWhy, fetchFeedIds, loadSync, saveSync, sendAction, srvTime, withdrawEdit } from './sync';
 
 export interface MkPrefs {
   frames: 'off' | 'touch' | 'always';     // the cards' outlines
@@ -60,7 +60,11 @@ export interface MkState {
   checked: boolean;               // the game's shared markup is all checked by people (the patch says so)
   look: string;                   // the game's frame colour: shared patch, then my own edits
   gstyle: GameStyle;              // the game's look of picked / unavailable cards: shared patch, then my own edits
+  wait: SendWait | null;          // why my queued edits are not going out right now (null = they are, or none)
 }
+
+// the queue stopped: why, when it tries again by itself (ms; none = on coming back online / logging in)
+export interface SendWait { why: WaitWhy; until?: number; msg: string }
 
 // a vote for someone's waiting edit = "I want it": it applies for me at once, under my own edits, until the
 // vote goes, a moderator turns it down (gone for me too) or it is accepted (then the shared patch has it)
@@ -105,7 +109,7 @@ export const LOOK_DEF = '#ffffff';
 const lookOf = (ops: { op: string; col?: string }[], was: string) => ops.reduce((c, o) => (o.op === 'look' && o.col ? o.col : c), was);
 const NONE = { gstyle: {} as GameStyle, look: LOOK_DEF, ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
 let state: MkState = {
-  sync: {}, lent: {}, checked: false,
+  sync: {}, lent: {}, checked: false, wait: null,
   game: null, manifest: null, ready: false, ...NONE, prefs: loadPrefs(), ui: UI_DEF,
   taken: new Map(), takenSet: new Set(), cur: new Map(),
 };
@@ -237,7 +241,8 @@ export function mkOpen(game: string, manifest: BundleManifest) {
   // accepted ones are in the shared patch this open loads
   const lent = Object.fromEntries(Object.entries(loadLent(game)).filter(([, l]) => !l.acc)) as Lent;
   lsSet(lentKey(game), JSON.stringify(lent));
-  set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), lent, checked: false });
+  stopRetry();
+  set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), lent, checked: false, wait: null });
   loadAuto(manifest).then((a) => {
     if (state.game !== game || state.manifest !== manifest) return;
     auto = a.cards; autoGroups = a.groups; autoLook = a.look ?? ''; autoStyle = a.style ?? {};
@@ -255,7 +260,8 @@ export function mkOpen(game: string, manifest: BundleManifest) {
 }
 export function mkClose() {
   auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
-  set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, lent: {}, checked: false });
+  stopRetry();
+  set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, lent: {}, checked: false, wait: null });
 }
 
 export function mkEdit(...ops: NewOp[]): MkOp[] {
@@ -310,42 +316,76 @@ function setSync(p: Record<string, Sync>) {
   set({ sync });
 }
 
-// send the queued actions, oldest first; stop at the first network trouble (the next edit, reopening the game or
-// coming back online tries again)
+// send the queued actions, oldest first. At the first trouble the queue stops and says why (state.wait); it goes on
+// by itself: after the site's limit when the server says, after a failure with a growing pause, offline when the
+// browser is back. The queue lives in this browser (localStorage): reopening the game later sends the rest too.
 let flushing = false;
-export async function mkFlush() {
+let retryT = 0;
+function stopRetry() { if (retryT) { window.clearTimeout(retryT); retryT = 0; } }
+function retryIn(ms: number) { stopRetry(); retryT = window.setTimeout(() => { retryT = 0; void mkFlush(); }, ms); }
+export async function mkFlush(now = false) {
   if (flushing || !state.game || !state.ready) return;
+  // under the site's limit a new edit only joins the queue: asking again before the time is a wasted refusal
+  if (!now && state.wait?.why === 'limit' && (state.wait.until ?? 0) > Date.now()) return;
   flushing = true;
+  stopRetry();
   const game = state.game;
   try {
     for (;;) {
       if (state.game !== game) return;
       const q = state.ops.filter((o) => o.share && state.sync[o.id]?.st === 'queued');
-      if (!q.length) return;
+      if (!q.length) { if (state.wait) set({ wait: null }); return; }
       const key = q[0].batch ?? q[0].id;
       const action = q.filter((o) => (o.batch ?? o.id) === key);
       try {
         setSync(await sendAction(game, action.map(fitOp))); // ops saved before fitOp existed get fitted too
+        if (state.wait) set({ wait: null });
       } catch (e) {
         if (!(e instanceof Transient)) throw e;
-        // the server answered with an error (not "offline"): a day of such answers, three tries or more – it will
-        // not pass; it is marked not sent with the reason, so the edits after it go on
-        if (e.message !== 'offline') {
-          const now = Date.now();
-          const first = state.sync[action[0].id]?.fail ?? now;
-          const tries = (state.sync[action[0].id]?.tries ?? 0) + 1;
-          const stuck = tries >= 3 && now - first > 24 * 3600e3;
-          setSync(Object.fromEntries(action.map((o) => [o.id, stuck
-            ? { st: 'refused', err: `the site kept failing to save it for a day (${e.message})` } as Sync
-            : { st: 'queued', fail: first, tries } as Sync])));
-          if (stuck) continue;
+        if (state.game !== game) return;
+        const now = Date.now();
+        switch (e.why) {
+          case 'limit': { // not a failure: the edits simply wait their turn
+            const ms = Math.min(Math.max(e.retry, 5), 24 * 3600) * 1000;
+            set({ wait: { why: 'limit', until: now + ms, msg: e.message } });
+            retryIn(ms + 1000);
+            return;
+          }
+          case 'offline':
+            set({ wait: { why: 'offline', until: now + 60e3, msg: e.message } });
+            retryIn(60e3); // 'online' does not always fire (a dropped Wi-Fi with the link still up)
+            return;
+          case 'auth':
+            set({ wait: { why: 'auth', msg: e.message } }); // goes on after logging in (mkLoggedIn)
+            return;
+          default: {
+            // the server failed: three tries over a day – it will not pass; it is marked not sent with the reason,
+            // so the edits after it go on
+            const first = state.sync[action[0].id]?.fail ?? now;
+            const tries = (state.sync[action[0].id]?.tries ?? 0) + 1;
+            const stuck = tries >= 3 && now - first > 24 * 3600e3;
+            setSync(Object.fromEntries(action.map((o) => [o.id, stuck
+              ? { st: 'refused', err: `the site kept failing to save it for a day (${e.message})` } as Sync
+              : { st: 'queued', fail: first, tries } as Sync])));
+            if (stuck) continue;
+            const ms = Math.min(30e3 * 2 ** Math.min(tries - 1, 5), 15 * 60e3);
+            set({ wait: { why: 'server', until: now + ms, msg: e.message } });
+            retryIn(ms);
+            return;
+          }
         }
-        return;
       }
     }
   } finally { flushing = false; }
 }
-if (typeof window !== 'undefined') window.addEventListener('online', () => { void mkFlush(); });
+// how many of my edits wait to go out
+export const mkQueued = (s: MkState) => s.ops.filter((o) => o.share && s.sync[o.id]?.st === 'queued').length;
+// logged in again: the queue that waited for it goes on
+export function mkLoggedIn() { if (state.wait?.why === 'auth') void mkFlush(); }
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { void mkFlush(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.wait && state.wait.why !== 'limit') void mkFlush(); });
+}
 
 // the feed knows the newest state of my edits (a vote let them out, a moderator turned them down)
 export function mkSyncFrom(rows: SrvRow[]) {

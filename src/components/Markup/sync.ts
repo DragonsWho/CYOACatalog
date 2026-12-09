@@ -51,7 +51,12 @@ export function saveSync(game: string, s: Record<string, Sync>) { lsSet(syncKey(
 // PB dates come as "2026-11-14 10:00:00.000Z"
 export const srvTime = (s: string) => Date.parse(s.replace(' ', 'T')) || 0;
 
-export class Transient extends Error {}
+// why the queue waits: offline; the site's limit of edits (retry = seconds the server asked to wait);
+// "log in again"; the site failed (5xx, a timeout)
+export type WaitWhy = 'offline' | 'limit' | 'auth' | 'server';
+export class Transient extends Error {
+  constructor(msg: string, public why: WaitWhy = 'server', public retry = 0) { super(msg); }
+}
 
 // one action (the ops of one mkEdit) → the state of each op. A refusal (bad data, protected, frozen) is final;
 // a network error, 429 or 5xx is Transient: the op stays queued.
@@ -60,9 +65,9 @@ export async function sendAction(game: string, ops: MkOp[]): Promise<Record<stri
   try {
     res = await authedFetch(`${bundleBase(game)}/markup/edits`, { method: 'POST', body: JSON.stringify({ ops, guest: guestKey() }) });
   } catch {
-    throw new Transient('offline');
+    throw new Transient('offline', 'offline');
   }
-  const j = await res.json().catch(() => ({})) as { items?: { id: string; sid: string; state: SrvState }[]; level?: Level; error?: string };
+  const j = await res.json().catch(() => ({})) as { items?: { id: string; sid: string; state: SrvState }[]; level?: Level; error?: string; retry?: number };
   const out: Record<string, Sync> = {};
   if (res.ok) {
     for (const it of j.items ?? []) out[it.id] = { sid: it.sid, st: it.state, checked: it.state === 'accepted' && j.level === 'mod' };
@@ -76,7 +81,12 @@ export async function sendAction(game: string, ops: MkOp[]): Promise<Record<stri
     for (const o of ops) out[o.id] = { st: 'refused', err: why };
     return out;
   }
-  throw new Transient(j.error ?? String(res.status));
+  if (res.status === 429) {
+    const after = Number(res.headers.get('Retry-After'));
+    throw new Transient(j.error ?? 'too many edits for now', 'limit', j.retry || (after > 0 ? after : 60));
+  }
+  if (res.status === 401) throw new Transient(j.error ?? 'log in again', 'auth');
+  throw new Transient(j.error ?? `error ${res.status}`, 'server');
 }
 
 export const isRequest = (op: MkOp) => op.op === 'ask' || op.op === 'mech';

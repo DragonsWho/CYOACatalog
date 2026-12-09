@@ -452,6 +452,14 @@ func TestMarkupRateLimitAndProtect(t *testing.T) {
 	if _, _, err := env.s.create(mkGameKey, g, mkOps(t, mkOp("ask", "0:sword", "text", "one more"))); errCode(err) != 429 {
 		t.Fatalf("guest 30 / 10 min: %v", err)
 	}
+	// the refusal says when the oldest edit leaves the window
+	{
+		_, _, err := env.s.create(mkGameKey, g, mkOps(t, mkOp("ask", "0:sword", "text", "again")))
+		var me *mkErr
+		if !errors.As(err, &me) || me.retry <= 0 || me.retry > 11*time.Minute {
+			t.Fatalf("retry after: %v", err)
+		}
+	}
 	// the same IP with a new key is still limited
 	g2 := guest(2)
 	g2.IP = g.IP
@@ -718,5 +726,30 @@ func TestMarkupBuildsOnOwnProposal(t *testing.T) {
 	}
 	if st, err := env.s.decide(mkGameKey, name[0].SID, mod, true, ""); err != nil || st != "accepted" {
 		t.Fatalf("name after add: %s %v", st, err)
+	}
+}
+
+// a big action (a group of 40 cards) costs 10 against the limit, now and later in the window
+func TestMarkupRateLimitByAction(t *testing.T) {
+	env := newMkEnv(t)
+	u := env.user("Grouper", false)
+	for b := 0; b < 11; b++ {
+		var ops []markupOp
+		for i := 0; i < 40; i++ {
+			ops = append(ops, mkOp("ask", "0:sword", "text", fmt.Sprintf("q%d-%d", b, i), "batch", fmt.Sprintf("b%d", b)))
+		}
+		env.send(u, ops...)
+	}
+	// 440 rows, 110 by cost: one more big action fits, the next does not
+	big := func(b string) []markupOp {
+		var ops []markupOp
+		for i := 0; i < 40; i++ {
+			ops = append(ops, mkOp("ask", "0:sword", "text", b+fmt.Sprint(i), "batch", b))
+		}
+		return ops
+	}
+	env.send(u, big("x1")...)
+	if _, _, err := env.s.create(mkGameKey, u, mkOps(t, big("x2")...)); errCode(err) != 429 {
+		t.Fatalf("120 by cost: %v", err)
 	}
 }

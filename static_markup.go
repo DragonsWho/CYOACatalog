@@ -32,11 +32,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -517,13 +519,16 @@ type mkResult struct {
 }
 
 type mkErr struct {
-	code int
-	msg  string
+	code  int
+	msg   string
+	retry time.Duration // 429: when to try again (Retry-After)
 }
 
 func (e *mkErr) Error() string { return e.msg }
 
-func mkFail(code int, f string, a ...any) *mkErr { return &mkErr{code, fmt.Sprintf(f, a...)} }
+func mkFail(code int, f string, a ...any) *mkErr {
+	return &mkErr{code: code, msg: fmt.Sprintf(f, a...)}
+}
 
 func (s *markupSvc) protectLevel(game string) string {
 	if f := s.flag("protect", game); f != nil {
@@ -538,21 +543,80 @@ func (s *markupSvc) countSince(exp dbx.Expression, coll string, d time.Duration)
 	return int(n)
 }
 
-// rateOK: guests 30 ops / 10 min and 200 / day by key and by IP hash; accounts 120 / 10 min.
-func (s *markupSvc) rateOK(a mkActor, n int) bool {
-	if a.Mod {
-		return true
+// mkCost: what one action costs against the rate limits – its ops, a big one (a group of 40 cards, a page of
+// frames) as 10: by op count it could never fit the guest's 30 / 10 min and would wait in the player's queue
+// forever, holding back every edit after it; counted the same way afterwards, or one group ate the whole window
+const mkActionCost = 10
+
+func mkCost(ops int) int { return min(ops, mkActionCost) }
+
+// costSince: the cost of the actions made since now-d, and when each of them leaves the window (oldest first)
+func (s *markupSvc) costSince(exp dbx.Expression, d time.Duration) (int, []mkSpent) {
+	since, _ := types.ParseDateTime(s.now().Add(-d))
+	var rows []struct {
+		N int    `db:"n"`
+		C string `db:"c"`
 	}
-	if a.User != "" {
-		return s.countSince(a.authorExp(), mkEdits, 10*time.Minute)+n <= markupRate.User10m
+	_ = s.app.DB().Select("COUNT(*) AS n", "MIN(created) AS c").From(mkEdits).
+		Where(exp).AndWhere(dbx.NewExp("created >= {:t}", dbx.Params{"t": since.String()})).
+		GroupBy("batch").OrderBy("c ASC").All(&rows)
+	used, out := 0, make([]mkSpent, 0, len(rows))
+	for _, r := range rows {
+		c := mkCost(r.N)
+		used += c
+		at, _ := types.ParseDateTime(r.C)
+		out = append(out, mkSpent{at.Time().Add(d), c})
 	}
-	for _, exp := range []dbx.Expression{dbx.HashExp{"guest": a.Guest}, dbx.HashExp{"ip_hash": a.IP, "user": ""}} {
-		if s.countSince(exp, mkEdits, 10*time.Minute)+n > markupRate.Guest10m ||
-			s.countSince(exp, mkEdits, 24*time.Hour)+n > markupRate.GuestDay {
-			return false
+	return used, out
+}
+
+type mkSpent struct {
+	free time.Time // leaves the window
+	cost int
+}
+
+// mkWait: how long until a new action of cost n fits under lim (0 = it fits now)
+func (s *markupSvc) mkWait(used int, spent []mkSpent, n, lim int) time.Duration {
+	for _, x := range spent {
+		if used+n <= lim {
+			break
+		}
+		used -= x.cost
+		if used+n <= lim {
+			return max(x.free.Sub(s.now()), time.Second)
 		}
 	}
-	return true
+	if used+n <= lim {
+		return 0
+	}
+	if len(spent) > 0 { // bigger than the whole limit: once the window is empty
+		return max(spent[len(spent)-1].free.Sub(s.now()), time.Second)
+	}
+	return time.Minute
+}
+
+// rateOK: guests 30 / 10 min and 200 / day by key and by IP hash; accounts 120 / 10 min – in action cost.
+// wait: when the action will fit (for Retry-After), 0 if it fits now.
+func (s *markupSvc) rateOK(a mkActor, n int) (bool, time.Duration) {
+	if a.Mod {
+		return true, 0
+	}
+	var wait time.Duration
+	check := func(exp dbx.Expression, d time.Duration, lim int) {
+		used, spent := s.costSince(exp, d)
+		if used+n > lim {
+			wait = max(wait, s.mkWait(used, spent, n, lim), time.Second)
+		}
+	}
+	if a.User != "" {
+		check(a.authorExp(), 10*time.Minute, markupRate.User10m)
+	} else {
+		for _, exp := range []dbx.Expression{dbx.HashExp{"guest": a.Guest}, dbx.HashExp{"ip_hash": a.IP, "user": ""}} {
+			check(exp, 10*time.Minute, markupRate.Guest10m)
+			check(exp, 24*time.Hour, markupRate.GuestDay)
+		}
+	}
+	return wait == 0, wait
 }
 
 // create takes one request. hold: land as a proposal whatever the level (the night agent's rule from a
@@ -568,10 +632,22 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 	case p == "trusted" && lvl != mkMod && lvl != mkTrusted:
 		return nil, lvl, mkFail(http.StatusForbidden, "this game's markup is protected: trusted players only")
 	}
-	// one big action (a group of 40 cards, a page of frames) costs as 10: by op count it could never fit the
-	// guest's 30 / 10 min and would wait in the player's queue forever, holding back every edit after it
-	if !s.rateOK(a, min(len(ops), 10)) {
-		return nil, lvl, mkFail(http.StatusTooManyRequests, "too many edits for now, try again later")
+	// the request's actions (by batch), each at its cost (mkCost)
+	cost, per := 0, map[string]int{}
+	for _, o := range ops {
+		b := o.str("batch")
+		if b == "" {
+			b = "\x00" + o.str("id")
+		}
+		per[b]++
+	}
+	for _, n := range per {
+		cost += mkCost(n)
+	}
+	if ok, wait := s.rateOK(a, cost); !ok {
+		e := mkFail(http.StatusTooManyRequests, "too many edits for now, try again later")
+		e.retry = wait
+		return nil, lvl, e
 	}
 	acc := s.accepted(game)
 	st, err := s.state(game, acc, 0)
@@ -1638,6 +1714,11 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 func mkReply(e *core.RequestEvent, err error) error {
 	var me *mkErr
 	if errors.As(err, &me) {
+		if me.retry > 0 {
+			sec := int(math.Ceil(me.retry.Seconds()))
+			e.Response.Header().Set("Retry-After", strconv.Itoa(sec))
+			return e.JSON(me.code, map[string]any{"error": me.msg, "retry": sec})
+		}
 		return e.JSON(me.code, map[string]string{"error": me.msg})
 	}
 	return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1907,7 +1988,7 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 			}
 		}
 		lim := map[string]int{"per10m": markupRate.User10m}
-		used := s.countSince(a.authorExp(), mkEdits, 10*time.Minute)
+		used, _ := s.costSince(a.authorExp(), 10*time.Minute)
 		if a.User == "" {
 			lim = map[string]int{"per10m": markupRate.Guest10m, "perDay": markupRate.GuestDay}
 		}

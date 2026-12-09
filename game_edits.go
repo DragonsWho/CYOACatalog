@@ -212,6 +212,8 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 			// Inline (newest) version's label/changelog (wiki game-versions-spec).
 			VersionLabel *string `json:"version_label"`
 			VersionNotes *string `json:"version_notes"`
+			// Fresh flag (home pin + green badge for an author's own new release). Moderator-only.
+			OriginalRelease *bool `json:"original_release"`
 		}
 		g.POST("/games/{id}/edit", func(c *core.RequestEvent) error {
 			game, err := app.FindRecordById("games", c.Request.PathValue("id"))
@@ -321,6 +323,16 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 				if !stringSlicesEqualUnordered(old, clean) {
 					changed["authors"] = old
 					game.Set("authors", clean)
+				}
+			}
+
+			if payload.OriginalRelease != nil {
+				if !isModOrSuper(c) {
+					return apis.NewForbiddenError("Field original_release is moderator-only", nil)
+				}
+				if old := game.GetBool("original_release"); old != *payload.OriginalRelease {
+					changed["original_release"] = old
+					game.Set("original_release", *payload.OriginalRelease)
 				}
 			}
 

@@ -14,7 +14,9 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
+  Switch,
   TextField,
   Tooltip,
   Typography,
@@ -31,6 +33,7 @@ import CyoaImageUploader from '../Add/CyoaImageUploader';
 import GameRelationshipEditor from '../GameRelationships/GameRelationshipEditor';
 import GameVariantsEditor from '../GameVariants/GameVariantsEditor';
 
+import { PINNED_ORIGINAL_DAYS } from '../cardGeometry';
 import { BUMP_COOLDOWN_MS } from './bumpCooldown';
 
 export { BUMP_COOLDOWN_MS };
@@ -79,6 +82,8 @@ export function GameEditDialog({ open, onClose, game, isModerator, isOwner, onSa
   const [originalLink, setOriginalLink] = useState(game.original_link || '');
   // iframe_url is a moderator field (it swaps the game content itself), see game_edits.go.
   const [iframeUrl, setIframeUrl] = useState(game.iframe_url || '');
+  // Fresh = games.original_release (home pin + badge for 5 days from created). Moderator-only.
+  const [fresh, setFresh] = useState(!!game.original_release);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [removedPages, setRemovedPages] = useState<Set<string>>(new Set());
   const [newPages, setNewPages] = useState<File[]>([]);
@@ -130,6 +135,7 @@ export function GameEditDialog({ open, onClose, game, isModerator, isOwner, onSa
       if (releaseDate !== (game.release_date || '').slice(0, 10)) payload.release_date = releaseDate;
       if (originalLink !== (game.original_link || '')) payload.original_link = originalLink;
       if (isModerator && iframeUrl !== (game.iframe_url || '')) payload.iframe_url = iframeUrl;
+      if (isModerator && fresh !== !!game.original_release) payload.original_release = fresh;
 
       const formData = new FormData();
       if (imageFile) {
@@ -250,6 +256,19 @@ export function GameEditDialog({ open, onClose, game, isModerator, isOwner, onSa
               size="small"
               helperText="Where the interactive game is actually served from. Moderators only — this swaps the game itself."
             />
+          )}
+
+          {isModerator && (
+            <Box>
+              <FormControlLabel
+                control={<Switch checked={fresh} onChange={(e) => setFresh(e.target.checked)} disabled={submitting} />}
+                label="Fresh"
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                Author's own new release: pinned on the home page with a green "Fresh" badge for{' '}
+                {PINNED_ORIGINAL_DAYS} days after upload. Turn off for mods, reposts and old games. Moderators only.
+              </Typography>
+            </Box>
           )}
 
           <Box>

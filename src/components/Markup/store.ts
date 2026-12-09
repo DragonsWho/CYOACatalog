@@ -403,7 +403,7 @@ export function mkBefore(opId: string): { card?: MkCard; group?: MkGroup } {
   const o = state.ops[i];
   const was = applyOps(auto, autoGroups, state.ops.slice(0, i));
   const card = was.cards.find((c) => c.id === o.card);
-  const gid = o.op === 'sec' || o.op === 'unsec' ? o.g : null;
+  const gid = o.op === 'sec' || o.op === 'unsec' || o.op === 'grule' || o.op === 'gunrule' ? o.g : null;
   return { card, group: gid ? was.groups.find((g) => g.id === gid) : undefined };
 }
 export function mkUi(p: Partial<MkUi>) { set({ ui: { ...state.ui, ...p } }); }

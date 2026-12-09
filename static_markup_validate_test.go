@@ -94,6 +94,15 @@ func TestCheckMarkupBatch(t *testing.T) {
 		{"ups long name", `{` + base + `"card":"0:b","op":"ups","ups":[{"n":"` + strings.Repeat("x", 301) + `","c":[]}]}`, "upgrade's name"},
 		{"ups no card", `{` + base + `"card":"0:zz","op":"ups","ups":[]}`, "is not on the site"},
 		{"ups missing field", `{` + base + `"card":"0:b","op":"ups"}`, "missing field"},
+		{"group rule requires", `{` + base + `"card":"","op":"grule","g":"0:§s1","rule":{"id":"r","k":"requires","t":"Mage only","cards":["0:a"]}}`, ""},
+		{"group rule excludes a group", `{` + base + `"card":"","op":"grule","g":"0:§s1","rule":{"id":"r","k":"excludes","t":"","g":"g0"}}`, ""},
+		{"group rule kind", `{` + base + `"card":"","op":"grule","g":"0:§s1","rule":{"id":"r","k":"force","t":"","cards":["0:a"]}}`, "can't hold a rule of this kind"},
+		{"group rule on itself", `{` + base + `"card":"","op":"grule","g":"0:§s1","rule":{"id":"r","k":"requires","t":"","g":"0:§s1","n":1}}`, "the group itself"},
+		{"group rule no group", `{` + base + `"card":"","op":"grule","g":"g:x","rule":{"id":"r","k":"note","t":"x"}}`, "that group is not on the site"},
+		{"group rule with a card", `{` + base + `"card":"0:a","op":"grule","g":"0:§s1","rule":{"id":"r","k":"note","t":"x"}}`, "no card expected"},
+		{"group rule names a missing card", `{` + base + `"card":"","op":"grule","g":"0:§s1","rule":{"id":"r","k":"requires","t":"","cards":["0:q"]}}`, "names a card"},
+		{"group rule removed", `{` + base + `"card":"","op":"gunrule","g":"0:§s1","rid":"r"}`, ""},
+		{"group rule error names the group", `{` + base + `"card":"","op":"grule","g":"0:§s1","rule":{"id":"r","k":"scale","t":"","n":1}}`, "Group rule: a group can't hold"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

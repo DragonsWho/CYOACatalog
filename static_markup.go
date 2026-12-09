@@ -435,6 +435,8 @@ func mkFieldKey(o markupOp) (fine, coarse string) {
 		return c + "|g|" + o.str("g"), c + ":group"
 	case "rule", "unrule":
 		return c + "|r|" + o.ruleID(), c + ":rules"
+	case "grule", "gunrule":
+		return "§" + o.str("g") + "|r|" + o.ruleID(), "§" + o.str("g") + ":rules"
 	case "sec", "unsec":
 		return "§" + o.str("g"), ""
 	case "look":
@@ -1688,9 +1690,9 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 				st.apply(rowOp(acc[ai]))
 			}
 			switch p.head.str("op") {
-			case "sec", "unsec":
+			case "sec", "unsec", "grule", "gunrule":
 				if x := st.Groups[p.head.str("g")]; x != nil {
-					g := markupOp{"id": x.ID, "page": x.Page, "b": x.B, "gone": x.Gone}
+					g := markupOp{"id": x.ID, "page": x.Page, "b": x.B, "gone": x.Gone, "rules": append([]any{}, x.Rules...)}
 					for k, v := range x.Rule {
 						g[k] = v
 					}

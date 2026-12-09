@@ -12,7 +12,7 @@ import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import CheckIcon from '@mui/icons-material/Check';
 import { useGameLab } from '../GameLab/flags';
-import { CardView, MkCard, MkRule, pickText, priceText, ruleLine, upName, upsText, viewCard } from './model';
+import { CardView, MkCard, MkRule, pickText, priceText, ruleLine, rulesOf, upName, upsText, viewCard } from './model';
 import { dropTake, dropUp, takeCard, takeUp, upNext, upsOwned } from './play';
 import { cardLook, mkUi, useMk } from './store';
 import { CardStyle, styleCss } from './looks';
@@ -165,7 +165,8 @@ export default function CardLayer({ page }: { page: number }) {
         if (markup && gs.length) { cls.push('mk-ing'); (st as Record<string, string>)['--g'] = gs[0].col; }
         if (open && !pointing) cls.push(open.includes(c.id) ? 'mk-open' : 'mk-out');
         if (pointed) cls.push('mk-pointed');
-        const kinds = [...new Set(c.rules.map((r) => r.k))].filter(hasRuleIcon);
+        const all = rulesOf(c, mk.ctx.groups).map((x) => x.r); // its own rules and its groups'
+        const kinds = [...new Set(all.map((r) => r.k))].filter(hasRuleIcon);
         const lims = v.grps.filter((x) => x.max > 0); // its groups with a limit: the badge shows the tightest
         const lim = lims.find((x) => x.over) ?? lims.find((x) => x.full) ?? lims[0] ?? null;
         const badge = !markup && !pointing && rulesLook !== 'off' && (kinds.length > 0 || !!lim);
@@ -197,7 +198,7 @@ export default function CardLayer({ page }: { page: number }) {
               </svg>
             )}
             {badge && (
-              <span className={`mk-badge mk-b-${t ? (lim?.over ? 'clash' : 'ok') : v.state}`} title={[...v.why, ...lims.map((x) => `${x.g.n || 'Group'}: ${pickText(x.g, x.max)}`), ...c.rules.map(line)].join('\n')}>
+              <span className={`mk-badge mk-b-${t ? (lim?.over ? 'clash' : 'ok') : v.state}`} title={[...v.why, ...lims.map((x) => `${x.g.n || 'Group'}: ${pickText(x.g, x.max)}`), ...all.map(line)].join('\n')}>
                 {lim && <><GroupIcon max={lim.max} />{lim.max > 1 && <b>{lim.taken}/{lim.max}</b>}</>}
                 {kinds.map((k) => <RuleIcon key={k} k={k} />)}
               </span>
@@ -243,8 +244,10 @@ export default function CardLayer({ page }: { page: number }) {
           key={g.id} type="button" data-mk-group={g.id} className={`mk-g${at.up ? ' mk-g-up' : ''}${ui.grp?.id === g.id ? ' mk-g-on' : ''}`}
           style={{ left: `${Math.min(60, (at.x / p.w) * 100)}%`, top: `${(at.y / p.h) * 100}%`, maxWidth: `${100 - Math.min(60, (at.x / p.w) * 100)}%`, ['--g' as string]: g.col }}
           onClick={() => mkUi({ grp: { id: g.id, cards: g.cards }, fix: null, pop: null })}
+          title={(g.rules ?? []).length ? `For every card here: ${(g.rules ?? []).map(line).join('; ')}` : undefined}
         >
           <GroupIcon max={g.max} size={14} /><b>{g.n || 'unnamed group'}</b><i>{pickText(g)} · {g.cards.length}</i>
+          {[...new Set((g.rules ?? []).map((r) => r.k))].filter(hasRuleIcon).map((k) => <RuleIcon key={k} k={k} size={13} />)}
         </button>
       ))}
     </div>

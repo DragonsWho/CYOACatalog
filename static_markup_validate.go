@@ -26,11 +26,17 @@ var markupRuleKinds = map[string]bool{
 	"grants": true, "roll": true, "note": true, "limit": true, "free_first": true, "budget": true,
 }
 
+// the rules a group may hold (mirror of GROUP_RULES in Markup/model.ts): what every card of it obeys
+var markupGroupRuleKinds = map[string]bool{"requires": true, "excludes": true, "cost_mod": true, "note": true}
+
 var markupOpFields = map[string][]string{
 	"box": {"b"}, "name": {"n"}, "cost": {"c"}, "takes": {"takes"}, "rule": {"rule"}, "unrule": {"rid"},
 	"ups": {"ups"}, // a card's whole list of upgrades: [{n, c}], [] = none
 	"add": {"b", "n", "c"}, "del": {}, "undel": {}, "group": {"g", "on"},
 	"sec": {"g", "n", "max", "min", "free", "pool", "by", "t"}, "unsec": {"g"}, "ask": {"text"}, "mech": {"text"},
+	// a group's own rule: every card of the group keeps it (cards that join later too); unlike a card's, only
+	// the kinds in markupGroupRuleKinds
+	"grule": {"g", "rule"}, "gunrule": {"g", "rid"},
 	"look": {"col"}, // the game's frame colour for every player (card "")
 	// a card's outline as a polygon: points in % of its frame (0–100), 3–32 of them; [] = a plain rectangle again
 	"shape": {"sh"},
@@ -46,7 +52,7 @@ type markupGame struct {
 	Pages  [][2]float64        // page → [w, h] in px
 	Cards  map[string]bool     // auto + accepted adds
 	Groups map[string]bool     // auto + accepted secs
-	Rules  map[string][]string // card → its rule ids now
+	Rules  map[string][]string // card → its rule ids now; "§"+group → the group's
 	GsOf   map[string][]string // card → its groups now
 	Frozen map[string]string   // "card:field" → why
 	Names  map[string]string   // card / group → its name, for errors people read
@@ -188,6 +194,12 @@ func (g *markupGame) checkMarkupBatch(ops []markupOp) error {
 			last["r"+card] = o
 		case "unrule":
 			delete(set(rules, g.Rules, card), o.str("rid"))
+		case "grule":
+			k := "§" + o.str("g")
+			set(rules, g.Rules, k)[markupOp(asMap(o["rule"])).str("id")] = true
+			last["r"+k] = o
+		case "gunrule":
+			delete(set(rules, g.Rules, "§"+o.str("g")), o.str("rid"))
 		case "group":
 			if on, _ := o["on"].(bool); on {
 				set(gs, g.GsOf, card)[o.str("g")] = true
@@ -199,7 +211,11 @@ func (g *markupGame) checkMarkupBatch(ops []markupOp) error {
 	}
 	for card, r := range rules {
 		if len(r) > markupLim.RulesPerCard && len(r) > len(g.Rules[card]) {
-			return fail(last["r"+card], fmt.Errorf("a card holds up to %d rules; remove one first", markupLim.RulesPerCard))
+			what := "a card"
+			if strings.HasPrefix(card, "§") {
+				what = "a group"
+			}
+			return fail(last["r"+card], fmt.Errorf("%s holds up to %d rules; remove one first", what, markupLim.RulesPerCard))
 		}
 	}
 	for card, x := range gs {
@@ -219,13 +235,14 @@ func (g *markupGame) opWhat(o markupOp) string {
 		"rule": "Rule", "unrule": "Removing a rule", "group": "Group change", "del": "Removing the card",
 		"undel": "Bringing the card back", "add": "New card", "sec": "Group", "unsec": "Removing the group",
 		"ask": "Request", "mech": "Request", "look": "Frame colour", "style": "Card look",
+		"grule": "Group rule", "gunrule": "Removing a group rule",
 	}[o.str("op")]
 	if what == "" {
 		what = "Change"
 	}
 	switch o.str("op") {
-	case "sec", "unsec":
-		if n := strings.TrimSpace(o.str("n")); n != "" {
+	case "sec", "unsec", "grule", "gunrule":
+		if n := strings.TrimSpace(o.str("n")); n != "" && o.str("op") == "sec" {
 			return fmt.Sprintf("%s “%s”", what, n)
 		}
 		if n := g.Names[o.str("g")]; n != "" {
@@ -264,8 +281,23 @@ func markupRefs(o markupOp) (cards, groups []string) {
 	switch op := o.str("op"); op {
 	case "add", "sec", "look", "style", "ask", "mech":
 		return nil, nil
-	case "unsec":
+	case "unsec", "gunrule":
 		return nil, []string{o.str("g")}
+	case "grule":
+		groups = []string{o.str("g")}
+		if r, ok := o["rule"].(map[string]any); ok {
+			if a, ok := r["cards"].([]any); ok {
+				for _, c := range a {
+					if s, _ := c.(string); s != "" {
+						cards = append(cards, s)
+					}
+				}
+			}
+			if s, _ := r["g"].(string); s != "" {
+				groups = append(groups, s)
+			}
+		}
+		return cards, groups
 	case "group":
 		if on, _ := o["on"].(bool); !on {
 			return []string{o.str("card")}, nil
@@ -359,7 +391,7 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 	hasCard := func(id string) bool { return g.Cards[id] || newCards[id] }
 	hasGroup := func(id string) bool { return g.Groups[id] || newGroups[id] }
 	switch op {
-	case "sec", "unsec", "look", "style":
+	case "sec", "unsec", "look", "style", "grule", "gunrule":
 		if card != "" {
 			return fmt.Errorf("a group or game-wide edit can't point at a card (no card expected)")
 		}
@@ -391,7 +423,10 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 			return fmt.Errorf("the place on the page: %w", err)
 		}
 	}
-	field := map[string]string{"box": "box", "shape": "box", "name": "name", "cost": "cost", "takes": "takes", "ups": "ups", "rule": "rules", "unrule": "rules", "group": "group"}[op]
+	if op == "grule" || op == "gunrule" {
+		card = "§" + o.str("g") // a group's rules freeze as a card's do: "§<group>:rules"
+	}
+	field := map[string]string{"grule": "rules", "gunrule": "rules", "box": "box", "shape": "box", "name": "name", "cost": "cost", "takes": "takes", "ups": "ups", "rule": "rules", "unrule": "rules", "group": "group"}[op]
 	if why, ok := g.Frozen[card+":"+field]; ok && field != "" {
 		return fmt.Errorf("this part of the card is frozen until a moderator looks at it (%s)", why)
 	}
@@ -477,6 +512,28 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 		if gid, _ := o["g"].(string); !hasGroup(gid) {
 			return errNoGroup
 		}
+	case "grule", "gunrule":
+		gid, _ := o["g"].(string)
+		if !hasGroup(gid) {
+			return errNoGroup
+		}
+		if op == "gunrule" {
+			if s, ok := o["rid"].(string); !ok || s == "" || len(s) > 64 {
+				return fmt.Errorf("which rule to remove is missing; reload the page and try again")
+			}
+			return nil
+		}
+		r, ok := o["rule"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("the rule came empty; reload the page and try again")
+		}
+		if k, _ := r["k"].(string); markupRuleKinds[k] && !markupGroupRuleKinds[k] {
+			return fmt.Errorf("a group can't hold a rule of this kind (%s) – put it on the cards", k)
+		}
+		if s, _ := r["g"].(string); s == gid && r["k"] != "note" {
+			return fmt.Errorf("a group's rule can't point at the group itself")
+		}
+		return g.checkRule(r, "", hasCard, hasGroup)
 	case "ask", "mech":
 		return mkText(o, "text", 1, markupLim.Words, "the text")
 	case "look":

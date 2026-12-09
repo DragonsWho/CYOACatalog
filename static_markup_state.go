@@ -50,11 +50,12 @@ type mkCard struct {
 }
 
 type mkGroup struct {
-	ID   string    `json:"id"`
-	Page int       `json:"page"`
-	B    []float64 `json:"b"` // nil: made by a player, no heading on the page
-	Rule markupOp  `json:"rule,omitempty"`
-	Gone bool      `json:"gone"`
+	ID    string    `json:"id"`
+	Page  int       `json:"page"`
+	B     []float64 `json:"b"` // nil: made by a player, no heading on the page
+	Rule  markupOp  `json:"rule,omitempty"`
+	Rules []any     `json:"rules,omitempty"` // its own rules (op grule): every card of it obeys them
+	Gone  bool      `json:"gone"`
 }
 
 // markupState: cards and groups in insertion order (Map order on the client).
@@ -225,6 +226,11 @@ func (s *markupState) apply(o markupOp) {
 			g.Gone = true
 		}
 		return
+	case "grule", "gunrule":
+		if g := s.Groups[o.str("g")]; g != nil {
+			g.Rules = applyRule(g.Rules, o)
+		}
+		return
 	case "add":
 		b, _ := o["b"].([]any)
 		c := &mkCard{ID: card, Page: int(page), B: b, N: o.str("n"), C: o["c"], Takes: float64(1)}
@@ -251,23 +257,8 @@ func (s *markupState) apply(o markupOp) {
 		c.Ups, _ = o["ups"].([]any)
 	case "shape":
 		c.Sh, _ = o["sh"].([]any)
-	case "rule":
-		rid := o.ruleID()
-		for i, r := range c.Rules {
-			if m, _ := r.(map[string]any); m != nil && m["id"] == rid {
-				c.Rules[i] = o["rule"]
-				return
-			}
-		}
-		c.Rules = append(c.Rules, o["rule"])
-	case "unrule":
-		out := c.Rules[:0:0]
-		for _, r := range c.Rules {
-			if m, _ := r.(map[string]any); m == nil || m["id"] != o.ruleID() {
-				out = append(out, r)
-			}
-		}
-		c.Rules = out
+	case "rule", "unrule":
+		c.Rules = applyRule(c.Rules, o)
 	case "group":
 		g := o.str("g")
 		out := []string{}
@@ -285,6 +276,28 @@ func (s *markupState) apply(o markupOp) {
 	case "undel":
 		c.Gone = false
 	}
+}
+
+// applyRule: a rule op (rule / grule replaces in place or appends, unrule / gunrule removes) on a list of rules
+func applyRule(rules []any, o markupOp) []any {
+	rid := o.ruleID()
+	if op := o.str("op"); op == "unrule" || op == "gunrule" {
+		out := rules[:0:0]
+		for _, r := range rules {
+			if m, _ := r.(map[string]any); m == nil || m["id"] != rid {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	for i, r := range rules {
+		if m, _ := r.(map[string]any); m != nil && m["id"] == rid {
+			out := append([]any{}, rules...)
+			out[i] = o["rule"]
+			return out
+		}
+	}
+	return append(append([]any{}, rules...), o["rule"])
 }
 
 // card returns a copy of a card with gone groups dropped (as applyOps does at the end).
@@ -327,6 +340,12 @@ func (s *markupState) game(frozen map[string]string) *markupGame {
 	for id, x := range s.Groups {
 		g.Groups[id] = true
 		g.Names[id] = x.Rule.str("n")
+		for _, r := range x.Rules {
+			if m, _ := r.(map[string]any); m != nil {
+				rid, _ := m["id"].(string)
+				g.Rules["§"+id] = append(g.Rules["§"+id], rid)
+			}
+		}
 	}
 	if g.Frozen == nil {
 		g.Frozen = map[string]string{}

@@ -16,7 +16,7 @@ export interface SrvNote { by: string; guest?: boolean; v: number; text: string;
 // the card / group before an edit as the server keeps them (static_markup_state.go mkCard, the feed's wasG):
 // only these fields – the client's derived ones (hints, edited, a group's cards and colour) are not there
 export type SrvCard = Pick<MkCard, 'id' | 'page' | 'b' | 'n' | 'c' | 'takes' | 'rules' | 'gs' | 'gone' | 'sh' | 'ups'>;
-export type SrvGroup = Pick<MkGroup, 'id' | 'page' | 'b' | 'gone'> & GroupRule;
+export type SrvGroup = Pick<MkGroup, 'id' | 'page' | 'b' | 'gone' | 'rules'> & GroupRule;
 // one action of the feed (TZ §8.3); id = the action's first row: vote / decide / withdraw use it
 export interface SrvRow {
   id: string; game: string; op: MkOp; more?: MkOp[] | null; was: SrvCard | null; wasG?: SrvGroup | null;

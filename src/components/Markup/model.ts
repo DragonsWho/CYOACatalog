@@ -73,6 +73,7 @@ export interface MkGroup {
   edited: boolean;
   gone: boolean;          // "not a group": its cards stand alone
   shared?: boolean;       // changed by the shared (accepted) patch
+  rules?: MkRule[];       // its own rules (GROUP_RULES): every card of it obeys them, cards that join later too
 }
 export type GroupRule = Pick<MkGroup, 'n' | 'max' | 'min' | 'free' | 'pool' | 'by' | 't'>;
 
@@ -99,6 +100,8 @@ export type MkOp = OpBase & (
   | { op: 'group'; g: string; on: boolean } // the card joins the group / leaves it
   | ({ op: 'sec'; g: string } & GroupRule) // a group: a new one, or its name and rule
   | { op: 'unsec'; g: string }            // not a group
+  | { op: 'grule'; g: string; rule: MkRule } // the group's own rule: add, or replace the one with this id (card '')
+  | { op: 'gunrule'; g: string; rid: string }
   | { op: 'ask'; text: string }           // in words, for a moderator or an agent to turn into a rule
   | { op: 'mech'; text: string }          // "the game needs a mechanic the list lacks" – goes to the site's author
   | { op: 'look'; col: string }           // the game's frame colour for everyone (#rrggbb, card '')
@@ -132,6 +135,21 @@ export const RULES: RuleDef[] = [
   { k: 'free_first', label: 'First N free', hint: 'words – set on the card’s group', common: false, about: [], old: true },
   { k: 'budget', label: 'Own budget', hint: 'words – set on the card’s group', common: false, about: [], old: true },
 ];
+// what a group may hold (mirror of markupGroupRuleKinds on the server): the rest are about one card
+export const GROUP_RULES = ['requires', 'excludes', 'cost_mod', 'note'];
+
+// a card's rules and its groups' (g: the group a rule comes from); a group's rule about the group itself is skipped
+export interface CardRule { r: MkRule; g?: MkGroup }
+export function rulesOf(card: MkCard, groups: ReadonlyMap<string, MkGroup> | MkGroup[]): CardRule[] {
+  const get = (id: string) => (Array.isArray(groups) ? groups.find((g) => g.id === id) : groups.get(id));
+  const out: CardRule[] = card.rules.map((r) => ({ r }));
+  for (const id of card.gs) {
+    const g = get(id);
+    if (g && !g.gone) for (const r of g.rules ?? []) if (r.g !== g.id) out.push({ r, g });
+  }
+  return out;
+}
+
 export const ruleDef = (k: string): RuleDef => RULES.find((r) => r.k === k) ?? { k, label: k, hint: '', common: false, about: [] };
 
 // one tap instead of typing why
@@ -142,6 +160,7 @@ export const REASONS = {
   takes: ['Says so on the card'],
   ups: ['Says so on the card'],
   rule: ['Says so on the card', 'Says so elsewhere'],
+  grule: ['Says so in the heading', 'Says so in the text', 'Says so elsewhere'],
   group: ['Wrong group'],
   sec: ['Says so in the heading', 'Says so in the text', 'Grouped wrong'],
   del: ['Not a choice', 'Duplicate', 'Just text'],
@@ -185,6 +204,15 @@ export function applyOps(auto: MkCard[], autoGroups: MkGroup[], ops: MkOp[]): { 
       continue;
     }
     if (o.op === 'unsec') { const g = gs.get(o.g); if (g) g.gone = true; continue; }
+    if (o.op === 'grule' || o.op === 'gunrule') {
+      const g = gs.get(o.g);
+      if (!g) continue;
+      const rs = g.rules ?? [];
+      if (o.op === 'gunrule') g.rules = rs.filter((r) => r.id !== o.rid);
+      else g.rules = rs.some((r) => r.id === o.rule.id) ? rs.map((r) => (r.id === o.rule.id ? o.rule : r)) : [...rs, o.rule];
+      g.edited = true;
+      continue;
+    }
     if (o.op === 'add') {
       const g = groupAt(gs.values(), o.page, o.b[1]);
       out.set(o.card, { id: o.card, page: o.page, b: o.b, n: o.n, c: o.c, takes: 1, rules: [], hints: [], gs: g ? [g] : [], from: 'mine', edited: [], gone: false });
@@ -320,7 +348,7 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
     if (JSON.stringify(price) !== was) mods.push(`${modText(mode, n)} ${by}`);
   };
 
-  for (const r of card.rules) {
+  for (const { r } of rulesOf(card, x.groups)) {
     const ids = (r.cards ?? []).filter((i) => i !== card.id && x.byId.has(i) && !x.byId.get(i)!.gone);
     const got = ids.filter(has);
     const grp = r.g ? x.groups.get(r.g) : undefined;
@@ -348,7 +376,7 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
   for (const [id, k] of x.times) {
     const t = k > 0 ? x.byId.get(id) : undefined;
     if (!t || t.id === card.id) continue;
-    if (t.rules.some((r) => r.k === 'excludes' && (r.cards?.includes(card.id) || (!!r.g && card.gs.includes(r.g))))) clash(`${t.n} is not with this`);
+    if (rulesOf(t, x.groups).some(({ r }) => r.k === 'excludes' && (r.cards?.includes(card.id) || (!!r.g && card.gs.includes(r.g))))) clash(`${t.n} is not with this`);
   }
   for (const gv of [...(x.gives.get(card.id) ?? []), ...card.gs.flatMap((g) => x.gives.get(`g:${g}`) ?? [])]) if (gv.by !== card.id) mod(gv.mode, gv.n, gv.unit, name(gv.by));
 
@@ -445,6 +473,8 @@ export function opText(o: MkOp): string {
     case 'group': return o.on ? 'added to a group' : 'out of a group';
     case 'sec': return pickText(o);
     case 'unsec': return 'not a group';
+    case 'grule': return `group rule: ${ruleDef(o.rule.k).label}${o.rule.t ? ` – ${o.rule.t}` : ''}`;
+    case 'gunrule': return 'group rule removed';
     case 'ask': return `in words: ${o.text}`;
     case 'mech': return `new mechanic asked: ${o.text}`;
     case 'look': return `frame colour ${o.col}`;

@@ -35,7 +35,7 @@ export function fitOp<T extends NewOp | MkOp>(o: T): T {
     case 'cost': x.c = fitPrice(x.c); break;
     case 'takes': x.takes = whole(x.takes, LIM.takes); break;
     case 'ups': x.ups = x.ups.slice(0, LIM.ups).map((u) => ({ n: cut(u.n, LIM.name).trim(), c: fitPrice(u.c) })); break;
-    case 'rule': x.rule = fitRule(x.rule); break;
+    case 'rule': case 'grule': x.rule = fitRule(x.rule); break;
     case 'shape': x.sh = x.sh.length > LIM.shapePts ? x.sh.slice(0, LIM.shapePts) : x.sh; break;
     case 'ask': case 'mech': x.text = cut(x.text, LIM.words); break;
     case 'sec': {

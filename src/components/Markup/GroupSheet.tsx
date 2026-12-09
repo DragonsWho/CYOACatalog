@@ -14,9 +14,13 @@ import { nbHost } from '../Notebook/v2/bridge';
 import { FG, PANEL_BD, PANEL_BG, Z } from '../Notebook/v2/look';
 import { useKeyboard } from './FixSheet';
 import { Dim, Foot, PointBar } from './Foot';
-import { GroupRule, NewOp, REASONS, pickText } from './model';
+import { GROUP_RULES, GroupRule, MkRule, NewOp, REASONS, RULES, mkId, pickText } from './model';
+import { RuleAdd, RuleBench, RuleRows } from './RuleBench';
 import { mkEdit, mkUi, mkUndo, useMk } from './store';
 import { Btn, DIM, Fld, GroupIcon, Row, Seg, Tick, WARN } from './ui';
+
+// the kinds a group may hold, as the card's sheet offers them
+const GDEFS = RULES.filter((d) => GROUP_RULES.includes(d.k));
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
@@ -52,6 +56,9 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
   const [share, setShare] = useState(() => lsGet('mk.share') !== '0');
   const [both, setBoth] = useState(false);
   const [pointing, setPointing] = useState(fresh && !cards.length);
+  const [rules, setRules] = useState<MkRule[]>(g?.rules ?? []); // the group's own rules: every card of it obeys them
+  const [bench, setBench] = useState<MkRule | null>(null);       // the one on the bench
+  const [pointRule, setPointRule] = useState(false);            // tapping the cards the rule is about
   // a new group starts by asking for its cards
   useEffect(() => { if (pointing) mkUi({ point: { ids: cards } }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -65,8 +72,10 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
   const had = g?.cards ?? [];
   const added = cards.filter((c) => !had.includes(c));
   const removed = had.filter((c) => !cards.includes(c));
-  const any = gone || (g ? chRule || added.length > 0 || removed.length > 0 : cards.length > 0);
-  const reasons = gone ? ['Not a group'] : [...REASONS.sec];
+  const wasRules = g?.rules ?? [];
+  const chRules = JSON.stringify(rules) !== JSON.stringify(wasRules);
+  const any = gone || (g ? chRule || chRules || added.length > 0 || removed.length > 0 : cards.length > 0);
+  const reasons = gone ? ['Not a group'] : chRules && !chRule && !added.length && !removed.length ? [...REASONS.grule] : [...REASONS.sec];
   const picked = why && reasons.includes(why) ? why : reasons[0];
   const reason = (whyOwn && whyText.trim()) || picked;
   const names = (ids: string[]) => ids.map((i) => mk.byId.get(i)?.n || '?');
@@ -88,6 +97,12 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
         if (!both) for (const x of others(c)) ops.push({ ...base, op: 'group', g: x, on: false, card: c, page: pageOf(c) });
       }
       for (const c of removed) ops.push({ ...base, op: 'group', g: id, on: false, card: c, page: pageOf(c) });
+      // a new group's sec (chRule is always on for it) comes first: its rules come after it in the same action
+      for (const r of rules) {
+        const was = wasRules.find((x) => x.id === r.id);
+        if (!was || JSON.stringify(was) !== JSON.stringify(r)) ops.push({ ...base, op: 'grule', g: id, rule: r, card: '', page });
+      }
+      for (const was of wasRules) if (!rules.some((r) => r.id === was.id)) ops.push({ ...base, op: 'gunrule', g: id, rid: was.id, card: '', page });
     }
     lsSet('mk.share', share ? '1' : '0');
     const made = mkEdit(...ops);
@@ -103,6 +118,19 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
     else if (!g && !cards.length) close();
     else mkUi({ point: null });
   };
+  const endRulePoint = (ok: boolean) => {
+    const ids = mk.ui.point?.ids ?? [];
+    if (ok && bench) setBench({ ...bench, cards: ids });
+    setPointRule(false);
+    mkUi({ point: null });
+  };
+  if (pointRule) {
+    return (
+      <PointBar wide={wide} onCancel={() => endRulePoint(false)} onDone={() => endRulePoint(true)}>
+        Tap the cards this rule is about<Dim> · {mk.ui.point?.ids.length ?? 0} picked</Dim>
+      </PointBar>
+    );
+  }
   if (pointing) {
     return (
       <PointBar wide={wide} onCancel={() => endPoint(false)} onDone={() => endPoint(true)} off={!g && !(mk.ui.point?.ids.length)}>
@@ -184,6 +212,21 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
             <Box component="button" type="button" role="checkbox" aria-checked={both} onClick={() => setBoth(!both)} sx={{ all: 'unset', display: 'flex', alignItems: 'center', gap: 0.75, cursor: 'pointer', fontSize: 12.5 }}>
               <Tick on={both} /> Keep them in the other group too
             </Box>
+          )}
+        </Row>
+
+        <Row label="Rules">
+          <Typography sx={{ fontSize: 12, lineHeight: 1.35, color: 'text.secondary' }}>
+            For every card of this group – cards added to it later too. “Requires Mage” here locks the whole section behind Mage.
+          </Typography>
+          <RuleRows rules={rules} onEdit={setBench} onRemove={(r) => setRules(rules.filter((x) => x.id !== r.id))} />
+          {!bench && <RuleAdd defs={GDEFS} onNew={(k) => setBench({ id: mkId(), k, t: '' })} />}
+          {bench && (
+            <RuleBench key={bench.id} rule={bench} onChange={setBench} onCancel={() => setBench(null)} isNew={!rules.some((x) => x.id === bench.id)}
+              onSave={() => { const r = { ...bench, t: bench.t.trim() }; setRules((rs) => (rs.some((x) => x.id === r.id) ? rs.map((x) => (x.id === r.id ? r : x)) : [...rs, r])); setBench(null); }}
+              onPoint={() => { setPointRule(true); mkUi({ point: { ids: bench.cards ?? [] } }); }}
+              groups={mk.groups.filter((x) => !x.gone && x.id !== id)}
+              hint={`Every card of “${n.trim() || 'this group'}” obeys it.`} />
           )}
         </Row>
 

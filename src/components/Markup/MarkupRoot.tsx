@@ -31,7 +31,7 @@ import FixSheet from './FixSheet';
 import { Floats } from './floats';
 import FrameEditor from './FrameEditor';
 import GroupSheet from './GroupSheet';
-import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, samePrice, upName, upsText, viewCard } from './model';
+import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, rulesOf, samePrice, upName, upsText, viewCard } from './model';
 import { PageCut } from './PageCanvas';
 import { cursOf, dropTake, dropUp, priceOf, reprice, sameCosts, stateOf, takeCard, takeUp, takenOf, upNext, upTop } from './play';
 import { MkPrefs, SendWait, mkBefore, mkClose, mkEdit, mkFlush, mkLoggedIn, mkOpen, mkLentFrom, mkQueued, mkResend, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
@@ -255,6 +255,7 @@ function CardPopover() {
   const topUp = upTop(t);
   const cn = (i: string) => mk.byId.get(i)?.n || '?';
   const gn = (i: string) => mk.ctx.groups.get(i)?.n || 'group';
+  const all = rulesOf(card, mk.ctx.groups); // its own and its groups'
   return (
     <Box ref={el} data-mk-pop sx={{
       position: 'fixed', left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? 'visible' : 'hidden', zIndex: Z + 8, width: 280, maxWidth: 'calc(100vw - 16px)',
@@ -271,7 +272,7 @@ function CardPopover() {
           </Typography>
         )}
       </Box>
-      {(v.why.length > 0 || card.rules.length > 0 || card.hints.length > 0 || v.grps.length > 0) && (
+      {(v.why.length > 0 || all.length > 0 || card.hints.length > 0 || v.grps.length > 0) && (
         <Box sx={{ px: 1.25, py: 0.9, borderTop: `1px solid ${PANEL_BD}`, display: 'flex', flexDirection: 'column', gap: 0.6 }}>
           {v.why.map((w) => <Typography key={w} sx={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.3, color: v.state === 'clash' ? BAD : WARN }}>{w}</Typography>)}
           {v.grps.map((x) => (
@@ -280,9 +281,10 @@ function CardPopover() {
               <Box component="span" sx={{ color: DIM }}> – {pickText(x.g, x.max)}{x.max > 0 ? ` · ${x.taken} of ${x.max} taken` : ''}</Box>
             </Box>
           ))}
-          {card.rules.map((r) => (
-            <Box key={r.id} sx={{ fontSize: 12.5, lineHeight: 1.4 }}>
+          {all.map(({ r, g }) => (
+            <Box key={`${g?.id ?? ''}${r.id}`} sx={{ fontSize: 12.5, lineHeight: 1.4 }}>
               <Box component="span" sx={{ color: DIM }}><RuleIcon k={r.k} size={14} /></Box> <b>{ruleLine(r, cn, gn)}</b>{r.t && ruleLine(r, cn, gn).indexOf(r.t) < 0 ? <Box component="span" sx={{ color: DIM }}> – {r.t}</Box> : null}
+              {g && <Box component="span" sx={{ color: DIM }}> · for all of <Box component="span" sx={{ color: g.col }}>{g.n || 'its group'}</Box></Box>}
               {(r.cards ?? []).length > 0 && (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.4 }}>
                   {(r.cards ?? []).map((id) => (
@@ -518,7 +520,7 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const m = mk.manifest!;
   const game = mk.game!;
   const card = mk.byId.get(op.card);
-  const isG = op.op === 'sec' || op.op === 'unsec';
+  const isG = op.op === 'sec' || op.op === 'unsec' || op.op === 'grule' || op.op === 'gunrule';
   // the group as this page has it; else as the server had it before the edit (no list of cards there)
   const live = isG ? mk.groups.find((g) => g.id === op.g) : undefined;
   const grp = live ?? (isG ? it.wasG : undefined);
@@ -528,17 +530,30 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const box = op.op === 'box' || op.op === 'add' ? op.b : isG ? grp?.b ?? lead?.b : (card ?? was)?.b;
   const boxPage = isG && !grp?.b && lead ? lead.page : op.page;
   const old = op.op === 'box' ? was?.b : null;
-  const kind = op.op === 'name' ? 'Name' : op.op === 'cost' ? 'Price' : op.op === 'takes' ? 'Takes' : op.op === 'ups' ? 'Upgrades' : op.op === 'group' ? 'Group' : null;
+  const kind = op.op === 'name' ? 'Name' : op.op === 'cost' ? 'Price' : op.op === 'takes' ? 'Takes' : op.op === 'ups' ? 'Upgrades' : op.op === 'group' ? 'Group'
+    : op.op === 'grule' || op.op === 'gunrule' ? 'Rule for every card' : null;
+  const rcn = (id: string) => mk.byId.get(id)?.n || '?';
+  const rgn = (id: string) => mk.groups.find((g) => g.id === id)?.n || 'group';
+  // a group's rules: this line's own, and the ones saved with the group in the same action
+  const gruleText = (o: MkOp) => {
+    if (o.op === 'grule') return ruleLine(o.rule, rcn, rgn);
+    if (o.op !== 'gunrule') return '';
+    const r = (it.wasG?.rules ?? []).find((x) => x.id === o.rid);
+    return `removed${r ? ` “${ruleLine(r, rcn, rgn)}”` : ' a rule'}`;
+  };
+  const withRules = moved.filter((o) => o.op === 'grule' || o.op === 'gunrule').map(gruleText);
   // joined / left: every group operation of the action (several cards into one group, or one card's groups)
   const gops = op.op === 'group' ? (moved.length ? [op, ...moved] : [op]).filter((o) => o.op === 'group') : [];
   const gcards = new Set(gops.map((o) => o.card)).size;
   const gtext = [...new Set(gops.map((o) => (o.op === 'group' ? `${o.on ? 'in' : 'out of'} ${gname(o.g)}` : '')))].join(', ');
   const renamed = op.op === 'sec' && !!it.wasG && it.wasG.n !== op.n && pickText(it.wasG) === pickText(op);
-  const wasText = op.op === 'sec' ? (!it.wasG ? null : renamed ? `“${it.wasG.n}”` : pickText(it.wasG))
+  const wasRule = op.op === 'grule' ? it.wasG?.rules?.find((r) => r.id === op.rule.id) : undefined;
+  const wasText = op.op === 'grule' ? (wasRule ? ruleLine(wasRule, rcn, rgn) : null) : op.op === 'sec' ? (!it.wasG ? null : renamed ? `“${it.wasG.n}”` : pickText(it.wasG))
     : !was ? null : op.op === 'name' ? `“${was.n}”` : op.op === 'cost' ? priceText(was.c) : op.op === 'takes' ? takesText(was.takes) : op.op === 'ups' ? upsText(was.ups) : null;
   const cardsText = moved.length ? ` · ${moved.filter((o) => o.op === 'group' && o.on).length} in${moved.some((o) => o.op === 'group' && !o.on) ? `, ${moved.filter((o) => o.op === 'group' && !o.on).length} out` : ''}` : '';
   const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups) : op.op === 'group' ? gtext
-    : op.op === 'sec' ? `${renamed ? `“${op.n}”` : `${it.wasG ? '' : 'new group, '}${pickText(op)}`}${cardsText}` : opText(op);
+    : op.op === 'sec' ? `${renamed ? `“${op.n}”` : `${it.wasG ? '' : 'new group, '}${pickText(op)}`}${cardsText}${withRules.length ? ` · rules: ${withRules.join(', ')}` : ''}`
+      : op.op === 'grule' || op.op === 'gunrule' ? [gruleText(op), ...withRules].join(', ') : opText(op);
   const title = op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
   const show = () => { mkUi({ panel: null }); showCard(isG ? lead?.id ?? '' : op.card); };
   const ref = op.ref;

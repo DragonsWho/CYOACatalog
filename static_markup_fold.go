@@ -10,7 +10,7 @@ type markupOp map[string]any
 func (o markupOp) str(k string) string { s, _ := o[k].(string); return s }
 
 func (o markupOp) ruleID() string {
-	if o.str("op") == "unrule" {
+	if op := o.str("op"); op == "unrule" || op == "gunrule" {
 		return o.str("rid")
 	}
 	r, _ := o["rule"].(map[string]any)
@@ -69,8 +69,11 @@ func foldMarkupOps(ops []markupOp) []markupOp {
 			field[card+"|shape"] = i
 		case "group":
 			field[card+"|g|"+o.str("g")] = i
-		case "rule", "unrule":
+		case "rule", "unrule", "grule", "gunrule":
 			k := card + "|" + o.ruleID()
+			if op == "grule" || op == "gunrule" {
+				k = "§" + o.str("g") + "|" + o.ruleID()
+			}
 			if rules[k] == nil {
 				rules[k] = &hist{}
 				ruleKeys = append(ruleKeys, k)
@@ -95,7 +98,7 @@ func foldMarkupOps(ops []markupOp) []markupOp {
 		idx := rules[k].idx
 		lastUn := -1
 		for j, i := range idx {
-			if ops[i].str("op") == "unrule" {
+			if op := ops[i].str("op"); op == "unrule" || op == "gunrule" {
 				lastUn = j
 			}
 		}

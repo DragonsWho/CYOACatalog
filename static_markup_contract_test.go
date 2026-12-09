@@ -94,3 +94,24 @@ func fmtList(a []string) string {
 	}
 	return s
 }
+
+func TestMarkupContractGroupRuleKinds(t *testing.T) {
+	src := readClient(t, "model.ts")
+	m := regexp.MustCompile(`export const GROUP_RULES = \[(.*?)\];`).FindStringSubmatch(src)
+	if m == nil {
+		t.Fatal("GROUP_RULES not found in model.ts")
+	}
+	var client []string
+	for _, k := range regexp.MustCompile(`'(\w+)'`).FindAllStringSubmatch(m[1], -1) {
+		client = append(client, k[1])
+	}
+	var server []string
+	for k := range markupGroupRuleKinds {
+		server = append(server, k)
+	}
+	sort.Strings(client)
+	sort.Strings(server)
+	if len(client) == 0 || fmtList(client) != fmtList(server) {
+		t.Fatalf("group rule kinds: client %v, server %v", client, server)
+	}
+}

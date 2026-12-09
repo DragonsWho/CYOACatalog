@@ -11,21 +11,19 @@ import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import CropFreeOutlined from '@mui/icons-material/CropFreeOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
-import EditOutlined from '@mui/icons-material/EditOutlined';
-import ExpandMore from '@mui/icons-material/ExpandMore';
 import RateReviewOutlined from '@mui/icons-material/RateReviewOutlined';
 import RestoreOutlined from '@mui/icons-material/RestoreOutlined';
-import TouchAppOutlined from '@mui/icons-material/TouchAppOutlined';
 import { AuthContext } from '../../pocketbase/pocketbase';
 import { useGameLab } from '../GameLab/flags';
 import { nbHost } from '../Notebook/v2/bridge';
 import { FG, PANEL_BD, PANEL_BG, ROW_BG, Z } from '../Notebook/v2/look';
 import { PageText, fetchBundleJson } from '../StaticViewer/bundle';
 import { Dim, Foot, PointBar } from './Foot';
-import { About, CostMode, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleDef, ruleLine, ruleLinked, samePrice, upName } from './model';
+import { GROUP_RULES, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleLine, rulesOf, samePrice, upName } from './model';
+import { RuleAdd, RuleBench, RuleRows, dot, useRuleNames, useUnits } from './RuleBench';
 import { PageCut } from './PageCanvas';
 import { mkEdit, mkUi, mkUndo, useMk } from './store';
-import { Btn, Chip, DIM, Fld, GroupIcon, Row, RuleIcon, Seg, Strip, WARN } from './ui';
+import { Btn, Chip, Fld, GroupIcon, Row, Seg, Strip } from './ui';
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
@@ -87,17 +85,10 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   const [ref, setRef] = useState<MkRef | undefined>();
   const [share, setShare] = useState(() => lsGet('mk.share') !== '0');
   const [gsel, setGsel] = useState<string[]>(card.gs); // its groups: usually one, but it is a tag – a card may wear several
-  const [rule, setRuleState] = useState<MkRule | null>(null);
-  const [ruleN, setRuleN] = useState('');
-  const [about, setAboutState] = useState<About | null>(null); // what the rule on the bench points at
-  const setRule = (r: MkRule | null) => {
-    if (r?.id !== rule?.id) {
-      setRuleN(r?.n == null ? '' : String(r.n));
-      setAboutState(!r ? null : r.g ? 'group' : r.cards?.length ? 'cards' : r.k === 'requires' && r.n != null ? 'points' : ruleDef(r.k).about[0] ?? null);
-    }
-    setRuleState(r);
-  };
-  const [more, setMore] = useState(false);
+  const [rule, setRule] = useState<MkRule | null>(null); // the rule on the bench
+  // rules made here for a whole group of the card (op grule): every card of it obeys them; scope = the bench's ('' = this card)
+  const [gnew, setGnew] = useState<{ g: string; rule: MkRule }[]>([]);
+  const [scope, setScope] = useState('');
   const [words, setWords] = useState<null | 'ask' | 'mech'>(null);
   const [wordsText, setWordsText] = useState('');
   const [pointFor, setPointFor] = useState<null | 'rule' | 'ref'>(null);
@@ -112,11 +103,8 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     fetchBundleJson<PageText>(m.key, f).then((t) => !off && setText(t)).catch(() => {});
     return () => { off = true; };
   }, [chips, m, card.page]);
-  const units = useMemo(() => {
-    const cnt = new Map<string, number>();
-    for (const c of mk.cards) for (const [, u] of c.c) if (u) cnt.set(u.toLowerCase(), (cnt.get(u.toLowerCase()) ?? 0) + 1);
-    return [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map((x) => x[0]);
-  }, [mk.cards]);
+  const units = useUnits();
+  const { cn, gn } = useRuleNames();
   const lines = useMemo(() => {
     if (!text) return [];
     const [x0, y0, x1, y1] = card.b;
@@ -148,7 +136,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     cost: !samePrice(price, card.c),
     takes: takes !== card.takes,
     group: gsel.length !== card.gs.length || gsel.some((g) => !card.gs.includes(g)),
-    rules: JSON.stringify(rules) !== JSON.stringify(card.rules),
+    rules: JSON.stringify(rules) !== JSON.stringify(card.rules) || gnew.length > 0,
     ups: upsOn && JSON.stringify(upsNow) !== JSON.stringify(card.ups ?? []),
   };
   const any = Object.values(ch).some(Boolean);
@@ -183,6 +171,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
       if (!was || JSON.stringify(was) !== JSON.stringify(r)) ops.push({ ...base, op: 'rule', rule: r });
     }
     for (const was of card.rules) if (!rules.some((r) => r.id === was.id)) ops.push({ ...base, op: 'unrule', rid: was.id });
+    for (const x of gnew) ops.push({ ...base, op: 'grule', g: x.g, rule: x.rule, card: '', page: mk.groups.find((g) => g.id === x.g)?.page ?? card.page });
     lsSet('mk.share', share ? '1' : '0');
     const made = mkEdit(...ops);
     close();
@@ -215,36 +204,25 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     );
   }
 
-  const names = (ids?: string[]) => (ids ?? []).map((i) => mk.byId.get(i)?.n ?? '?');
   const saveRule = () => {
     if (!rule) return;
     const r = { ...rule, t: rule.t.trim() };
-    setRules((rs) => (rs.some((x) => x.id === r.id) ? rs.map((x) => (x.id === r.id ? r : x)) : [...rs, r]));
+    // to the card or to one of its groups: out of the other list (a rule may be moved between them)
+    const up = <T,>(xs: T[], id: (x: T) => string, make: T) => (xs.some((x) => id(x) === r.id) ? xs.map((x) => (id(x) === r.id ? make : x)) : [...xs, make]);
+    if (scope) { setGnew((xs) => up(xs.filter((x) => x.g === scope || x.rule.id !== r.id), (x) => x.rule.id, { g: scope, rule: r })); setRules((rs) => rs.filter((x) => x.id !== r.id)); }
+    else { setRules((rs) => up(rs, (x) => x.id, r)); setGnew((xs) => xs.filter((x) => x.rule.id !== r.id)); }
     setRule(null);
   };
-  const def = rule ? ruleDef(rule.k) : null;
-  const cn = (i: string) => mk.byId.get(i)?.n || '?';
-  const gn = (i: string) => mk.groups.find((g) => g.id === i)?.n || 'group';
   const live = mk.groups.filter((g) => !g.gone);
   const near = [...live.filter((g) => g.page === card.page), ...live.filter((g) => g.page !== card.page)]; // this page's groups first
   const curGs = live.filter((g) => gsel.includes(g.id));
   const toggleG = (id: string) => setGsel(gsel.includes(id) ? gsel.filter((x) => x !== id) : [...gsel, id]);
-  const dot = (col: string) => <Box sx={{ width: 9, height: 9, borderRadius: 99, bgcolor: col, flexShrink: 0 }} />;
-  // the rule points at one thing: cards, a group, or an amount of points
-  const setAbout = (a: About) => {
-    if (!rule) return;
-    setAboutState(a);
-    setRuleN('');
-    setRule({ ...rule, cards: undefined, need: undefined, g: undefined, ...(rule.k === 'requires' ? { n: undefined, unit: undefined, most: undefined } : {}) });
-  };
-  const setNum = (v: string) => { if (rule) { setRuleN(v); setRule({ ...rule, n: v.trim() === '' || !Number.isFinite(num(v)) ? undefined : num(v) }); } };
-  const cost = def?.num === 'cost';
-  const mode: CostMode = rule?.mode ?? 'add';
-  const newRule = (k: string) => { setRule({ id: mkId(), k, t: '' }); setMore(false); setWords(null); };
+  const newRule = (k: string) => { setRule({ id: mkId(), k, t: '' }); setScope(''); setWords(null); };
   const setRow = (i: number, p: Partial<PRow>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const setUp = (i: number, p: Partial<URow>) => setUps(ups.map((x, j) => (j === i ? { ...x, ...p } : x)));
   // "Price grows" by a minus is how players faked an upgrade: next takes cheaper, then free without end (cardUps)
   const scaleDown = upsOn && rule?.k === 'scale' && (rule.n ?? 0) < 0;
+  const groupRules = rulesOf({ ...card, rules: [] }, mk.groups);
   const refName = ref ? (ref.card ? mk.byId.get(ref.card)?.n : null) || `page ${ref.page + 1}` : null;
   const takeOpts: [number, string][] = [[1, 'once'], [2, '×2'], [3, '×3'], [5, '×5'], [0, 'any']];
   if (!takeOpts.some(([v]) => v === takes)) takeOpts.splice(4, 0, [takes, `×${takes}`]);
@@ -332,78 +310,32 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
         </Row>
 
         <Row label="Rules">
-          {rules.map((r) => (
-            <Box key={r.id} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', pl: 1, pr: 0.25, py: 0.4, borderRadius: '7px', bgcolor: ROW_BG }}>
-              <Box sx={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 1.3 }}>
-                <Box component="span" sx={{ color: DIM }}><RuleIcon k={r.k} /></Box> <b>{ruleLine(r, cn, gn)}</b>
-                {r.t && ruleLinked(r) && <Typography noWrap sx={{ fontSize: 11.5, color: 'text.secondary' }}>“{r.t}”</Typography>}
-                {!ruleLinked(r) && ruleDef(r.k).about.length > 0 && <Typography sx={{ fontSize: 11.5, color: WARN }}>nothing linked – a hint only</Typography>}
-              </Box>
-              <Btn kind="ghost" small icon={<EditOutlined />} label="Edit this rule" onClick={() => { setRule(r); setWords(null); }} />
-              <Btn kind="ghost" small icon={<CloseIcon />} label="Remove this rule" onClick={() => setRules(rules.filter((x) => x.id !== r.id))} />
+          <RuleRows rules={rules} onEdit={(r) => { setRule(r); setScope(''); setWords(null); }} onRemove={(r) => setRules(rules.filter((x) => x.id !== r.id))} />
+          {gnew.length > 0 && curGs.filter((g) => gnew.some((x) => x.g === g.id)).map((g) => (
+            <Box key={g.id} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+              <Typography sx={{ fontSize: 11.5, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>{dot(g.col)} for every card of “{g.n || 'unnamed'}”</Typography>
+              <RuleRows rules={gnew.filter((x) => x.g === g.id).map((x) => x.rule)} onEdit={(r) => { setRule(r); setScope(g.id); setWords(null); }} onRemove={(r) => setGnew(gnew.filter((x) => x.rule.id !== r.id))} />
             </Box>
           ))}
+          {groupRules.length > 0 && (
+            <Typography sx={{ fontSize: 12, lineHeight: 1.35, color: 'text.secondary' }}>
+              From its group: {groupRules.map(({ r, g }) => `${ruleLine(r, cn, gn)} (${g!.n || 'group'})`).join(' · ')}
+            </Typography>
+          )}
           {!rule && !words && (
-            <Strip>
-              {RULES.filter((d) => d.common).map((d) => <Btn key={d.k} small icon={<AddIcon />} onClick={() => newRule(d.k)}>{d.label}</Btn>)}
-              <Btn small on={more} icon={<ExpandMore sx={{ transform: more ? 'rotate(180deg)' : undefined }} />} onClick={() => setMore(!more)}>More</Btn>
-              <Btn small icon={<RateReviewOutlined />} label="Describe it in words – a moderator or a helper sets the rule up" onClick={() => { setWords('ask'); setMore(false); }}>In words</Btn>
-            </Strip>
+            <RuleAdd defs={RULES} onNew={newRule}
+              extra={<Btn small icon={<RateReviewOutlined />} label="Describe it in words – a moderator or a helper sets the rule up" onClick={() => setWords('ask')}>In words</Btn>}
+              more={<Btn small kind="info" onClick={() => setWords('mech')}>The game needs another kind…</Btn>} />
           )}
-          {more && !rule && !words && (
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6 }}>
-              {RULES.filter((d) => !d.common && !d.old).map((d) => <Btn key={d.k} small onClick={() => newRule(d.k)}>{d.label}</Btn>)}
-              <Btn small kind="info" onClick={() => { setWords('mech'); setMore(false); }}>The game needs another kind…</Btn>
-            </Box>
-          )}
-          {rule && def && (
-            <Box sx={{ p: 1, borderRadius: '8px', border: `1px solid ${PANEL_BD}`, bgcolor: ROW_BG, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-              <Typography sx={{ fontSize: 13, lineHeight: 1.3 }}><RuleIcon k={rule.k} /> <b>{def.label}</b> <Box component="span" sx={{ color: DIM }}>– {def.hint}</Box></Typography>
-              <Fld value={rule.t} onChange={(t) => setRule({ ...rule, t })} placeholder="The game’s words: “Requires Fire Magic”" label="The game’s words" />
-              {def.about.length > 1 && about && (
-                <Seg small grow value={about} onChange={setAbout} options={def.about.map((a): [About, string] => [a, a === 'cards' ? 'Cards' : a === 'group' ? 'A group' : 'Points'])} />
-              )}
-              {about === 'cards' && (
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6, alignItems: 'center' }}>
-                  {names(rule.cards).map((x, i) => <Chip key={i} on icon={<CloseIcon />} onClick={() => setRule({ ...rule, cards: rule.cards!.filter((_, j) => j !== i) })}>{x}</Chip>)}
-                  <Btn small kind="info" icon={<TouchAppOutlined />} onClick={() => startPoint('rule')}>{rule.cards?.length ? 'Change the cards' : 'Tap the cards on the page'}</Btn>
-                </Box>
-              )}
-              {about === 'cards' && def.need && (rule.cards?.length ?? 0) > 1 && (
-                <Seg small grow value={rule.need ?? 1} onChange={(v) => setRule({ ...rule, need: v === 1 ? undefined : v })} options={[[1, 'one of them'], [2, 'two'], [3, 'three'], [0, 'all']]} />
-              )}
-              {about === 'group' && (
-                <Strip max={132}>{near.map((g) => <Chip key={g.id} on={rule.g === g.id} icon={dot(g.col)} onClick={() => setRule({ ...rule, g: g.id })}>{g.n || 'unnamed'}</Chip>)}</Strip>
-              )}
-              {rule.k === 'requires' && about === 'group' && (
-                <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
-                  <Typography sx={{ fontSize: 13, color: DIM }}>at least</Typography>
-                  <Fld value={ruleN} onChange={setNum} placeholder="1" w={54} numeric label="How many from the group" />
-                  <Typography sx={{ fontSize: 13, color: DIM }}>taken from it</Typography>
-                </Box>
-              )}
-              {rule.k === 'requires' && about === 'points' && (
-                <Box sx={{ display: 'flex', gap: 0.6, alignItems: 'center' }}>
-                  {/* "at most": a stat that must stay low ("if your Attractiveness is below 2.5") */}
-                  <Seg small value={rule.most ? 'most' : 'least'} onChange={(v) => setRule({ ...rule, most: v === 'most' ? true : undefined })} options={[['least', 'at least'], ['most', 'at most']]} />
-                  <Fld value={ruleN} onChange={setNum} placeholder="5" w={56} numeric label="How many points" />
-                  <Fld value={rule.unit ?? ''} onChange={(u) => setRule({ ...rule, unit: u.trim() || null })} placeholder={units[0] ?? 'points'} label="Unit" />
-                </Box>
-              )}
-              {cost && (
-                <Box sx={{ display: 'flex', gap: 0.6, alignItems: 'center' }}>
-                  {rule.k !== 'scale' && <Seg small value={mode} onChange={(m) => setRule({ ...rule, mode: m === 'add' ? undefined : m })} options={[['add', '+ −'], ['mul', '×'], ['set', '=']]} />}
-                  <Fld value={ruleN} onChange={setNum} placeholder={mode === 'mul' ? '0.5 = half' : mode === 'set' ? 'new price' : rule.k === 'scale' ? '+1 each' : '−2 = cheaper'} w={112} label="Number" />
-                  <Fld value={rule.unit ?? ''} onChange={(u) => setRule({ ...rule, unit: u.trim() || null })} placeholder={units[0] ?? 'points'} label="Unit" />
-                </Box>
-              )}
-              {def.num === 'count' && <Fld value={ruleN} onChange={setNum} placeholder="+1 = one more pick" label="Number" />}
-              {scaleDown && <Typography sx={{ fontSize: 12, color: WARN, lineHeight: 1.35 }}>Each next take cheaper? To pay extra for a better version, add an upgrade under “Levels” instead.</Typography>}
-              <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end' }}>
-                <Btn small onClick={() => setRule(null)}>Cancel</Btn>
-                <Btn small kind="primary" off={scaleDown} onClick={() => { if (!scaleDown) saveRule(); }}>{rules.some((x) => x.id === rule.id) ? 'Update the rule' : 'Add the rule'}</Btn>
-              </Box>
-            </Box>
+          {rule && (
+            <RuleBench key={rule.id} rule={rule} onChange={setRule} onCancel={() => setRule(null)} onSave={saveRule} isNew={!rules.some((x) => x.id === rule.id)}
+              onPoint={() => startPoint('rule')} groups={near}
+              scope={curGs.length && GROUP_RULES.includes(rule.k) ? {
+                value: scope, onChange: setScope,
+                options: [['', 'This card'], ...curGs.slice(0, 2).map((g): [string, string] => [g.id, `All of “${(g.n || 'group').slice(0, 18)}”`])],
+              } : undefined}
+              hint={scope ? `Every card of “${mk.groups.find((g) => g.id === scope)?.n || 'the group'}” obeys it – cards added later too.` : undefined}
+              warn={scaleDown ? 'Each next take cheaper? To pay extra for a better version, add an upgrade under “Levels” instead.' : undefined} />
           )}
           {words && (
             <Box sx={{ p: 1, borderRadius: '8px', border: `1px solid ${PANEL_BD}`, bgcolor: ROW_BG, display: 'flex', flexDirection: 'column', gap: 0.75 }}>

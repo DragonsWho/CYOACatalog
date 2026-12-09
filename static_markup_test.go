@@ -753,3 +753,47 @@ func TestMarkupRateLimitByAction(t *testing.T) {
 		t.Fatalf("120 by cost: %v", err)
 	}
 }
+
+// a group's own rule: made with the group in one action, in the patch after it, in the feed as the group's,
+// replaced and removed by id like a card's rule
+func TestMarkupGroupRules(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	gid := "0:§spells"
+	rule := func(id, k, text string) map[string]any { return map[string]any{"id": id, "k": k, "t": text, "cards": []any{"0:bow"}} }
+	res := env.send(mod,
+		mkOp("sec", "", "g", gid, "n", "Spells", "max", 0, "min", 0, "free", 0, "pool", nil, "by", "takes", "t", "", "batch", "b1"),
+		mkOp("group", "0:shield", "g", gid, "on", true, "batch", "b1"),
+		mkOp("grule", "", "g", gid, "rule", rule("r1", "requires", "Mage only"), "batch", "b1"),
+	)
+	if len(res) != 3 || res[2].State != "accepted" {
+		t.Fatalf("%+v", res)
+	}
+	ops := env.patchOps()
+	if len(ops) != 3 || ops[2]["op"] != "grule" {
+		t.Fatalf("patch: %v", ops)
+	}
+	// the server's own picture of the game has it (input checks, the feed's "before")
+	env.send(mod, mkOp("grule", "", "g", gid, "rule", rule("r1", "requires", "Mage or Druid")))
+	rows, _ := env.s.feed(mkGameKey, mkFeedQ{}, mkActor{})
+	if len(rows) != 2 || rows[0].Op.str("op") != "grule" || rows[0].WasG == nil {
+		t.Fatalf("feed: %+v", rows[0])
+	}
+	if rs, _ := rows[0].WasG["rules"].([]any); len(rs) != 1 || rs[0].(map[string]any)["t"] != "Mage only" {
+		t.Fatalf("was: %v", rows[0].WasG)
+	}
+	ops = env.patchOps()
+	if n := len(ops); n != 3 || ops[2]["rule"].(map[string]any)["t"] != "Mage or Druid" {
+		t.Fatalf("replaced in place: %v", ops)
+	}
+	// a card-only kind is refused for a group
+	if _, _, err := env.s.create(mkGameKey, mod, mkOps(t, mkOp("grule", "", "g", gid, "rule", rule("r2", "force", "")))); errCode(err) != 400 {
+		t.Fatalf("force on a group: %v", err)
+	}
+	env.send(mod, mkOp("gunrule", "", "g", gid, "rid", "r1"))
+	for _, o := range env.patchOps() {
+		if o["op"] == "grule" {
+			t.Fatalf("removed rule still in the patch: %v", env.patchOps())
+		}
+	}
+}

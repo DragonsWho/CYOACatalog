@@ -335,6 +335,51 @@
    "op": "ups",
    "page": 0,
    "ups": []
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:b"
+    ],
+    "id": "gr1",
+    "k": "requires",
+    "need": 1,
+    "t": "Mage or Druid"
+   }
+  },
+  {
+   "card": "",
+   "g": "g:new",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "g": "0:§s1",
+    "id": "gr3",
+    "k": "excludes",
+    "t": ""
+   }
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "gunrule",
+   "page": 0,
+   "rid": "gr2"
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "id": "gr2",
+    "k": "note",
+    "t": "back"
+   }
   }
  ],
  "ops": [
@@ -762,6 +807,76 @@
    "share": true,
    "ups": [],
    "why": "w"
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:b"
+    ],
+    "id": "gr1",
+    "k": "requires",
+    "t": "Mage only"
+   }
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "id": "gr2",
+    "k": "note",
+    "t": "x"
+   }
+  },
+  {
+   "card": "",
+   "g": "g:new",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "g": "0:§s1",
+    "id": "gr3",
+    "k": "excludes",
+    "t": ""
+   }
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "cards": [
+     "0:b"
+    ],
+    "id": "gr1",
+    "k": "requires",
+    "need": 1,
+    "t": "Mage or Druid"
+   }
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "gunrule",
+   "page": 0,
+   "rid": "gr2"
+  },
+  {
+   "card": "",
+   "g": "0:§s1",
+   "op": "grule",
+   "page": 0,
+   "rule": {
+    "id": "gr2",
+    "k": "note",
+    "t": "back"
+   }
   }
  ]
 }

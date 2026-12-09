@@ -31,7 +31,7 @@ export interface MkUi {
   pop: { id: string; x: number; y: number; ask?: boolean } | null; // a card's popover; ask = "Take?" first
   fix: string | null;                                              // the card on the "Fix this card" sheet
   frame: { page: number; id: string | null; draw?: boolean } | null; // the frame editor
-  panel: 'prefs' | 'edits' | null;
+  panel: 'prefs' | 'edits' | 'units' | null;
   grp: { id: string; fresh?: boolean; cards: string[] } | null;    // the group on its sheet, with the cards as the sheet has them now
   point: { ids: string[]; one?: boolean } | null;                  // the sheet asks to tap cards on the page (one = a single card)
   flash: { id: string; n: number } | null;                         // a card to blink (a rule's link)
@@ -264,13 +264,24 @@ export function mkClose() {
   set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, lent: {}, checked: false, wait: null });
 }
 
+// well under the server's request limit (mkMaxBody, 256 KiB): text may grow when escaped
+const MAX_ACTION_BYTES = 160_000;
+
 export function mkEdit(...ops: NewOp[]): MkOp[] {
   if (!state.game || !ops.length) return [];
   const at = Date.now();
-  // one action = one line in the list of edits; past the server's batch size it goes as several
-  const batches = ops.length > 1 ? Array.from({ length: Math.ceil(ops.length / LIM.batchOps) }, () => mkId()) : [];
-  // fitted to the server's limits here, once for every sheet: an edit it refuses is lost for everyone else
-  const made = ops.map((o, i) => { const batch = batches[Math.floor(i / LIM.batchOps)]; return { ...(batch ? { batch } : {}), ...fitOp(o), id: mkId(), at } as MkOp; });
+  // one action = one line in the list of edits; past the server's batch size (ops, or the request's bytes: a
+  // currency renamed on hundreds of cards with long rule texts) it goes as several.
+  // Fitted to the server's limits here, once for every sheet: an edit it refuses is lost for everyone else.
+  const fitted = ops.map((o) => ({ ...fitOp(o), id: mkId(), at } as MkOp));
+  let batch = fitted.length > 1 ? mkId() : '';
+  let n = 0, bytes = 0;
+  const made = fitted.map((o) => {
+    const size = JSON.stringify(o).length + 40; // the batch id and the request's own wrapping
+    if (batch && (n >= LIM.batchOps || bytes + size > MAX_ACTION_BYTES)) { batch = mkId(); n = 0; bytes = 0; }
+    n++; bytes += size;
+    return batch ? { ...o, batch } : o;
+  });
   const all = [...state.ops, ...made];
   lsSet(opsKey(state.game), JSON.stringify(all));
   set(rebuild(all));
@@ -377,6 +388,27 @@ export async function mkFlush(now = false) {
       }
     }
   } finally { flushing = false; }
+}
+// does the site have this card / group: the base (auto + the shared patch), or made by my own edit that went out or
+// waits in the queue (it goes before anything that builds on it). Not: my private ones, others' borrowed ones.
+const LOST: (SrvState | undefined)[] = ['refused', 'rejected', 'withdrawn', 'reverted'];
+function madeByMe(make: (o: MkOp) => boolean): boolean {
+  return state.ops.some((o) => make(o) && o.share && !LOST.includes(state.sync[o.id]?.st));
+}
+export function mkKnown() {
+  const base = new Set(auto.map((c) => c.id));
+  const baseG = new Set(autoGroups.map((g) => g.id));
+  return {
+    card: (id: string) => base.has(id) || madeByMe((o) => o.op === 'add' && o.card === id),
+    group: (id: string) => baseG.has(id) || madeByMe((o) => o.op === 'sec' && o.g === id),
+  };
+}
+// can a group's rule go to the site: its group and every card and group it names are there (made: a group made in
+// the same action)
+export function mkRuleSendable(owner: string, r: MkRule, made?: string): boolean {
+  const k = mkKnown();
+  const grp = (g: string) => g === made || k.group(g);
+  return grp(owner) && (r.cards ?? []).every(k.card) && (!r.g || grp(r.g));
 }
 // how many of my edits wait to go out
 export const mkQueued = (s: MkState) => s.ops.filter((o) => o.share && s.sync[o.id]?.st === 'queued').length;

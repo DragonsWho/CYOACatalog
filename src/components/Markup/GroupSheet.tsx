@@ -16,7 +16,8 @@ import { useKeyboard } from './FixSheet';
 import { Dim, Foot, PointBar } from './Foot';
 import { GROUP_RULES, GroupRule, MkRule, NewOp, REASONS, RULES, mkId, pickText } from './model';
 import { RuleAdd, RuleBench, RuleRows } from './RuleBench';
-import { mkEdit, mkUi, mkUndo, useMk } from './store';
+import UnitSwap from './UnitSwap';
+import { mkEdit, mkRuleSendable, mkUi, mkUndo, useMk } from './store';
 import { Btn, DIM, Fld, GroupIcon, Row, Seg, Tick, WARN } from './ui';
 
 // the kinds a group may hold, as the card's sheet offers them
@@ -59,6 +60,7 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
   const [rules, setRules] = useState<MkRule[]>(g?.rules ?? []); // the group's own rules: every card of it obeys them
   const [bench, setBench] = useState<MkRule | null>(null);       // the one on the bench
   const [pointRule, setPointRule] = useState(false);            // tapping the cards the rule is about
+  const [swap, setSwap] = useState(false);                      // renaming a currency on its cards
   // a new group starts by asking for its cards
   useEffect(() => { if (pointing) mkUi({ point: { ids: cards } }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -100,7 +102,8 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
       // a new group's sec (chRule is always on for it) comes first: its rules come after it in the same action
       for (const r of rules) {
         const was = wasRules.find((x) => x.id === r.id);
-        if (!was || JSON.stringify(was) !== JSON.stringify(r)) ops.push({ ...base, op: 'grule', g: id, rule: r, card: '', page });
+        // naming my private card it would be refused – and the whole action with it: such a rule stays mine
+        if (!was || JSON.stringify(was) !== JSON.stringify(r)) ops.push({ ...base, share: share && mkRuleSendable(id, r, chRule ? id : undefined), op: 'grule', g: id, rule: r, card: '', page });
       }
       for (const was of wasRules) if (!rules.some((r) => r.id === was.id)) ops.push({ ...base, op: 'gunrule', g: id, rid: was.id, card: '', page });
     }
@@ -229,6 +232,17 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
               hint={`Every card of “${n.trim() || 'this group'}” obeys it.`} />
           )}
         </Row>
+
+        {g && g.cards.length > 0 && (
+          <Row label="Currency">
+            {swap
+              ? <UnitSwap cards={g.cards.flatMap((c) => mk.byId.get(c) ?? [])} where="in this group" />
+              : <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
+                  <Typography sx={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.3, color: 'text.secondary' }}>Its cards read with the wrong points? Rename them on all of them at once.</Typography>
+                  <Btn small onClick={() => setSwap(true)}>Change…</Btn>
+                </Box>}
+          </Row>
+        )}
 
         {g && (
           <Row label="">

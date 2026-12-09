@@ -22,7 +22,7 @@ import { Dim, Foot, PointBar } from './Foot';
 import { GROUP_RULES, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleLine, rulesOf, samePrice, upName } from './model';
 import { RuleAdd, RuleBench, RuleRows, dot, useRuleNames, useUnits } from './RuleBench';
 import { PageCut } from './PageCanvas';
-import { mkEdit, mkUi, mkUndo, useMk } from './store';
+import { mkEdit, mkRuleSendable, mkUi, mkUndo, useMk } from './store';
 import { Btn, Chip, Fld, GroupIcon, Row, Seg, Strip } from './ui';
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -171,7 +171,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
       if (!was || JSON.stringify(was) !== JSON.stringify(r)) ops.push({ ...base, op: 'rule', rule: r });
     }
     for (const was of card.rules) if (!rules.some((r) => r.id === was.id)) ops.push({ ...base, op: 'unrule', rid: was.id });
-    for (const x of gnew) ops.push({ ...base, op: 'grule', g: x.g, rule: x.rule, card: '', page: mk.groups.find((g) => g.id === x.g)?.page ?? card.page });
+    for (const x of gnew) ops.push({ ...base, share: share && mkRuleSendable(x.g, x.rule), op: 'grule', g: x.g, rule: x.rule, card: '', page: mk.groups.find((g) => g.id === x.g)?.page ?? card.page });
     lsSet('mk.share', share ? '1' : '0');
     const made = mkEdit(...ops);
     close();
@@ -311,7 +311,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
 
         <Row label="Rules">
           <RuleRows rules={rules} onEdit={(r) => { setRule(r); setScope(''); setWords(null); }} onRemove={(r) => setRules(rules.filter((x) => x.id !== r.id))} />
-          {gnew.length > 0 && curGs.filter((g) => gnew.some((x) => x.g === g.id)).map((g) => (
+          {gnew.length > 0 && live.filter((g) => gnew.some((x) => x.g === g.id)).map((g) => (
             <Box key={g.id} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
               <Typography sx={{ fontSize: 11.5, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>{dot(g.col)} for every card of “{g.n || 'unnamed'}”</Typography>
               <RuleRows rules={gnew.filter((x) => x.g === g.id).map((x) => x.rule)} onEdit={(r) => { setRule(r); setScope(g.id); setWords(null); }} onRemove={(r) => setGnew(gnew.filter((x) => x.rule.id !== r.id))} />
@@ -329,13 +329,14 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
           )}
           {rule && (
             <RuleBench key={rule.id} rule={rule} onChange={setRule} onCancel={() => setRule(null)} onSave={saveRule} isNew={!rules.some((x) => x.id === rule.id)}
-              onPoint={() => startPoint('rule')} groups={near}
+              onPoint={() => startPoint('rule')} groups={scope ? near.filter((g) => g.id !== scope) : near}
               scope={curGs.length && GROUP_RULES.includes(rule.k) ? {
                 value: scope, onChange: setScope,
                 options: [['', 'This card'], ...curGs.slice(0, 2).map((g): [string, string] => [g.id, `All of “${(g.n || 'group').slice(0, 18)}”`])],
               } : undefined}
               hint={scope ? `Every card of “${mk.groups.find((g) => g.id === scope)?.n || 'the group'}” obeys it – cards added later too.` : undefined}
-              warn={scaleDown ? 'Each next take cheaper? To pay extra for a better version, add an upgrade under “Levels” instead.' : undefined} />
+              warn={scaleDown ? 'Each next take cheaper? To pay extra for a better version, add an upgrade under “Levels” instead.'
+                : scope && rule.g === scope ? 'A rule for the whole group can’t point at the group itself – pick another group or cards.' : undefined} />
           )}
           {words && (
             <Box sx={{ p: 1, borderRadius: '8px', border: `1px solid ${PANEL_BD}`, bgcolor: ROW_BG, display: 'flex', flexDirection: 'column', gap: 0.75 }}>

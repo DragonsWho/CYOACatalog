@@ -414,6 +414,58 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
   return { state, why, hard, price: price.filter((p) => p[0] !== 0), mods, grps };
 }
 
+// ---------------------------------------------------------------- one currency renamed on many cards
+
+// the currencies these cards use: key (lower case, '' = no unit) → as the game writes it, on how many cards
+export function unitsOf(cards: MkCard[]): { key: string; label: string; n: number }[] {
+  const m = new Map<string, { key: string; label: string; n: number }>();
+  for (const c of cards) {
+    if (c.gone) continue;
+    const seen = new Set<string>();
+    for (const [, u] of [...c.c, ...(c.ups ?? []).flatMap((x) => x.c)]) {
+      const k = unitKey(u);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const e = m.get(k) ?? { key: k, label: (u ?? '').trim(), n: 0 };
+      e.n++;
+      m.set(k, e);
+    }
+  }
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+
+// the edits that rename currency `from` (a key of unitsOf) to `to` on these cards: prices, upgrades, and rules that
+// count it ("Requires 5 CP", "−1 CP with …"). Parts are renamed, never added up: the card keeps its own lines. A
+// case-only fix ("cp" → "CP") is a change too; a card already written so gets none.
+// known: the site has this card / group (the base, or my own shared edits) – an edit of anything else (my private
+// card, a borrowed one) stays mine: sent, the server would refuse the whole action with it.
+export function swapUnit(cards: MkCard[], from: string, to: string, base: { why: string; share: boolean },
+  known: { card: (id: string) => boolean; group: (id: string) => boolean } = { card: () => true, group: () => true }): NewOp[] {
+  const hit = (u: string | null | undefined) => unitKey(u) === from;
+  const unit = to.trim() || null;
+  const re = (c: Price[]): Price[] => c.map(([d, u]) => [d, hit(u) ? unit : u]);
+  const moved = (c: Price[]) => c.some((p) => hit(p[1]) && (p[1] ?? null) !== unit);
+  const ops: NewOp[] = [];
+  for (const c of cards) {
+    if (c.gone) continue;
+    const at = { ...base, card: c.id, page: c.page, share: base.share && known.card(c.id) };
+    if (moved(c.c)) ops.push({ ...at, op: 'cost', c: re(c.c) });
+    if (c.ups?.some((x) => moved(x.c))) ops.push({ ...at, op: 'ups', ups: c.ups.map((x) => ({ n: x.n, c: re(x.c) })) });
+    // a rule without a unit means the main points, not "no unit": only a named one is renamed
+    if (from) {
+      for (const r of c.rules) {
+        if (r.unit == null || !hit(r.unit) || r.unit === unit) continue;
+        const ok = (r.cards ?? []).every(known.card) && (!r.g || known.group(r.g));
+        ops.push({ ...at, share: at.share && ok, op: 'rule', rule: { ...r, unit } });
+      }
+    }
+  }
+  return ops;
+}
+
+// an action of such a rename (several cards, prices / upgrades / rules only): one line in the lists of edits
+export const isSwap = (ops: Pick<MkOp, 'op' | 'card'>[]): boolean => new Set(ops.map((o) => o.card)).size > 1 && ops.every((o) => o.op === 'cost' || o.op === 'ups' || o.op === 'rule');
+
 // ---------------------------------------------------------------- words
 
 export const priceText = (c: Price[]): string => (c.length ? c.map(([d, u]) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}${u ? ` ${u}` : ''}`).join(' ') : 'free');

@@ -10,6 +10,7 @@ import AddIcon from '@mui/icons-material/Add';
 import ChatBubbleOutline from '@mui/icons-material/ChatBubbleOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import EditOutlined from '@mui/icons-material/EditOutlined';
+import CurrencyExchange from '@mui/icons-material/CurrencyExchange';
 import HistoryIcon from '@mui/icons-material/History';
 import NorthEast from '@mui/icons-material/NorthEast';
 import PlaceOutlined from '@mui/icons-material/PlaceOutlined';
@@ -31,13 +32,14 @@ import FixSheet from './FixSheet';
 import { Floats } from './floats';
 import FrameEditor from './FrameEditor';
 import GroupSheet from './GroupSheet';
-import { MkCard, MkOp, Price, mkId, opText, pickText, priceText, ruleLine, rulesOf, samePrice, upName, upsText, viewCard } from './model';
+import { MkCard, MkOp, Price, isSwap, mkId, opText, pickText, priceText, ruleLine, rulesOf, samePrice, upName, upsText, viewCard } from './model';
 import { PageCut } from './PageCanvas';
 import { cursOf, dropTake, dropUp, priceOf, reprice, sameCosts, stateOf, takeCard, takeUp, takenOf, upNext, upTop } from './play';
 import { MkPrefs, SendWait, mkBefore, mkClose, mkEdit, mkFlush, mkLoggedIn, mkOpen, mkLentFrom, mkQueued, mkResend, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
 import { Level, SrvCard, SrvGroup, SrvNote, SrvRow, SrvState, decideEdit, fetchFeed, fetchPages, myLevel, srvTime, voteEdit, withdrawEdit } from './sync';
 import { ACCENT, BAD, Btn, DIM, GroupIcon, INFO, Label, OK, RuleIcon, Seg, Tag, Tick, WARN } from './ui';
 import MkSafe from './Safe';
+import UnitSwap from './UnitSwap';
 
 // a plain value goes before each color-mix(): browsers without it (Safari < 16.2) keep the plain one
 const CSS = `
@@ -196,6 +198,7 @@ export default function MarkupRoot({ game, manifest, wide }: { game: string; man
       <FrameEditor wide={wide} />
       {mk.ui.panel === 'prefs' && <PrefsPanel wide={wide} />}
       {mk.ui.panel === 'edits' && <EditsPanel wide={wide} />}
+      {mk.ui.panel === 'units' && <UnitsPanel wide={wide} />}
       <BuildFixPrompt game={game} />
     </>
   );
@@ -364,6 +367,7 @@ function ModeBar({ wide }: { wide: boolean }) {
         Edits{mine ? ` ${mine}` : ''}
         {waits > 0 && <Box component="span" sx={{ ml: 0.6, px: 0.5, borderRadius: '5px', fontSize: 11, fontWeight: 800, color: '#111', bgcolor: mk.wait && mk.wait.why !== 'limit' ? BAD : WARN }}>{waits}</Box>}
       </Btn>
+      <Btn small icon={<CurrencyExchange />} label="Currencies: rename one on many cards" onClick={() => mkUi({ panel: 'units', fix: null, grp: null })} />
       <Btn small icon={<TuneOutlined />} label="Cards look" onClick={() => mkUi({ panel: 'prefs' })} />
       <Btn small kind="primary" onClick={() => mkUi({ mode: 'play', fix: null, grp: null })}>Done</Btn>
     </Box>
@@ -480,6 +484,27 @@ function PrefsPanel({ wide }: { wide: boolean }) {
   );
 }
 
+// ---------------------------------------------------------------- currencies
+
+// one currency renamed on many cards: in the whole game or on the page being read
+function UnitsPanel({ wide }: { wide: boolean }) {
+  const mk = useMk();
+  const [page] = useState(pageAtLine);
+  const [scope, setScope] = useState<'all' | 'page'>('all');
+  const cards = useMemo(() => (scope === 'all' ? mk.cards : mk.byPage[page] ?? []), [scope, mk.cards, mk.byPage, page]);
+  return (
+    <Panel wide={wide} title="Currencies" onClose={() => mkUi({ panel: null })} w={420}
+      head={<Seg small value={scope} onChange={setScope} options={[['all', 'Whole game'], ['page', `Page ${page + 1}`]]} />}>
+      <Box sx={{ py: 1 }}>
+        <UnitSwap key={scope} cards={cards} where={scope === 'all' ? 'in this game' : 'on this page'} />
+      </Box>
+      <Label sx={{ py: 1, textTransform: 'none', letterSpacing: 0, fontWeight: 500, fontSize: 11.5 }}>
+        For one section only: open its group (the chip at its heading) – it has the same tool for its cards.
+      </Label>
+    </Panel>
+  );
+}
+
 // ---------------------------------------------------------------- the list of edits
 
 // one action in the list (a group made of five cards is one line: `more` holds the rest). Counts come from the
@@ -521,6 +546,7 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const game = mk.game!;
   const card = mk.byId.get(op.card);
   const isG = op.op === 'sec' || op.op === 'unsec' || op.op === 'grule' || op.op === 'gunrule';
+  const swap = isSwap([op, ...(it.more ?? [])]); // a currency renamed on many cards: the reason says which
   // the group as this page has it; else as the server had it before the edit (no list of cards there)
   const live = isG ? mk.groups.find((g) => g.id === op.g) : undefined;
   const grp = live ?? (isG ? it.wasG : undefined);
@@ -530,7 +556,8 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const box = op.op === 'box' || op.op === 'add' ? op.b : isG ? grp?.b ?? lead?.b : (card ?? was)?.b;
   const boxPage = isG && !grp?.b && lead ? lead.page : op.page;
   const old = op.op === 'box' ? was?.b : null;
-  const kind = op.op === 'name' ? 'Name' : op.op === 'cost' ? 'Price' : op.op === 'takes' ? 'Takes' : op.op === 'ups' ? 'Upgrades' : op.op === 'group' ? 'Group'
+  const swapCards = swap ? new Set([op, ...(it.more ?? [])].map((o) => o.card)).size : 0;
+  const kind = swap ? 'Currency' : op.op === 'name' ? 'Name' : op.op === 'cost' ? 'Price' : op.op === 'takes' ? 'Takes' : op.op === 'ups' ? 'Upgrades' : op.op === 'group' ? 'Group'
     : op.op === 'grule' || op.op === 'gunrule' ? 'Rule for every card' : null;
   const rcn = (id: string) => mk.byId.get(id)?.n || '?';
   const rgn = (id: string) => mk.groups.find((g) => g.id === id)?.n || 'group';
@@ -548,13 +575,13 @@ function EditRow({ it, guest, level, onGuestVote, onChanged }: { it: FeedItem; g
   const gtext = [...new Set(gops.map((o) => (o.op === 'group' ? `${o.on ? 'in' : 'out of'} ${gname(o.g)}` : '')))].join(', ');
   const renamed = op.op === 'sec' && !!it.wasG && it.wasG.n !== op.n && pickText(it.wasG) === pickText(op);
   const wasRule = op.op === 'grule' ? it.wasG?.rules?.find((r) => r.id === op.rule.id) : undefined;
-  const wasText = op.op === 'grule' ? (wasRule ? ruleLine(wasRule, rcn, rgn) : null) : op.op === 'sec' ? (!it.wasG ? null : renamed ? `“${it.wasG.n}”` : pickText(it.wasG))
+  const wasText = swap ? null : op.op === 'grule' ? (wasRule ? ruleLine(wasRule, rcn, rgn) : null) : op.op === 'sec' ? (!it.wasG ? null : renamed ? `“${it.wasG.n}”` : pickText(it.wasG))
     : !was ? null : op.op === 'name' ? `“${was.n}”` : op.op === 'cost' ? priceText(was.c) : op.op === 'takes' ? takesText(was.takes) : op.op === 'ups' ? upsText(was.ups) : null;
   const cardsText = moved.length ? ` · ${moved.filter((o) => o.op === 'group' && o.on).length} in${moved.some((o) => o.op === 'group' && !o.on) ? `, ${moved.filter((o) => o.op === 'group' && !o.on).length} out` : ''}` : '';
-  const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups) : op.op === 'group' ? gtext
+  const nowText = swap ? `prices on ${swapCards} cards` : op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups) : op.op === 'group' ? gtext
     : op.op === 'sec' ? `${renamed ? `“${op.n}”` : `${it.wasG ? '' : 'new group, '}${pickText(op)}`}${cardsText}${withRules.length ? ` · rules: ${withRules.join(', ')}` : ''}`
       : op.op === 'grule' || op.op === 'gunrule' ? [gruleText(op), ...withRules].join(', ') : opText(op);
-  const title = op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
+  const title = swap ? `${swapCards} cards` : op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (grp?.n ? `Group “${grp.n}”` : 'Group') : op.op === 'group' && gcards > 1 ? `${gcards} cards` : (was ?? card)?.n || 'New card';
   const show = () => { mkUi({ panel: null }); showCard(isG ? lead?.id ?? '' : op.card); };
   const ref = op.ref;
   // counts without my stored vote, plus the one on screen (accounts and guests are counted apart)
@@ -725,9 +752,15 @@ function EditsPanel({ wide }: { wide: boolean }) {
   const mine = useMemo<FeedItem[]>(() => {
     const out: FeedItem[] = [];
     const folds = new Map<string, FeedItem>();
+    // a currency renamed on many cards: the whole action is one line, its ops follow its first
+    const byBatch = new Map<string, MkOp[]>();
+    for (const o of mk.ops) if (o.batch) byBatch.set(o.batch, [...(byBatch.get(o.batch) ?? []), o]);
+    const swaps = new Set([...byBatch].filter(([, l]) => isSwap(l)).map(([b]) => b));
     for (const op of [...mk.ops].reverse()) {
-      const key = op.batch && (op.op === 'group' || op.op === 'sec' || op.op === 'unsec') ? op.batch : null;
+      const swap = !!op.batch && swaps.has(op.batch);
+      const key = op.batch && (swap || op.op === 'group' || op.op === 'sec' || op.op === 'unsec') ? op.batch : null;
       let it = key ? folds.get(key) : undefined;
+      if (swap && it) { it.more!.push(op); continue; }
       if (!it || op.op !== 'group') {
         const b = mkBefore(op.id);
         if (it) Object.assign(it, { op, was: b.card, wasG: b.group }); // the group's own operation leads the line

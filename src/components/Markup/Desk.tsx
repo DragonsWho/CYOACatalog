@@ -19,7 +19,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { AuthContext } from '../../pocketbase/pocketbase';
 import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
 import type { MkOp, Px } from './model';
-import { opText, pickText, priceText, upsText } from './model';
+import { isSwap, opText, pickText, priceText, upsText } from './model';
 import { PageCut } from './PageCanvas';
 import MkSafe from './Safe';
 import { mkLentFrom, mkVoted } from './store';
@@ -62,13 +62,14 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
   useEffect(() => setVote(r.my ?? 0), [r.my]);
   const op = r.op;
   const all: MkOp[] = [op, ...(r.more ?? [])];
-  const isG = op.op === 'sec' || op.op === 'unsec';
+  const isG = op.op === 'sec' || op.op === 'unsec' || op.op === 'grule' || op.op === 'gunrule';
+  const swap = isSwap(all); // a currency renamed on many cards: the reason says which
   const box: Px | undefined = op.op === 'box' || op.op === 'add' ? op.b : isG ? r.wasG?.b ?? undefined : r.was?.b;
   const old = op.op === 'box' ? r.was?.b : null;
-  const name = op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
-  const wasText = op.op === 'sec' ? (r.wasG ? pickText(r.wasG) : null)
+  const name = swap ? `${new Set(all.map((o) => o.card)).size} cards` : op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
+  const wasText = swap ? null : op.op === 'sec' ? (r.wasG ? pickText(r.wasG) : null)
     : !r.was ? null : op.op === 'name' ? `“${r.was.n}”` : op.op === 'cost' ? priceText(r.was.c) : op.op === 'takes' ? takesText(r.was.takes) : op.op === 'ups' ? upsText(r.was.ups) : null;
-  const nowText = op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups)
+  const nowText = swap ? 'currency renamed' : op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups)
     : op.op === 'group' ? all.filter((o) => o.op === 'group').map((o) => (o.op === 'group' ? `${o.on ? 'in' : 'out of'} ${groupName(o.g)}` : '')).join(', ')
       : op.op === 'sec' ? `${r.wasG ? '' : 'new group, '}${pickText(op)}` : opText(op);
   const req = isRequest(op);
@@ -112,7 +113,7 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
         <Typography sx={{ fontSize: 14, fontWeight: 700, lineHeight: 1.35 }}>{name}</Typography>
         <Typography sx={{ fontSize: 13.5, lineHeight: 1.4 }}>
           {wasText != null && <><Box component="span" sx={{ color: DIM, textDecoration: 'line-through' }}>{wasText}</Box>{' → '}</>}<b>{nowText}</b>
-          {(r.more?.length ?? 0) > 0 && op.op !== 'group' && <Box component="span" sx={{ color: DIM }}> · +{r.more!.length} more</Box>}
+          {(r.more?.length ?? 0) > 0 && op.op !== 'group' && !swap && <Box component="span" sx={{ color: DIM }}> · +{r.more!.length} more</Box>}
         </Typography>
         <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
           {op.why} · {r.byId && !r.mine

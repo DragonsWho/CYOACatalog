@@ -9,7 +9,7 @@ export type GlFlag =
   | 'panelTop'
   | 'ocrSugg' | 'screenSugg' | 'tabHint' | 'aiNames'
   | 'cards' | 'ptsFloat' | 'cardDtap' | 'cardFixAsk' | 'fixChips' | 'frameTools' | 'frameNav' | 'grpSwap' | 'rePrice' | 'mkCredits'
-  | 'cardStyles' | 'cardShapes' | 'grpLeft' | 'cardUps'
+  | 'cardStyles' | 'cardShapes' | 'grpLeft'
   | 'ownZoom' | 'barCenter' | 'chatLock' | 'zoomCenter' | 'edgeSnap' | 'edgeArc' | 'barHold' | 'arcLog' | 'edgeSticky'
   | 'mdLine' | 'notePins' | 'noteMulti' | 'onceIntro' | 'buildTools';
 

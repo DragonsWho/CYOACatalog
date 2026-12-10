@@ -314,8 +314,13 @@ export interface CardView {
 
 const modText = (mode: CostMode, n: number) => (mode === 'mul' ? `×${n}` : mode === 'set' ? `=${n}` : `${n > 0 ? '+' : '−'}${Math.abs(n)}`);
 // n is in what the player pays; a price is a delta (minus = spend), hence the signs. A discount never turns a cost into a gain.
-function modPrice(price: Price[], unit: string | null | undefined, mode: CostMode, n: number) {
-  const at = Math.max(0, price.findIndex((p) => !unit || unitKey(p[1]) === unitKey(unit)));
+// the price part a rule in this unit changes: that unit, else the first part ("points" against "p" or none)
+const partOf = (price: Price[], unit: string | null | undefined) => Math.max(0, price.findIndex((p) => !unit || unitKey(p[1]) === unitKey(unit)));
+// does the card give (not cost) the part a rule in this unit changes
+export const givesIn = (price: Price[], unit: string | null | undefined): boolean => (price[partOf(price, unit)]?.[0] ?? 0) > 0;
+
+export function modPrice(price: Price[], unit: string | null | undefined, mode: CostMode, n: number) {
+  const at = partOf(price, unit);
   const p = price[at];
   // no such part: a surcharge or a set price adds it; a discount has nothing to take from (a free card stays free)
   if (!p) { if (mode === 'set' ? n !== 0 : mode === 'add' && n > 0) price.push([-Math.abs(n), unit ?? null]); return; }
@@ -344,8 +349,10 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
   // a change that changed nothing (a discount on a free card) is not written on the line
   const mod = (mode: CostMode, n: number, unit: string | null | undefined, by: string) => {
     const was = JSON.stringify(price);
+    // the line says it as the card does: on a card that gives points "+25 take 2" = gives 25 more (n is a cost)
+    const flip = mode === 'add' && givesIn(price, unit);
     modPrice(price, unit, mode, n);
-    if (JSON.stringify(price) !== was) mods.push(`${modText(mode, n)} ${by}`);
+    if (JSON.stringify(price) !== was) mods.push(`${modText(mode, flip ? -n : n)} ${by}`);
   };
 
   for (const { r } of rulesOf(card, x.groups)) {
@@ -468,6 +475,18 @@ export const isSwap = (ops: Pick<MkOp, 'op' | 'card'>[]): boolean => new Set(ops
 
 // ---------------------------------------------------------------- words
 
+// what "Price grows" does on this card, take by take: "Take 1: +15 p · take 2: +40 p · take 3: +65 p"
+export function scaleSteps(c: Price[], n: number, unit: string | null | undefined, takes: number): string {
+  const open = takes === 0 || takes > 3;
+  const out: string[] = [];
+  for (let i = 0; i < (open ? 3 : Math.max(2, takes)); i++) {
+    const p = c.map(([d, u]): Price => [d, u]);
+    if (i) modPrice(p, unit, 'add', n * i);
+    out.push(`${i ? 'take' : 'Take'} ${i + 1}: ${priceText(p.filter(([d]) => d !== 0))}`);
+  }
+  return out.join(' · ') + (open ? ' · …' : '');
+}
+
 export const priceText = (c: Price[]): string => (c.length ? c.map(([d, u]) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}${u ? ` ${u}` : ''}`).join(' ') : 'free');
 
 // a group's rule in a few words: "one of them", "up to 3, at least 1", "any number · first 2 free"
@@ -481,7 +500,8 @@ export function pickText(g: Pick<MkGroup, 'max' | 'min' | 'free' | 'pool' | 'by'
 }
 
 // a rule as one line; cn / gn give a card's and a group's name
-export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string) => string): string {
+// gives: the card gives the rule's unit – "Price grows" is said as "gives more", not as a minus on the cost
+export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string) => string, gives = false): string {
   const ids = r.cards ?? [];
   const what = ids.length ? ids.map(cn).join(', ') : r.g ? `“${gn(r.g)}”` : '';
   const num = r.n == null ? '' : modText(r.mode ?? 'add', r.n);
@@ -496,7 +516,7 @@ export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string)
   if (r.k === 'cost_give' && r.n != null && what) return `${what}: ${num}${u}`;
   if (r.k === 'limit_mod' && r.n != null && r.g) return `${what}: ${num} picks`;
   if (r.k === 'force' && what) return `Takes ${what}`;
-  if (r.k === 'scale' && r.n != null) return `Each next take ${num}${u}`;
+  if (r.k === 'scale' && r.n != null) return `Each next take ${gives ? 'gives' : 'costs'} ${Math.abs(r.n)} ${(gives ? r.n < 0 : r.n > 0) ? 'more' : 'less'}${u}`;
   return `${ruleDef(r.k).label}${r.t ? `: ${r.t}` : ''}`;
 }
 // does the rule point at something (else it is words: a hint only)

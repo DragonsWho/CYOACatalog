@@ -32,7 +32,7 @@ import FixSheet from './FixSheet';
 import { Floats } from './floats';
 import FrameEditor from './FrameEditor';
 import GroupSheet from './GroupSheet';
-import { MkCard, MkOp, Price, isSwap, mkId, opText, pickText, priceText, ruleLine, rulesOf, samePrice, upName, upsText, viewCard } from './model';
+import { givesIn, MkCard, MkOp, Price, isSwap, mkId, opText, pickText, priceText, ruleLine, rulesOf, samePrice, upName, upsText, viewCard } from './model';
 import { PageCut } from './PageCanvas';
 import { cursOf, dropTake, dropUp, priceOf, reprice, sameCosts, stateOf, takeCard, takeUp, takenOf, upNext, upTop } from './play';
 import { MkPrefs, SendWait, mkBefore, mkClose, mkEdit, mkFlush, mkLoggedIn, mkOpen, mkLentFrom, mkQueued, mkResend, mkSetBuild, mkSetPrefs, mkState, mkSyncFrom, mkUi, mkUndo, mkVoted, useMk } from './store';
@@ -253,7 +253,7 @@ function CardPopover() {
   const where = { at: { x: pop.x, y: pop.y }, floats, swap };
   const stuck = swap ? v.hard : v.state !== 'ok'; // something stands in the way of one more take
   const locked = stuck && mk.prefs.unmet === 'lock';
-  const ups = gl('cardUps') && card.ups?.length ? card.ups : null; // its levels, bought one after another on the taken card
+  const ups = card.ups?.length ? card.ups : null; // its levels, bought one after another on the taken card
   const nextUp = upNext(t);
   const topUp = upTop(t);
   const cn = (i: string) => mk.byId.get(i)?.n || '?';
@@ -286,7 +286,7 @@ function CardPopover() {
           ))}
           {all.map(({ r, g }) => (
             <Box key={`${g?.id ?? ''}${r.id}`} sx={{ fontSize: 12.5, lineHeight: 1.4 }}>
-              <Box component="span" sx={{ color: DIM }}><RuleIcon k={r.k} size={14} /></Box> <b>{ruleLine(r, cn, gn)}</b>{r.t && ruleLine(r, cn, gn).indexOf(r.t) < 0 ? <Box component="span" sx={{ color: DIM }}> – {r.t}</Box> : null}
+              <Box component="span" sx={{ color: DIM }}><RuleIcon k={r.k} size={14} /></Box> <b>{ruleLine(r, cn, gn, givesIn(card.c, r.unit))}</b>{r.t && ruleLine(r, cn, gn, givesIn(card.c, r.unit)).indexOf(r.t) < 0 ? <Box component="span" sx={{ color: DIM }}> – {r.t}</Box> : null}
               {g && <Box component="span" sx={{ color: DIM }}> · for all of <Box component="span" sx={{ color: g.col }}>{g.n || 'its group'}</Box></Box>}
               {(r.cards ?? []).length > 0 && (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.4 }}>

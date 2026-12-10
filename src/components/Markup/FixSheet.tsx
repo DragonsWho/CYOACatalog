@@ -19,7 +19,7 @@ import { nbHost } from '../Notebook/v2/bridge';
 import { FG, PANEL_BD, PANEL_BG, ROW_BG, Z } from '../Notebook/v2/look';
 import { PageText, fetchBundleJson } from '../StaticViewer/bundle';
 import { Dim, Foot, PointBar } from './Foot';
-import { GROUP_RULES, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleLine, rulesOf, samePrice, upName } from './model';
+import { GROUP_RULES, givesIn, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleLine, rulesOf, samePrice, upName } from './model';
 import { RuleAdd, RuleBench, RuleRows, dot, useRuleNames, useUnits } from './RuleBench';
 import { PageCut } from './PageCanvas';
 import { mkEdit, mkRuleSendable, mkUi, mkUndo, useMk } from './store';
@@ -75,7 +75,6 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   const [n, setN] = useState(card.n);
   const [rows, setRows] = useState<PRow[]>(() => rowsOf(card.c));
   const [takes, setTakes] = useState(card.takes);
-  const upsOn = gl('cardUps');
   const [ups, setUps] = useState<URow[]>(() => upRowsOf(card.ups));
   const [rules, setRules] = useState<MkRule[]>(card.rules);
   const [gone, setGone] = useState(card.gone);
@@ -137,7 +136,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     takes: takes !== card.takes,
     group: gsel.length !== card.gs.length || gsel.some((g) => !card.gs.includes(g)),
     rules: JSON.stringify(rules) !== JSON.stringify(card.rules) || gnew.length > 0,
-    ups: upsOn && JSON.stringify(upsNow) !== JSON.stringify(card.ups ?? []),
+    ups: JSON.stringify(upsNow) !== JSON.stringify(card.ups ?? []),
   };
   const any = Object.values(ch).some(Boolean);
   const reasons = useMemo(() => {
@@ -220,8 +219,9 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   const newRule = (k: string) => { setRule({ id: mkId(), k, t: '' }); setScope(''); setWords(null); };
   const setRow = (i: number, p: Partial<PRow>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const setUp = (i: number, p: Partial<URow>) => setUps(ups.map((x, j) => (j === i ? { ...x, ...p } : x)));
-  // "Price grows" by a minus is how players faked an upgrade: next takes cheaper, then free without end (cardUps)
-  const scaleDown = upsOn && rule?.k === 'scale' && (rule.n ?? 0) < 0;
+  // "Price grows" by a minus is how players faked an upgrade: next takes cheaper, then free without end. On a card that
+  // gives points a minus is the honest "gives more each take" – the bench shows it as a plus there
+  const scaleDown = rule?.k === 'scale' && (rule.n ?? 0) < 0 && !givesIn(price, rule.unit);
   const groupRules = rulesOf({ ...card, rules: [] }, mk.groups);
   const refName = ref ? (ref.card ? mk.byId.get(ref.card)?.n : null) || `page ${ref.page + 1}` : null;
   const takeOpts: [number, string][] = [[1, 'once'], [2, '×2'], [3, '×3'], [5, '×5'], [0, 'any']];
@@ -278,22 +278,20 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
           <Seg grow value={takes} onChange={setTakes} options={takeOpts} />
         </Row>
 
-        {upsOn && (
-          <Row label="Levels">
-            {ups.map((r, i) => (
-              <Box key={i} sx={{ display: 'flex', gap: 0.6, alignItems: 'center' }}>
-                <Fld value={r.n} onChange={(v) => setUp(i, { n: v })} placeholder={upName(undefined, i)} label={`Name of upgrade ${i + 1}`} />
-                <Fld value={r.v} onChange={(v) => setUp(i, { v })} placeholder="0" w={54} label={`Price of upgrade ${i + 1}; +5 = it gives`} />
-                <Fld value={r.u} onChange={(v) => setUp(i, { u: v })} placeholder={units[0] ?? 'points'} w={70} label="Unit" />
-                <Btn kind="ghost" icon={<CloseIcon />} label="Remove this upgrade" onClick={() => setUps(ups.filter((_, j) => j !== i))} sx={{ minWidth: 28, width: 28 }} />
-              </Box>
-            ))}
-            <Strip>
-              <Chip icon={<AddIcon />} onClick={() => setUps([...ups, { n: '', v: '', u: ups[ups.length - 1]?.u ?? rows[0]?.u ?? units[0] ?? '', rest: [] }])}>{ups.length ? 'another upgrade' : 'upgrade'}</Chip>
-              {!ups.length && <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.3 }}>pay more for a better version – each level its own price</Typography>}
-            </Strip>
-          </Row>
-        )}
+        <Row label="Levels">
+          {ups.map((r, i) => (
+            <Box key={i} sx={{ display: 'flex', gap: 0.6, alignItems: 'center' }}>
+              <Fld value={r.n} onChange={(v) => setUp(i, { n: v })} placeholder={upName(undefined, i)} label={`Name of upgrade ${i + 1}`} />
+              <Fld value={r.v} onChange={(v) => setUp(i, { v })} placeholder="0" w={54} label={`Price of upgrade ${i + 1}; +5 = it gives`} />
+              <Fld value={r.u} onChange={(v) => setUp(i, { u: v })} placeholder={units[0] ?? 'points'} w={70} label="Unit" />
+              <Btn kind="ghost" icon={<CloseIcon />} label="Remove this upgrade" onClick={() => setUps(ups.filter((_, j) => j !== i))} sx={{ minWidth: 28, width: 28 }} />
+            </Box>
+          ))}
+          <Strip>
+            <Chip icon={<AddIcon />} onClick={() => setUps([...ups, { n: '', v: '', u: ups[ups.length - 1]?.u ?? rows[0]?.u ?? units[0] ?? '', rest: [] }])}>{ups.length ? 'another upgrade' : 'upgrade'}</Chip>
+            {!ups.length && <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.3 }}>pay more for a better version – each level its own price</Typography>}
+          </Strip>
+        </Row>
 
         <Row label="Group">
           <Strip>
@@ -310,7 +308,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
         </Row>
 
         <Row label="Rules">
-          <RuleRows rules={rules} onEdit={(r) => { setRule(r); setScope(''); setWords(null); }} onRemove={(r) => setRules(rules.filter((x) => x.id !== r.id))} />
+          <RuleRows rules={rules} gives={(r) => givesIn(price, r.unit)} onEdit={(r) => { setRule(r); setScope(''); setWords(null); }} onRemove={(r) => setRules(rules.filter((x) => x.id !== r.id))} />
           {gnew.length > 0 && live.filter((g) => gnew.some((x) => x.g === g.id)).map((g) => (
             <Box key={g.id} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
               <Typography sx={{ fontSize: 11.5, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>{dot(g.col)} for every card of “{g.n || 'unnamed'}”</Typography>
@@ -319,7 +317,7 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
           ))}
           {groupRules.length > 0 && (
             <Typography sx={{ fontSize: 12, lineHeight: 1.35, color: 'text.secondary' }}>
-              From its group: {groupRules.map(({ r, g }) => `${ruleLine(r, cn, gn)} (${g!.n || 'group'})`).join(' · ')}
+              From its group: {groupRules.map(({ r, g }) => `${ruleLine(r, cn, gn, givesIn(price, r.unit))} (${g!.n || 'group'})`).join(' · ')}
             </Typography>
           )}
           {!rule && !words && (
@@ -328,14 +326,14 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
               more={<Btn small kind="info" onClick={() => setWords('mech')}>The game needs another kind…</Btn>} />
           )}
           {rule && (
-            <RuleBench key={rule.id} rule={rule} onChange={setRule} onCancel={() => setRule(null)} onSave={saveRule} isNew={!rules.some((x) => x.id === rule.id)}
+            <RuleBench key={rule.id} rule={rule} onChange={setRule} onCancel={() => setRule(null)} onSave={saveRule} isNew={!rules.some((x) => x.id === rule.id)} price={price} takes={takes}
               onPoint={() => startPoint('rule')} groups={scope ? near.filter((g) => g.id !== scope) : near}
               scope={curGs.length && GROUP_RULES.includes(rule.k) ? {
                 value: scope, onChange: setScope,
                 options: [['', 'This card'], ...curGs.slice(0, 2).map((g): [string, string] => [g.id, `All of “${(g.n || 'group').slice(0, 18)}”`])],
               } : undefined}
               hint={scope ? `Every card of “${mk.groups.find((g) => g.id === scope)?.n || 'the group'}” obeys it – cards added later too.` : undefined}
-              warn={scaleDown ? 'Each next take cheaper? To pay extra for a better version, add an upgrade under “Levels” instead.'
+              warn={scaleDown ? 'Each next take cheaper? That makes later takes free. To pay extra for a better version, add an upgrade under “Levels” instead.'
                 : scope && rule.g === scope ? 'A rule for the whole group can’t point at the group itself – pick another group or cards.' : undefined} />
           )}
           {words && (

@@ -12,7 +12,7 @@ import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import CheckIcon from '@mui/icons-material/Check';
 import { useGameLab } from '../GameLab/flags';
-import { CardView, MkCard, MkRule, pickText, priceText, ruleLine, rulesOf, upName, upsText, viewCard } from './model';
+import { CardView, givesIn, MkCard, MkRule, pickText, priceText, ruleLine, rulesOf, upName, upsText, viewCard } from './model';
 import { dropTake, dropUp, takeCard, takeUp, upNext, upsOwned } from './play';
 import { cardLook, mkUi, useMk } from './store';
 import { CardStyle, styleCss } from './looks';
@@ -37,7 +37,6 @@ export default function CardLayer({ page }: { page: number }) {
   const pointing = !!ui.point;
   const floats = gl('ptsFloat');
   const swap = gl('grpSwap');
-  const upsOn = gl('cardUps');
   const looks = gl('cardStyles');
   const shapes = gl('cardShapes');
   const pickLook = looks ? cardLook(prefs, mk.gstyle, 'pick') : null;
@@ -116,7 +115,7 @@ export default function CardLayer({ page }: { page: number }) {
 
   const cn = (i: string) => mk.byId.get(i)?.n || '?';
   const gn = (i: string) => mk.ctx.groups.get(i)?.n || 'group';
-  const line = (r: MkRule) => ruleLine(r, cn, gn);
+  const line = (r: MkRule, c?: MkCard) => ruleLine(r, cn, gn, !!c && givesIn(c.c, r.unit));
   // a group's chip stands at its heading; a hand-made group has none – over its first card then
   const chips = !markup || pointing ? [] : mk.groups.flatMap((g) => {
     if (g.gone) return [];
@@ -172,8 +171,8 @@ export default function CardLayer({ page }: { page: number }) {
         const badge = !markup && !pointing && rulesLook !== 'off' && (kinds.length > 0 || !!lim);
         const many = c.takes !== 1;
         const full = !!t && c.takes > 0 && t.times >= c.takes;
-        // a card with upgrades (cardUps): its pill counts levels – the card is level 1 – not takes (more takes: its popover)
-        const ups = upsOn && c.ups?.length ? c.ups : null;
+        // a card with upgrades: its pill counts levels – the card is level 1 – not takes (more takes: its popover)
+        const ups = c.ups?.length ? c.ups : null;
         const own = ups ? upsOwned(t) : 0;
         const nextUp = ups && t ? upNext(t) : -1;
         const pill = many || !!ups;
@@ -198,7 +197,7 @@ export default function CardLayer({ page }: { page: number }) {
               </svg>
             )}
             {badge && (
-              <span className={`mk-badge mk-b-${t ? (lim?.over ? 'clash' : 'ok') : v.state}`} title={[...v.why, ...lims.map((x) => `${x.g.n || 'Group'}: ${pickText(x.g, x.max)}`), ...all.map(line)].join('\n')}>
+              <span className={`mk-badge mk-b-${t ? (lim?.over ? 'clash' : 'ok') : v.state}`} title={[...v.why, ...lims.map((x) => `${x.g.n || 'Group'}: ${pickText(x.g, x.max)}`), ...all.map((r) => line(r, c))].join('\n')}>
                 {lim && <><GroupIcon max={lim.max} />{lim.max > 1 && <b>{lim.taken}/{lim.max}</b>}</>}
                 {kinds.map((k) => <RuleIcon key={k} k={k} />)}
               </span>
@@ -225,7 +224,7 @@ export default function CardLayer({ page }: { page: number }) {
                 {!c.gone && many && <i className="mk-x">{c.takes ? `×${c.takes}` : '×∞'}</i>}
                 {!c.gone && ups && <span className="mk-rule">Levels: {upsText(ups)}</span>}
                 {!c.gone && gs.map((g) => <span key={g.id} className="mk-grp" style={{ color: g.col }}><GroupIcon max={g.max} size={12} /> {g.n || 'unnamed group'}{g.max ? ` · ${pickText(g)}` : ''}</span>)}
-                {!c.gone && c.rules.map((r) => <span key={r.id} className="mk-rule"><RuleIcon k={r.k} size={12} /> {line(r)}</span>)}
+                {!c.gone && c.rules.map((r) => <span key={r.id} className="mk-rule"><RuleIcon k={r.k} size={12} /> {line(r, c)}</span>)}
               </span>
             )}
             {pointed && <span className="mk-check mk-check-pt"><CheckIcon /></span>}
@@ -244,7 +243,7 @@ export default function CardLayer({ page }: { page: number }) {
           key={g.id} type="button" data-mk-group={g.id} className={`mk-g${at.up ? ' mk-g-up' : ''}${ui.grp?.id === g.id ? ' mk-g-on' : ''}`}
           style={{ left: `${Math.min(60, (at.x / p.w) * 100)}%`, top: `${(at.y / p.h) * 100}%`, maxWidth: `${100 - Math.min(60, (at.x / p.w) * 100)}%`, ['--g' as string]: g.col }}
           onClick={() => mkUi({ grp: { id: g.id, cards: g.cards }, fix: null, pop: null })}
-          title={(g.rules ?? []).length ? `For every card here: ${(g.rules ?? []).map(line).join('; ')}` : undefined}
+          title={(g.rules ?? []).length ? `For every card here: ${(g.rules ?? []).map((r) => line(r)).join('; ')}` : undefined}
         >
           <GroupIcon max={g.max} size={14} /><b>{g.n || 'unnamed group'}</b><i>{pickText(g)} · {g.cards.length}</i>
           {[...new Set((g.rules ?? []).map((r) => r.k))].filter(hasRuleIcon).map((k) => <RuleIcon key={k} k={k} size={13} />)}

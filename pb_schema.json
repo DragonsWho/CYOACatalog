@@ -1677,6 +1677,18 @@
         "required": false,
         "system": false,
         "type": "json"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date2201560770",
+        "max": "",
+        "min": "",
+        "name": "edited_at",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
       }
     ],
     "id": "o3hkcq30y3a4hut",

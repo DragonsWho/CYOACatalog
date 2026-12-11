@@ -536,6 +536,8 @@ export type Comment = RecordModel & {
   kind?: 'normal' | 'changelog';
   likes?: string[];
   likes_count?: number;
+  // Set by POST /comments/edit only; `updated` also moves on replies, likes and pins.
+  edited_at?: string;
   // Static viewer v2 page note: page index + box (page fractions); see StaticViewer/notes.ts.
   anchor?: { page: number; b: [number, number, number, number] } | null;
 } & {

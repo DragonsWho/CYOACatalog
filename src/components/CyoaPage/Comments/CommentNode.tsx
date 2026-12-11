@@ -15,7 +15,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import CommentBody from './CommentBody';
 import CommentForm from './CommentForm';
 import { hasCommentDraft } from './commentDrafts';
-import { absoluteTime, relativeTime, wasEdited } from './relativeTime';
+import { absoluteTime, relativeTime } from './relativeTime';
 import { STATIC_JUMP_EVENT } from '../../StaticViewer/bundle';
 import {
   avatarColor,
@@ -240,8 +240,8 @@ function CommentNode({
           {relativeTime(node.created)}
         </Typography>
       </Tooltip>
-      {!tombstone && wasEdited(node.created, node.updated) && (
-        <Tooltip title={absoluteTime(node.updated)}>
+      {!tombstone && node.edited_at && (
+        <Tooltip title={absoluteTime(node.edited_at)}>
           <Typography variant="caption" sx={{ color: MUTED, fontStyle: 'italic' }}>
             (edited)
           </Typography>

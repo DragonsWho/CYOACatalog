@@ -31,6 +31,7 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/jsvm"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	oauth2 "github.com/DragonsWho/pocketbase-ext-oauth2"
 )
@@ -1461,6 +1462,11 @@ func main() {
 				return c.BadRequestError("Cannot edit a deleted comment", nil)
 			}
 			comment.Set("content", payload.Content)
+			// "(edited)" reads edited_at, not updated: replies, likes and pins also bump updated.
+			// Written only once the field exists (pb_scripts/2026-12-11_comments_edited_at.py).
+			if comment.Collection().Fields.GetByName("edited_at") != nil {
+				comment.Set("edited_at", types.NowDateTime())
+			}
 			if err := app.Save(comment); err != nil {
 				return c.InternalServerError("Failed to update comment", err)
 			}

@@ -102,7 +102,3 @@ export function sameDay(a: string, b: string): boolean {
   return dayStart(pbDateMs(a)) === dayStart(pbDateMs(b));
 }
 
-// Edited meaningfully after creation (>2s drift).
-export function wasEdited(created: string, updated: string): boolean {
-  return parsePbDate(updated).getTime() - parsePbDate(created).getTime() > 2000;
-}

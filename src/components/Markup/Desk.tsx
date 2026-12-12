@@ -23,10 +23,10 @@ import { isSwap, opText, pickText, priceText, upsText } from './model';
 import { PageCut } from './PageCanvas';
 import MkSafe from './Safe';
 import { mkLentFrom, mkVoted } from './store';
-import { Level, SrvRow, decideEdit, fetchFeed, fetchPages, isRequest, myLevel, rollbackAuthor, srvTime, voteEdit, withdrawEdit } from './sync';
+import { GameWait, Level, SrvRow, decideEdit, fetchFeed, fetchGames, fetchPages, isRequest, myLevel, rollbackAuthor, srvTime, voteEdit, withdrawEdit } from './sync';
 import { BAD, Btn, DIM, Fld, OK, Seg, Tag, WARN } from './ui';
 
-type View = 'proposed' | 'all' | 'ask' | 'mine';
+type View = 'proposed' | 'all' | 'ask' | 'mine' | 'games';
 
 // the game page: the lab in dev, the live page for beta testers (the lab route does not exist there).
 // A version's bundle (static pages under an interactive card) is keyed by the variant id: its page is
@@ -163,6 +163,26 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
   );
 }
 
+const GAMES_PAGE = 50;
+
+// "By game": every game with edits waiting, the most waiting first – a click opens that game's queue
+function GamesList({ games, mans, open }: { games: GameWait[]; mans: Record<string, BundleManifest | null>; open: (g: string) => void }) {
+  if (!games.length) return <Typography sx={{ py: 3, color: 'text.secondary' }}>Nothing waits for a check.</Typography>;
+  const day = (s: string) => new Date(srvTime(s)).toLocaleDateString();
+  return (
+    <Box>
+      {games.map((g) => (
+        <ButtonBase key={g.game} onClick={() => open(g.game)} sx={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'baseline', gap: 1.5, py: 1, px: 0.5, borderTop: '1px solid rgba(255,255,255,0.08)', textAlign: 'left' }}>
+          <Typography sx={{ fontSize: 14.5, fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mans[g.game]?.title ?? g.game}</Typography>
+          <Typography sx={{ fontSize: 12.5, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+            {g.edits} edits · {g.people} {g.people === 1 ? 'player' : 'players'} · since {day(g.oldest)}
+          </Typography>
+        </ButtonBase>
+      ))}
+    </Box>
+  );
+}
+
 export default function MarkupDesk() {
   const { user } = useContext(AuthContext);
   const [params, setParams] = useSearchParams();
@@ -185,8 +205,15 @@ export default function MarkupDesk() {
   const asked = useRef(0); // a late answer for a tab already left must not overwrite the new one
   const pages = useRef(1); // pages shown: a refresh after an action keeps "Older" ones open
   // cursor = the next page; '' = from the start; keep = a refresh of every page shown so far
+  const [games, setGames] = useState<GameWait[] | null>(null);
+  const [gShown, setGShown] = useState(GAMES_PAGE);
   const load = useCallback((cursor = '', keep = false) => {
     const n = ++asked.current;
+    if (view === 'games') {
+      void fetchGames().then((g) => { if (n !== asked.current) return; setFailed(!g); setGames(g ?? []); setRows([]); setNext(''); });
+      void myLevel().then(setLevel);
+      return;
+    }
     const get = (c: string) => fetchFeed(fGame || null, c, queue ? 'proposed' : '', view === 'proposed' ? 'edit' : view === 'ask' ? 'ask' : '', queue, view === 'mine' ? 'me' : fBy);
     void (keep ? fetchPages(get, pages.current) : get(cursor)).then((f) => {
       if (n !== asked.current) return;
@@ -203,12 +230,12 @@ export default function MarkupDesk() {
   useEffect(() => load(), [load, user?.id]);
   // one manifest per game: the title and the pages for the cuts
   useEffect(() => {
-    for (const g of new Set([...(rows ?? []).map((r) => r.game), ...(fGame ? [fGame] : [])])) {
+    for (const g of new Set([...(rows ?? []).map((r) => r.game), ...(fGame ? [fGame] : []), ...(view === 'games' ? (games ?? []).slice(0, gShown).map((x) => x.game) : [])])) {
       if (g in mans) continue;
       setMans((x) => ({ ...x, [g]: null }));
       void fetchManifest(g).then((m) => setMans((x) => ({ ...x, [g]: m }))).catch(() => {});
     }
-  }, [rows, mans, fGame]);
+  }, [rows, mans, fGame, view, games, gShown]);
   const shown = rows ?? [];
   return (
     <Container maxWidth="md" sx={{ py: 3 }}>
@@ -218,14 +245,18 @@ export default function MarkupDesk() {
         a trusted player or a moderator checks it, or three accounts vote for it.
       </Typography>
       <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 1, rowGap: 0.75, mb: 1, flexWrap: 'wrap' }}>
-        <Seg small value={view} onChange={(v) => { setRows(null); setView(v); }} options={[['proposed', 'Waiting'], ['all', 'All'], ['ask', 'Requests'], ['mine', 'Mine']]} />
+        <Seg small value={view} onChange={(v) => { setRows(null); setView(v); }} options={[['proposed', 'Waiting'], ['games', 'By game'], ['all', 'All'], ['ask', 'Requests'], ['mine', 'Mine']]} />
         {fGame && <Tag color="#90caf9">{mans[fGame]?.title ?? 'This game'} <ButtonBase aria-label="Show all games" onClick={() => filter({ game: '' })}><CloseIcon sx={{ fontSize: 13 }} /></ButtonBase></Tag>}
         {fGame && <ButtonBase component={RouterLink} to={gameHref(fGame, mans[fGame])} sx={{ color: '#90caf9', fontSize: 12.5 }}>Open the game</ButtonBase>}
         {fBy && view !== 'mine' && <Tag color="#90caf9">by {fName || 'one player'} <ButtonBase aria-label="Everyone's edits" onClick={() => filter({ by: '', name: '' })}><CloseIcon sx={{ fontSize: 13 }} /></ButtonBase></Tag>}
         {!user && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Guests’ votes are shown but do not decide. <ButtonBase component={RouterLink} to="/login" sx={{ color: '#90caf9', fontSize: 12.5, verticalAlign: 'baseline' }}>Log in</ButtonBase></Typography>}
       </Box>
       {failed && <Typography sx={{ py: 3, color: 'text.secondary' }}>The markup server does not answer.</Typography>}
-      {rows && !shown.length && <Typography sx={{ py: 3, color: 'text.secondary' }}>{view === 'proposed' ? 'Nothing waits for a check.' : view === 'ask' ? 'No open requests.' : 'No edits here yet.'}</Typography>}
+      {view === 'games' && games && (
+        <GamesList games={games.slice(0, gShown)} mans={mans} open={(g) => { setView('proposed'); filter({ game: g }); }} />
+      )}
+      {view === 'games' && games && gShown < games.length && <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}><Btn small onClick={() => setGShown((n) => n + GAMES_PAGE)}>More games</Btn></Box>}
+      {view !== 'games' && rows && !shown.length && <Typography sx={{ py: 3, color: 'text.secondary' }}>{view === 'proposed' ? 'Nothing waits for a check.' : view === 'ask' ? 'No open requests.' : 'No edits here yet.'}</Typography>}
       <Box sx={{ '& > :first-of-type': { borderTop: 0 } }}>
         {shown.map((r) => <MkSafe key={r.id} what="edit row" line><DeskRow r={r} m={mans[r.game]} level={level} guest={!user} onChanged={() => load('', true)} filter={filter} /></MkSafe>)}
       </Box>

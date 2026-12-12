@@ -1976,6 +1976,27 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 		return e.JSON(http.StatusOK, map[string]any{"credits": s.credits(s.accepted(key))})
 	})
 
+	// the desk's "By game" view: games with waiting edits, the most waiting first
+	se.Router.GET("/api/custom/markup/games", guard(func(e *core.RequestEvent, _ string) error {
+		var rows []struct {
+			Game    string `db:"game" json:"game"`
+			Edits   int    `db:"edits" json:"edits"`
+			Actions int    `db:"actions" json:"actions"`
+			People  int    `db:"people" json:"people"`
+			Oldest  string `db:"oldest" json:"oldest"`
+			Newest  string `db:"newest" json:"newest"`
+		}
+		err := s.app.DB().Select("game", "COUNT(*) AS edits", "COUNT(DISTINCT batch) AS actions",
+			"COUNT(DISTINCT CASE WHEN [[user]] != '' THEN [[user]] ELSE [[guest]] END) AS people",
+			"MIN(created) AS oldest", "MAX(created) AS newest").
+			From(mkEdits).Where(dbx.HashExp{"state": "proposed"}).
+			GroupBy("game").OrderBy("edits DESC").Limit(500).All(&rows)
+		if err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]string{"error": "cannot count"})
+		}
+		return e.JSON(http.StatusOK, map[string]any{"items": rows})
+	}))
+
 	se.Router.GET("/api/custom/markup/me", guard(func(e *core.RequestEvent, _ string) error {
 		a, err := s.actorOf(e, "")
 		if err != nil {

@@ -586,6 +586,21 @@ func TestMarkupRoutesSmoke(t *testing.T) {
 		NotExpectedContent: []string{"ip_hash", markupHash("guest", key)},
 	}).Test(t)
 	(&tests.ApiScenario{
+		Name: "games with waiting edits", Method: "GET", URL: "/api/custom/markup/games",
+		TestAppFactory: func(t testing.TB) *tests.TestApp {
+			env = newMkEnv(t.(*testing.T))
+			env.app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+				registerStaticMarkupRoutes(env.app, se, env.store)
+				return se.Next()
+			})
+			env.send(guest(1), mkOp("name", "0:sword", "n", "Sword X"))
+			env.send(guest(2), mkOp("name", "0:sword", "n", "Sword Y"))
+			return env.app
+		},
+		ExpectedStatus:  200,
+		ExpectedContent: []string{`"game":"` + mkGameKey + `"`, `"edits":2`, `"people":2`},
+	}).Test(t)
+	(&tests.ApiScenario{
 		Name: "rollback needs the markup permission", Method: "POST", URL: "/api/static/gm1/markup/rollback", Body: strings.NewReader(`{"user":"x","why":"y"}`),
 		TestAppFactory: func(t testing.TB) *tests.TestApp {
 			env = newMkEnv(t.(*testing.T))

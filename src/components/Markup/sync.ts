@@ -111,6 +111,16 @@ export async function fetchFeed(game: string | null, cursor = '', state = '', ki
   } catch { return null; }
 }
 
+// the desk's "By game" view: games with waiting edits, the most waiting first
+export interface GameWait { game: string; edits: number; actions: number; people: number; oldest: string; newest: string }
+export async function fetchGames(): Promise<GameWait[] | null> {
+  try {
+    const res = await authedFetch('/api/custom/markup/games', { headers: guestHeaders() });
+    if (!res.ok) return null;
+    return ((await res.json()) as { items: GameWait[] }).items ?? [];
+  } catch { return null; }
+}
+
 // these actions only (by their ids) – a player's borrowed edits, checked on opening the game
 export async function fetchFeedIds(game: string, ids: string[]): Promise<SrvRow[] | null> {
   try {

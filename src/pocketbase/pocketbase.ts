@@ -684,6 +684,8 @@ export const AuthContext = createContext({
   modPerms: [] as string[],
   // Does the current user have this moderator permission.
   hasModPerm: ((_key: string) => false) as (key: string) => boolean,
+  // False until this login's permissions arrive: a route guard must wait, not bounce a moderator home.
+  modPermsReady: false,
   blockedTags: [] as Tag[],
   // Ids of games the user hid from themselves (User.blocked_games); catalog/search filter by this
   // set client-side.

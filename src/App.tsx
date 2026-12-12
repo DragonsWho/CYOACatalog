@@ -108,12 +108,14 @@ const sameUser = (a: User | null, b: User | null): boolean => {
 // `perm` = a key from mod_perms.go; without it, moderator role is enough. Lacking the perm → home,
 // not /login (they're logged in). UI convenience only — real enforcement is in Go handlers.
 const ModeratorRoute = ({ children, perm }: { children: JSX.Element; perm?: string }) => {
-  const { signedIn, isModerator, hasModPerm } = useContext(AuthContext);
+  const { signedIn, isModerator, hasModPerm, modPermsReady } = useContext(AuthContext);
   const location = useLocation();
 
   if (!signedIn || !isModerator) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
+  // a page opened by its address: wait for the permissions instead of bouncing home
+  if (perm && !modPermsReady) return null;
   if (perm && !hasModPerm(perm)) {
     return <Navigate to="/" replace />;
   }
@@ -178,6 +180,7 @@ export default function App() {
   // Moderator perms (mod_perms.go) aren't in the token — fetched once after login. Moderator
   // without explicit perms gets all keys from the backend (legacy).
   const [modPerms, setModPerms] = useState<string[]>([]);
+  const [modPermsFor, setModPermsFor] = useState(''); // user id whose perms are loaded
 
   const [filterMode, setFilterMode] = useState<FilterMode>(() => {
     const savedMode = Cookies.get(FILTER_MODE_COOKIE);
@@ -491,11 +494,15 @@ export default function App() {
   useEffect(() => {
     if (!signedIn || !isModerator) {
       setModPerms([]);
+      setModPermsFor('');
       return;
     }
     let alive = true;
+    const uid = user?.id ?? '';
     void fetchMyModPerms().then((res) => {
-      if (alive) setModPerms(res.perms || []);
+      if (!alive) return;
+      setModPerms(res.perms || []);
+      setModPermsFor(uid);
     });
     return () => {
       alive = false;
@@ -515,6 +522,7 @@ export default function App() {
         isModerator,
         modPerms,
         hasModPerm,
+        modPermsReady: !!user?.id && modPermsFor === user.id,
         blockedTags,
         blockedGameIds,
         blockedAuthorIds,

@@ -4,7 +4,6 @@
 // On a phone the desk is one screen: a slim top bar with a ⋯ menu, the game edge to edge with the
 // picker as a square button level with the cheat companion's dice and a full-screen button, the tabs
 // as a bottom bar; a picked line opens as a two-step sheet (text → why); the rules full screen.
-// lab('…') picks a variant still tried in the UI lab (/translate-lab); outside the lab it is off.
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
@@ -38,7 +37,7 @@ import { AuthContext } from '../../pocketbase/pocketbase';
 import StaticViewer from '../StaticViewer/StaticViewer';
 import { STATIC_JUMP_EVENT } from '../StaticViewer/bundle';
 import { ApiError, ImportJob, ProjectState, SourceFile, Unit, cachedFile, trApi } from './api';
-import { Desk, DeskContext, useDesk } from './deskContext';
+import { Desk, DeskContext, DeskPathContext, useDesk } from './deskContext';
 import DeskTour, { tourSignal } from './DeskTour';
 import GameFrame, { CreditsResult, CreditsShow, GameFrameHandle, ViewMode } from './GameFrame';
 import GlossaryPanel from './GlossaryPanel';
@@ -53,8 +52,7 @@ import { RatingProps, ratingFits } from './rating';
 import { deadlineLeft } from './progress';
 import { inGameOrder, keyToUnit } from './text';
 import { DeadlineIcon, PickIcon, ReadIcon, SignoffIcon } from './icons';
-import { safeAreaBottom, useVisibleArea } from './viewport';
-import { DeskPathContext, DeskSignInContext, useLab } from './lab/flags';
+import { useVisibleArea } from './viewport';
 import { FromGameWelcome, ReleaseBanner } from './release';
 import CreditsBox, { CreditsDialog } from './CreditsBox';
 
@@ -93,17 +91,6 @@ const sameTheme = (o: Theme): Theme => o;
 // The cheat companion's dice colour (cheat_shim.js FAB_BG), so the two buttons read as one set
 const PICK_BG = '#7c1d2b';
 
-// Lab mKbDebug: the numbers behind the sheet's place over the keyboard, for a screenshot from a phone.
-function KbReadout({ area }: { area: { h: number; bottom: number; kb: boolean } }) {
-  const vv = window.visualViewport;
-  return (
-    <Typography variant="caption" data-lab="mKbDebug" sx={{ display: 'block', px: 1.5, color: 'warning.light', fontFamily: 'monospace', fontSize: 11 }}>
-      {`vv ${Math.round(vv?.height ?? 0)}@${Math.round(vv?.offsetTop ?? 0)} x${(vv?.scale ?? 1).toFixed(2)} · win ${window.innerHeight} · scr ${window.screen.height}`}
-      {` · safe ${safeAreaBottom()} · up ${area.bottom} · ${area.kb ? 'KB' : 'no kb'}${document.fullscreenElement ? ' · FS' : ''} · y ${Math.round(window.scrollY)}`}
-    </Typography>
-  );
-}
-
 function headerBottom(): number {
   const el = document.querySelector('header.MuiAppBar-root') as HTMLElement | null;
   return el ? Math.max(0, Math.round(el.getBoundingClientRect().bottom)) : 56;
@@ -124,9 +111,7 @@ function DeskBody({ projectKey, ui, setUi, filterMode, onFilterModeChange }: { p
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const { signedIn } = useContext(AuthContext);
-  const lab = useLab();
   const deskPath = useContext(DeskPathContext);
-  const labSignIn = useContext(DeskSignInContext);
 
   const [st, setSt] = useState<ProjectState | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -813,8 +798,8 @@ function DeskBody({ projectKey, ui, setUi, filterMode, onFilterModeChange }: { p
     </Box>
   ) : gameView;
 
-  // lab picFix: open picture reports (minor / text in a picture) = the first release waits, say so loudly
-  const picsOpen = lab('picFix') && p.status !== 'published' && (st.role === 'trusted' || st.role === 'moderator' || st.role === 'coordinator') ? st.pictures_open ?? 0 : 0;
+  // open picture reports (minor / text in a picture) = the first release waits, say so loudly
+  const picsOpen = p.status !== 'published' && (st.role === 'trusted' || st.role === 'moderator' || st.role === 'coordinator') ? st.pictures_open ?? 0 : 0;
   const signChip = (
     <>
       <Tooltip title={t('Proofreaders who finished the game. Three and no disputes = ready to publish.', '끝까지 플레이한 검수자. 3명 + 논쟁 없음 = 게시 준비 완료.')}>
@@ -917,7 +902,6 @@ function DeskBody({ projectKey, ui, setUi, filterMode, onFilterModeChange }: { p
       <Box sx={{ position: 'sticky', top: 0, zIndex: 1, display: 'flex', justifyContent: 'center', bgcolor: 'background.paper', pt: 0.75 }}>
         <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'divider' }} />
       </Box>
-      {lab('mKbDebug') && <KbReadout area={area} />}
       {sheet && sheetDesk && (
         <DeskContext.Provider value={sheetDesk}>
           <UnitPanel key={sheet} u={sheet} compact onDone={() => setSheet(null)} keyboard={area.kb} />
@@ -1087,7 +1071,7 @@ function DeskBody({ projectKey, ui, setUi, filterMode, onFilterModeChange }: { p
         {!st.can_write && (
           <Alert severity="info" sx={{ borderRadius: 0, py: 0 }}
             action={st.role === 'guest' ? (
-              <Button size="small" color="inherit" variant="outlined" onClick={() => (labSignIn ? labSignIn() : window.location.assign('/login'))} sx={{ py: 0 }} data-tour="signin">
+              <Button size="small" color="inherit" variant="outlined" onClick={() => window.location.assign('/login')} sx={{ py: 0 }} data-tour="signin">
                 {t('Sign in', '로그인')}
               </Button>
             ) : undefined}>
@@ -1166,7 +1150,7 @@ function DeskBody({ projectKey, ui, setUi, filterMode, onFilterModeChange }: { p
           note={(msg) => setToastMsg({ msg, sev: 'info' })} />
       )}
       <CreditsDialog open={creditsDialog} onClose={() => setCreditsDialog(false)} projectKey={p.key} canWrite={st.can_write}
-        signIn={labSignIn ?? (() => window.location.assign('/login'))} />
+        signIn={() => window.location.assign('/login')} />
       <Snackbar
         open={!!toastMsg} autoHideDuration={4000} onClose={() => setToastMsg(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
@@ -1212,7 +1196,6 @@ function CoordinatorBox() {
 function PublishBox() {
   const t = useT();
   const d = useDesk();
-  const lab = useLab();
   const p = d.st.project;
   const storeKey = `tr-publish-job:${d.key}`;
   const [job, setJob] = useState<ImportJob | null>(null);
@@ -1245,7 +1228,7 @@ function PublishBox() {
     setBusy(false);
   };
 
-  const picsOpen = lab('picFix') && p.status !== 'published' ? d.st.pictures_open ?? 0 : 0;
+  const picsOpen = p.status !== 'published' ? d.st.pictures_open ?? 0 : 0;
   return (
     <Box sx={{ mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
       {picsOpen > 0 && (

@@ -29,7 +29,6 @@ import { useCtxLabel } from './ctx';
 import { Diff } from './diff';
 import { ApiError, Comment, Edit, WallItem, trApi } from './api';
 import { CommentBox, CommentCard, EditCard } from './cards';
-import { useLab } from './lab/flags';
 import { MinorImageDialog, PictureFixStatus, PictureReportKind, ReplacePictureDialog } from './MinorImage';
 import { useDesk } from './deskContext';
 import { useT } from './i18n';
@@ -65,7 +64,6 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
   const [minorOpen, setMinorOpen] = useState(false);
   const [picKind, setPicKind] = useState<PictureReportKind>('minor_image');
   const [replaceOpen, setReplaceOpen] = useState(false);
-  const lab = useLab();
   const [reportAt, setReportAt] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [talk, setTalk] = useState(false);
@@ -268,7 +266,7 @@ export default function UnitPanel({ u, compact, onDone, inline, onClose, keyboar
       <MenuItem onClick={() => { setReportAt(null); setPicKind('minor_image'); setMinorOpen(true); }} sx={{ color: 'error.light' }}>
         <ListItemIcon><KIND_ICON.minor_image fontSize="small" color="error" /></ListItemIcon>{t('A picture shows a minor…', '그림에 미성년자가 있어요…')}
       </MenuItem>
-      {d.canModerate && lab('picFix') && (
+      {d.canModerate && (
         <MenuItem onClick={() => { setReportAt(null); setReplaceOpen(true); }}>
           <ListItemIcon><ImageReplaceIcon fontSize="small" /></ListItemIcon>{t('Replace the picture…', '그림 교체…')}
         </MenuItem>

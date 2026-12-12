@@ -76,3 +76,6 @@ export function useDesk(): Desk {
   if (!d) throw new Error('useDesk outside TranslateDesk');
   return d;
 }
+
+// Where the desk lives (/translate); its pages build links from it.
+export const DeskPathContext = createContext('/translate');

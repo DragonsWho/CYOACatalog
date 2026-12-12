@@ -1,0 +1,331 @@
+// Folders and "My notes" of the favorites: one floating window in the notebook's look (PC), a pull-out drawer
+// (phones). Folder rows and the notes are drop targets for a dragged card.
+
+import { useEffect, useState } from 'react';
+import { Box, Drawer, IconButton, Menu, MenuItem, Stack, Tab, Tabs, TextField, Tooltip, Typography, alpha, useTheme } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import EditNoteIcon from '@mui/icons-material/EditNote';
+import CloseIcon from '@mui/icons-material/Close';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import RemoveIcon from '@mui/icons-material/Remove';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import type { Game } from '../../../pocketbase/pocketbase';
+import { useLibActions, useLibStore } from './store';
+import { useLib } from './flags';
+import { useDrag } from './drag';
+import Desk from './Desk';
+import { WANT } from './ui';
+
+function readLS<T>(k: string, def: T): T {
+  try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; }
+}
+function writeLS(k: string, v: unknown) {
+  try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ }
+}
+
+export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void }) {
+  const { st } = useLibStore();
+  const A = useLibActions();
+  const { over, active } = useDrag();
+  const theme = useTheme();
+  const tint = (a: number) => alpha(theme.palette.primary.main, a);
+  const [menu, setMenu] = useState<{ el: HTMLElement; id: string } | null>(null);
+  const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  return (
+    <Box data-lab="folders">
+      {st.folders.map((f) => (rename?.id === f.id ? (
+        <TextField key={f.id} autoFocus size="small" fullWidth value={rename.name} onChange={(e) => setRename({ id: f.id, name: e.target.value })}
+          onBlur={() => { A.renameFolder(f.id, rename.name); setRename(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { A.renameFolder(f.id, rename.name); setRename(null); } if (e.key === 'Escape') setRename(null); }}
+          sx={{ '& input': { fontSize: 14, py: 0.6 } }} />
+      ) : (
+        <Stack key={f.id} direction="row" alignItems="center" data-drop={`folder:${f.id}`} onClick={() => onShelf(`f:${f.id}`)}
+          sx={{
+            px: 1.25, py: 0.6, mb: 0.5, borderRadius: '10px', cursor: 'pointer', fontSize: 14, transition: 'all .12s',
+            color: shelf === `f:${f.id}` ? 'text.primary' : 'text.secondary', fontWeight: shelf === `f:${f.id}` ? 600 : 400,
+            bgcolor: over === `folder:${f.id}` ? `${f.color}40` : shelf === `f:${f.id}` ? tint(0.15) : tint(0.05),
+            outline: active ? `1px dashed ${over === `folder:${f.id}` ? f.color : 'rgba(255,255,255,.18)'}` : 'none',
+            '&:hover': { bgcolor: tint(0.1) }, '&:hover .fmenu': { opacity: 1 },
+          }}>
+          <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: f.color, mr: 1.25, flexShrink: 0 }} />
+          <Box sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</Box>
+          <Typography sx={{ fontSize: 12, color: 'text.disabled', ml: 1 }}>{counts.get(`f:${f.id}`) ?? 0}</Typography>
+          <IconButton className="fmenu" size="small" sx={{ p: 0.1, ml: 0.5, opacity: 0 }} onClick={(e) => { e.stopPropagation(); setMenu({ el: e.currentTarget, id: f.id }); }}>
+            <MoreHorizIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Stack>
+      )))}
+      {adding === null ? (
+        <Stack direction="row" alignItems="center" onClick={() => setAdding('')} sx={{ px: 1.25, py: 0.6, borderRadius: '10px', color: 'text.secondary', cursor: 'pointer', fontSize: 14, '&:hover': { color: 'text.primary', bgcolor: tint(0.05) } }}>
+          <AddIcon sx={{ fontSize: 16, mr: 1 }} /> New folder
+        </Stack>
+      ) : (
+        <TextField autoFocus size="small" fullWidth placeholder="Folder name" value={adding} onChange={(e) => setAdding(e.target.value)}
+          onBlur={() => { if (adding.trim()) A.addFolder(adding); setAdding(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { if (adding.trim()) A.addFolder(adding); setAdding(null); } if (e.key === 'Escape') setAdding(null); }}
+          sx={{ '& input': { fontSize: 14, py: 0.6 } }} />
+      )}
+      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
+        <MenuItem dense onClick={() => { const f = st.folders.find((x) => x.id === menu!.id); if (f) setRename({ id: f.id, name: f.name }); setMenu(null); }}>Rename</MenuItem>
+        <MenuItem dense onClick={() => A.recolorFolder(menu!.id)}>Change colour</MenuItem>
+        <MenuItem dense onClick={() => { A.deleteFolder(menu!.id); setMenu(null); }} sx={{ color: 'error.light' }}>Delete folder (games stay)</MenuItem>
+      </Menu>
+    </Box>
+  );
+}
+
+// winFit, a short window: the folders as one row of chips (pick, drop a card on; manage them in a taller window).
+function FolderChips({ shelf, counts, onShelf }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void }) {
+  const { st } = useLibStore();
+  const A = useLibActions();
+  const { over, active } = useDrag();
+  const theme = useTheme();
+  const tint = (a: number) => alpha(theme.palette.primary.main, a);
+  return (
+    <Stack direction="row" spacing={0.5} data-lab="folders winFit" sx={{ flexShrink: 0, overflowX: 'auto', scrollbarWidth: 'none', cursor: 'auto', pb: 0.25 }}>
+      {st.folders.map((f) => (
+        <Stack key={f.id} direction="row" alignItems="center" data-drop={`folder:${f.id}`} onClick={() => onShelf(`f:${f.id}`)} title={`${counts.get(`f:${f.id}`) ?? 0} games`}
+          sx={{
+            px: 1, py: 0.35, borderRadius: '8px', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0,
+            color: shelf === `f:${f.id}` ? 'text.primary' : 'text.secondary', fontWeight: shelf === `f:${f.id}` ? 600 : 400,
+            bgcolor: over === `folder:${f.id}` ? `${f.color}40` : shelf === `f:${f.id}` ? tint(0.15) : tint(0.05),
+            outline: active ? `1px dashed ${over === `folder:${f.id}` ? f.color : 'rgba(255,255,255,.18)'}` : 'none',
+            '&:hover': { bgcolor: tint(0.1) },
+          }}>
+          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: f.color, mr: 0.75 }} />{f.name}
+        </Stack>
+      ))}
+      <Tooltip title="New folder">
+        <Stack alignItems="center" justifyContent="center" onClick={() => A.addFolder(`Folder ${st.folders.length + 1}`)}
+          sx={{ px: 0.75, borderRadius: '8px', cursor: 'pointer', color: 'text.secondary', flexShrink: 0, '&:hover': { color: 'text.primary', bgcolor: tint(0.05) } }}>
+          <AddIcon sx={{ fontSize: 16 }} />
+        </Stack>
+      </Tooltip>
+    </Stack>
+  );
+}
+
+interface PanelProps {
+  folders: boolean;
+  desk: boolean;
+  pool: Game[];
+  shelf: string;
+  counts: Map<string, number>;
+  onShelf: (s: string) => void;
+}
+
+const label = (t: string) => (
+  <Typography sx={{ fontSize: 11, color: 'rgba(255,255,255,.5)', textTransform: 'uppercase', letterSpacing: 1, fontWeight: 700, px: 0.5, mb: 0.5 }}>{t}</Typography>
+);
+
+// The notes with a drop zone: a card dropped here becomes a link at the end of the notes.
+function NotesDrop({ pool, grow, minH }: { pool: Game[]; grow?: boolean; minH?: number }) {
+  const { over, active } = useDrag();
+  return (
+    <Box data-drop="notes" sx={{
+      display: 'flex', flexDirection: 'column', minHeight: 0, borderRadius: '9px', ...(grow ? { flex: 1 } : { height: '60vh' }),
+      outline: active ? `1px dashed ${over === 'notes' ? WANT : 'rgba(255,255,255,.18)'}` : 'none', outlineOffset: 2,
+      bgcolor: over === 'notes' ? 'rgba(79,195,247,.08)' : undefined,
+    }}>
+      <Desk pool={pool} minH={minH} />
+    </Box>
+  );
+}
+
+// ----- one window for folders and notes, in the look of the static games' notebook window (Notebook/v2/PcWindow
+// with winTone): grab it by anything that is not a control, pull an edge or a corner to resize, closer than
+// MAG px to a screen edge it sticks there (that side loses its border and rounding). Place, size, fold:
+// localStorage.
+
+interface WinRect { x: number; y: number; w: number; h: number; fold?: boolean }
+type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+const MAG = 18, MIN_W = 260, MIN_H = 160, RAD = 12, HEAD_H = 42, WIN_Z = 1140;
+// winLine: folded = one input line; a window pulled shorter than FOLD_CUT folds into it, pulled taller unfolds.
+const LINE_H = 44, FOLD_CUT = 112;
+// winFit: rough heights for "the folders no longer fit as a list" – fixed numbers, so nothing flips while typing.
+const LABEL_H = 22, FOLDER_ROW = 34, NOTES_MIN = 96;
+// winDark: the site's own surfaces instead of the old calculator grey.
+const DARK = { bg: '#1c1c1c', bd: '#333333', head: '#2a2a2a', field: '#141414' };
+const NO_GRAB = 'button, input, textarea, a, [contenteditable], [role="button"], [role="menu"], [data-nb-nograb], [data-drop]';
+const CURSOR: Record<Edge | 'move', string> = {
+  move: 'grabbing', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize',
+};
+const ZONES: { e: Edge; sx: Record<string, number> }[] = [
+  { e: 'n', sx: { top: -4, left: 12, right: 12, height: 8 } }, { e: 's', sx: { bottom: -4, left: 12, right: 12, height: 8 } },
+  { e: 'w', sx: { left: -4, top: 12, bottom: 12, width: 8 } }, { e: 'e', sx: { right: -4, top: 12, bottom: 12, width: 8 } },
+  { e: 'nw', sx: { top: -5, left: -5, width: 17, height: 17 } }, { e: 'ne', sx: { top: -5, right: -5, width: 17, height: 17 } },
+  { e: 'sw', sx: { bottom: -5, left: -5, width: 17, height: 17 } }, { e: 'se', sx: { bottom: -5, right: -5, width: 17, height: 17 } },
+];
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+// the screen minus the scrollbar; top = the bottom of the site header while it is on screen
+function readVp() {
+  const d = document.documentElement;
+  const head = document.querySelector('.MuiAppBar-root') ?? document.querySelector('header');
+  const b = head ? head.getBoundingClientRect().bottom : 0;
+  return { vw: d.clientWidth, vh: d.clientHeight, top: b > 0 ? Math.round(b) : 0 };
+}
+const snap = (p: number, edge: number) => (Math.abs(p - edge) <= MAG ? edge : p);
+
+export function NotesWindow({ folders, desk, pool, shelf, counts, onShelf, onClose }: PanelProps & { onClose: () => void }) {
+  const { on } = useLib();
+  const { st: lib } = useLibStore();
+  const A = useLibActions();
+  const fit = on('winFit'), lineMode = on('winLine') && desk, dark = on('winDark');
+  const [line, setLine] = useState('');
+  const [vp, setVp] = useState(readVp);
+  useEffect(() => {
+    const on = () => setVp(readVp());
+    window.addEventListener('resize', on);
+    window.addEventListener('scroll', on, { passive: true });
+    return () => { window.removeEventListener('resize', on); window.removeEventListener('scroll', on); };
+  }, []);
+  const [rect, setRect] = useState<WinRect>(() => readLS('lib.lab.notesWin', { x: Math.max(0, window.innerWidth - 360), y: 230, w: 340, h: 540 }));
+  const [live, setLive] = useState<{ r: WinRect; edge: Edge | 'move' } | null>(null);
+  useEffect(() => writeLS('lib.lab.notesWin', rect), [rect]);
+
+  const r0 = live?.r ?? rect;
+  const w = clamp(r0.w, MIN_W, vp.vw);
+  const folded = !!r0.fold;
+  const asLine = folded && lineMode;
+  const h = folded ? (lineMode ? LINE_H : HEAD_H) : clamp(r0.h, MIN_H, vp.vh - vp.top);
+  // winFit: the folders shrink to a row of chips when the list and a few lines of notes no longer fit
+  const inner = h - HEAD_H - 16 - 8;
+  const chips = fit && folders && desk && inner < LABEL_H + (lib.folders.length + 1) * FOLDER_ROW + LABEL_H + NOTES_MIN;
+  const x = clamp(r0.x, 0, Math.max(0, vp.vw - w));
+  const y = clamp(r0.y, vp.top, Math.max(vp.top, vp.vh - h));
+  const st = { l: x <= 0.5, r: vp.vw - (x + w) <= 0.5, t: y - vp.top <= 0.5, b: vp.vh - (y + h) <= 0.5 };
+  const rad = (a: boolean, b: boolean) => (a || b ? 0 : RAD);
+
+  const begin = (e: React.PointerEvent, edge: Edge | 'move') => {
+    if (e.button !== 0) return;
+    if (edge === 'move' && (e.target as Element).closest(NO_GRAB)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const start = { x, y, w, h, fold: rect.fold }; // h: as seen (a folded window – its line or head)
+    const keepH = folded ? Math.max(MIN_H, rect.h) : h; // the height to come back to after a fold
+    const sx = e.clientX, sy = e.clientY;
+    let last = start;
+    let on = edge !== 'move'; // a move starts after a few px: a click on the head stays a click
+    if (on) setLive({ r: start, edge });
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      if (!on) { if (Math.abs(dx) + Math.abs(dy) < 4) return; on = true; }
+      const v = readVp();
+      if (edge === 'move') {
+        const vis = start.h;
+        let nx = snap(start.x + dx, 0), ny = snap(start.y + dy, v.top);
+        if (Math.abs(v.vw - (nx + start.w)) <= MAG) nx = v.vw - start.w;
+        if (Math.abs(v.vh - (ny + vis)) <= MAG) ny = v.vh - vis;
+        last = { ...start, x: nx, y: ny, h: keepH };
+      } else {
+        const minH = lineMode ? LINE_H : MIN_H;
+        let L = start.x, R = start.x + start.w, T = start.y, B = start.y + start.h;
+        if (edge.includes('w')) L = clamp(snap(L + dx, 0), 0, R - MIN_W);
+        if (edge.includes('e')) R = clamp(snap(R + dx, v.vw), L + MIN_W, v.vw);
+        if (edge.includes('n')) T = clamp(snap(T + dy, v.top), v.top, B - minH);
+        if (edge.includes('s')) B = clamp(snap(B + dy, v.vh), T + minH, v.vh);
+        // pulled sideways a folded line stays a line; pulled in height it folds below the cut
+        const fold = lineMode && (/[ns]/.test(edge) ? B - T < FOLD_CUT : !!start.fold);
+        last = { ...start, x: L, y: fold && edge.includes('n') ? B - LINE_H : T, w: R - L, h: fold ? keepH : Math.max(MIN_H, B - T), fold };
+      }
+      setLive({ r: last, edge });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (on) setRect((o) => ({ ...last, h: last.fold ? o.h : last.h }));
+      setLive(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const title = folders && desk ? 'Folders & notes' : folders ? 'Folders' : 'My notes';
+  const addLine = (t: string) => {
+    const v = t.trim();
+    if (!v) return;
+    A.setDesk(`${lib.desk.replace(/\s+$/, '')}${lib.desk.trim() ? '\n' : ''}${v}`);
+    setLine('');
+  };
+  return (
+    <>
+      {live && <Box sx={{ position: 'fixed', inset: 0, zIndex: WIN_Z + 1, cursor: CURSOR[live.edge] }} />}
+      <Box data-lab="panels desk folders winLine winFit winDark" role="region" aria-label={title} onPointerDown={(e) => begin(e, 'move')} sx={{
+        position: 'fixed', zIndex: WIN_Z, left: x, top: y, width: w, height: h, display: 'flex', flexDirection: 'column',
+        bgcolor: dark ? DARK.bg : '#333333', color: '#dcdcdc', border: `1px solid ${dark ? DARK.bd : 'rgba(255,255,255,.14)'}`,
+        borderLeftWidth: st.l ? 0 : 1, borderRightWidth: st.r ? 0 : 1, borderTopWidth: st.t ? 0 : 1, borderBottomWidth: st.b ? 0 : 1,
+        borderRadius: `${rad(st.t, st.l)}px ${rad(st.t, st.r)}px ${rad(st.b, st.r)}px ${rad(st.b, st.l)}px`,
+        boxShadow: '0 14px 44px rgba(0,0,0,.62), 0 2px 8px rgba(0,0,0,.4)', cursor: 'grab', userSelect: live ? 'none' : undefined,
+        '--nb-field': dark ? DARK.field : '#262626',
+      }}>
+        {asLine ? (
+          // folded to one line: a grip, the note input, unfold
+          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 0.75, height: '100%', touchAction: 'none' }}>
+            <DragIndicatorIcon aria-hidden sx={{ fontSize: 18, color: 'rgba(255,255,255,.32)', flexShrink: 0 }} />
+            <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
+              <Desk pool={pool} single value={line} onChange={setLine} onEnter={addLine} placeholder="Add a note… (@ links a game)" />
+            </Box>
+            <Tooltip title="Unfold – or pull the edge">
+              <IconButton size="small" onClick={() => setRect((o) => ({ ...o, fold: false }))}><OpenInFullIcon sx={{ fontSize: 15 }} /></IconButton>
+            </Tooltip>
+          </Stack>
+        ) : (
+          <Stack direction="row" alignItems="center" spacing={0.5} sx={{
+            px: 1, height: HEAD_H, flexShrink: 0, touchAction: 'none',
+            borderBottom: folded ? 0 : `1px solid ${dark ? DARK.head : '#484848'}`,
+          }}>
+            <DragIndicatorIcon aria-hidden sx={{ fontSize: 18, color: 'rgba(255,255,255,.32)', ml: -0.25 }} />
+            <Typography noWrap sx={{ fontWeight: 800, fontSize: 15, flex: 1 }}>{title}</Typography>
+            <Tooltip title={folded ? 'Unfold' : lineMode ? 'Fold to one line – for a quick note' : 'Fold to the title'}>
+              <IconButton size="small" onClick={() => setRect((o) => ({ ...o, fold: !o.fold }))}>
+                {folded ? <OpenInFullIcon sx={{ fontSize: 15 }} /> : <RemoveIcon sx={{ fontSize: 17 }} />}
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Close – the notes button in the Favorites row opens it again">
+              <IconButton size="small" onClick={onClose}><CloseIcon sx={{ fontSize: 17 }} /></IconButton>
+            </Tooltip>
+          </Stack>
+        )}
+        {!folded && (
+          <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', p: 1, gap: 1 }}>
+            {folders && (chips ? <FolderChips shelf={shelf} counts={counts} onShelf={onShelf} /> : (
+              <Box sx={{ flexShrink: 0, cursor: 'auto', ...(fit ? {} : { maxHeight: desk ? '38%' : 'none', overflowY: 'auto' }) }}>
+                {label('Folders')}
+                <FolderList shelf={shelf} counts={counts} onShelf={onShelf} />
+              </Box>
+            ))}
+            {desk && (
+              <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                {label('Notes')}
+                <NotesDrop pool={pool} grow minH={fit ? 0 : undefined} />
+              </Box>
+            )}
+          </Box>
+        )}
+        {(!folded || asLine) && ZONES.map((z) => (
+          <Box key={z.e} onPointerDown={(e) => begin(e, z.e)} sx={{ position: 'absolute', zIndex: 4, touchAction: 'none', cursor: CURSOR[z.e], ...z.sx }} />
+        ))}
+      </Box>
+    </>
+  );
+}
+
+export function DrawerPanels({ open, tab, onTab, onClose, folders, desk, pool, shelf, counts, onShelf }: PanelProps & { open: boolean; tab: 'folders' | 'desk'; onTab: (t: 'folders' | 'desk') => void; onClose: () => void }) {
+  const t = folders && desk ? tab : folders ? 'folders' : 'desk';
+  return (
+    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '88vw', sm: 360 }, bgcolor: '#222', p: 1.5 } } }}>
+      {folders && desk && (
+        <Tabs value={t} onChange={(_, v) => onTab(v)} sx={{ mb: 1.5, minHeight: 36, '& .MuiTab-root': { minHeight: 36, textTransform: 'none' } }}>
+          <Tab value="folders" label="Folders" icon={<FolderOutlinedIcon sx={{ fontSize: 16 }} />} iconPosition="start" />
+          <Tab value="desk" label="My notes" icon={<EditNoteIcon sx={{ fontSize: 16 }} />} iconPosition="start" />
+        </Tabs>
+      )}
+      {t === 'folders' ? <FolderList shelf={shelf} counts={counts} onShelf={(s) => { onShelf(s); onClose(); }} /> : <NotesDrop pool={pool} />}
+    </Drawer>
+  );
+}

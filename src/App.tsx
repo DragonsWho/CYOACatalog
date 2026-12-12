@@ -61,19 +61,17 @@ const CoordinatorPage = lazy(() => import('./components/Translate/CoordinatorPag
 const SuggestionsPage = lazy(() => import('./components/Translate/SuggestionsPage'));
 const TrRequestsPage = lazy(() => import('./components/Translate/RequestsPanel').then((m) => ({ default: m.RequestsPage })));
 const TrModeratorPage = lazy(() => import('./components/Translate/ModeratorPage'));
-// UI lab of the desk: dev server only (the branch folds away in production builds, no chunk).
-const TranslateLab = import.meta.env.DEV ? lazy(() => import('./components/Translate/lab/TranslateLab')) : null;
 const StaticLab5 = lazy(() => import('./components/StaticLab5/StaticLab5'));
 const StaticLab6 = lazy(() => import('./components/StaticLab6/StaticLab6'));
 const NotebookLab = lazy(() => import('./components/Notebook/NotebookLab'));
-// Notebook v2 (build line format): dev server only, folds away in production builds.
-const NotebookLab2 = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/NotebookLab2')) : null;
 // Game page lab (notebook + static viewer v2 bundle + card suggestions): dev server only.
 const GameLab = import.meta.env.DEV ? lazy(() => import('./components/GameLab/GameLab')) : null;
 // Note dot glow tuning (sliders): dev server only.
 const DotLab = import.meta.env.DEV ? lazy(() => import('./components/Notebook/v2/DotLab')) : null;
 // Release date backfill preview (catalog by release date over local data): dev server only.
 const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/ReleaseDate/ReleaseLab')) : null;
+// Library lab (favorites 2.0): dev server only.
+const LibraryLab = import.meta.env.DEV ? lazy(() => import('./components/Library/lab/LibraryLab')) : null;
 const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup (old /markup-lab): the crowd's card edits
 
 import {
@@ -649,7 +647,6 @@ export default function App() {
                 <Route path="/static-lab6" element={<StaticLab6 />} />
                 <Route path="/static-lab6/:key" element={<StaticLab6 />} />
                 <Route path="/notebook-lab" element={<NotebookLab />} />
-                {NotebookLab2 && <Route path="/notebook-lab2" element={<NotebookLab2 />} />}
                 {GameLab && <Route path="/game-lab" element={<GameLab filterMode={filterMode} />} />}
                 {GameLab && <Route path="/game-lab/:id" element={<GameLab filterMode={filterMode} />} />}
                 {DotLab && <Route path="/dot-lab" element={<DotLab />} />}
@@ -663,8 +660,7 @@ export default function App() {
                 <Route path="/translate/requests" element={<TrRequestsPage />} />
                 <Route path="/translate/:key" element={<TranslateDesk filterMode={filterMode} onFilterModeChange={handleFilterModeChange} />} />
                 {ReleaseLab && <Route path="/release-lab" element={<ReleaseLab />} />}
-                {TranslateLab && <Route path="/translate-lab" element={<TranslateLab />} />}
-                {TranslateLab && <Route path="/translate-lab/:key" element={<TranslateLab />} />}
+                {LibraryLab && <Route path="/library-lab" element={<LibraryLab />} />}
                 <Route path="/chat-lab" element={<Navigate to="/chat" replace />} />
                 <Route path="/chat-swipe-lab" element={<Navigate to="/chat" replace />} />
 

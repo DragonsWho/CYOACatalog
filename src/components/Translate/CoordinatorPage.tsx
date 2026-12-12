@@ -1,4 +1,4 @@
-// Coordinator's page of the translation desk (/translate/coord; in the lab /translate-lab/coord).
+// Coordinator's page of the translation desk (/translate/coord).
 // Coordinators only (the server checks each action anyway). One place for everything a coordinator does: each game's way from import to
 // a published variant with what blocks it and the next step as a button, decisions waiting across all
 // games (wishes, picture reports, quick fixes that found nothing), adding games, links to the agent
@@ -22,7 +22,7 @@ import ImportPanel from './ImportPanel';
 import { MembersPanel } from './TranslateHub';
 import { KIND_ICON, LlmIcon } from './icons';
 import { LANG_LABEL, useT } from './i18n';
-import { DeskPathContext } from './lab/flags';
+import { DeskPathContext } from './deskContext';
 
 type TabId = 'games' | 'inbox' | 'add' | 'agent' | 'team' | 'guide';
 

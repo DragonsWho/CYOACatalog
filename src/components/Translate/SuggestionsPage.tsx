@@ -22,7 +22,7 @@ import { authorLabel, timeAgo } from './cards';
 import { Diff } from './diff';
 import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } from './i18n';
 import { readable } from './text';
-import { DeskPathContext } from './lab/flags';
+import { DeskPathContext } from './deskContext';
 import { UiToggle } from './TranslateHub';
 import type { RatingProps } from './rating';
 

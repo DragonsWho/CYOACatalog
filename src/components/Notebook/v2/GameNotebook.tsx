@@ -1,5 +1,5 @@
-// The notebook on a real static game page – the site's beta (utils/beta). What the lab page (NotebookLab2) does
-// around NotebookV2, for a catalogue game, with every lab variant on (GameDetails provides NB_ALL): the account's
+// The notebook on a real static game page: NotebookV2 for a catalogue game, with every former lab variant on
+// (GameDetails provides NB_ALL): the account's
 // notebook and the old calculator's saves (site.ts), posting builds to this game's comments, jumps into the game's
 // pages, the chapter bar over them, "Go to" with the pages' small pictures. The page's own part (room for the
 // window, the view modes, exact-size pages) stays in GameDetails / GameContent.

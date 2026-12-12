@@ -203,7 +203,7 @@ export function MinorImageDialog({ u, picked, open, onClose, onDone, kind = 'min
   );
 }
 
-// Trusted+ (lab flag picFix): put a picture of the game in place of another one by hand – a redrawn or
+// Trusted+: put a picture of the game in place of another one by hand – a redrawn or
 // translated picture. With `comment` it answers that report (the server resolves it).
 export function ReplacePictureDialog({ u, comment, open, onClose, onDone }: {
   u: string; comment?: string; open: boolean; onClose: () => void; onDone?: () => void;

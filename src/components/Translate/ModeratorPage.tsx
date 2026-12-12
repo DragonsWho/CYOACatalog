@@ -15,7 +15,7 @@ import { ApiError, CoordDigest, CoordItem, CoordNote, CoordReport, Role, trApi }
 import { timeAgo } from './cards';
 import { Diff } from './diff';
 import { readable } from './text';
-import { DeskPathContext } from './lab/flags';
+import { DeskPathContext } from './deskContext';
 import { Tab, Tabs } from '@mui/material';
 import ReleasePanel, { Tip } from './ReleasePanel';
 import NewGamesPanel from './NewGamesPanel';

@@ -25,7 +25,7 @@ import { LANG_LABEL, UiLang, UiLangContext, initialUiLang, storeUiLang, useT } f
 import HowItWorks from './HowItWorks';
 import { badgesFor, deadlineLeft, weekStart } from './progress';
 import { BADGE_ICON, DeadlineIcon, PickIcon } from './icons';
-import { DeskPathContext } from './lab/flags';
+import { DeskPathContext } from './deskContext';
 import { useReleaseLine } from './release';
 import { RatingProps, ratingFits } from './rating';
 

@@ -1,5 +1,5 @@
-// UI lab switches for the notebook (/notebook-lab2): variants still being tried. Outside the lab the
-// set is empty, so everything stays as it was.
+// Former UI lab switches of the notebook (the /notebook-lab2 page is retired). The game page runs with all of
+// them on (NB_ALL); an empty set = the old variants.
 
 import { createContext, useContext } from 'react';
 
@@ -15,7 +15,7 @@ export type NbFlag =
 
 export const NbLabContext = createContext<ReadonlySet<NbFlag>>(new Set());
 
-// Every variant – the site's beta (utils/beta) runs the lab's page with all of them on, no switches. A record, so a
+// Every variant – the game page runs with all of them on, no switches. A record, so a
 // flag added to the type above and forgotten here is a type error.
 const EVERY: Record<NbFlag, 1> = {
   ownZoom: 1, headHide: 1, zoomPin: 1, fastHide: 1, slimBar: 1, bar6: 1, softPM: 1, negMark: 1, holdRepeat: 1, curPanel: 1, pointsList: 1,

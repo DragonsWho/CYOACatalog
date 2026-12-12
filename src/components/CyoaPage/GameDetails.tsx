@@ -352,7 +352,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   const exactPages = pagesOn && !!pageDims && pageDims.length === (pagesGame?.cyoa_pages?.length ?? 0);
   const dimsPending = pagesOn && pageDims === undefined;
   // game lab ownZoom (phone): the whole page lives in a full-screen scroller and the game zooms itself – the page
-  // never zooms, so the notebook's bar stays glued to the screen; double tap 2.5× / back (as /notebook-lab2)
+  // never zooms, so the notebook's bar stays glued to the screen; double tap 2.5× / back
   const ownOn = inLab && gl('ownZoom') && nbOn && !nbWide;
   // cards: the bundle's markup layer over its pages; needs the bundle pages on screen and the notebook to write to
   const cardsOn = inLab && gl('cards') && nbOn && !!reading.view && !!reading.manifest?.pages.some((p) => p.markup);

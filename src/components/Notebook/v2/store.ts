@@ -50,7 +50,7 @@ interface Data {
 
 export type NbData = Data;
 const EMPTY: Data = { v: 1, runs: [], events: [], active: {}, view: 'build' };
-let prefix = 'nb2.data'; // the lab switches to its own key (NotebookLab2: nbConfigure('cafe_nb2_lab_v1'))
+let prefix = 'nb2.data';
 let owner: string | null = null;
 const keyOf = (o: string | null) => (o ? `${prefix}.u.${o}` : prefix);
 

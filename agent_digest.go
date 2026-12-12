@@ -18,7 +18,7 @@ import (
 
 const digestBase = "https://cyoa.cafe"
 
-// complaint words in a comment: the game may be broken (no @moderator needed)
+// words that may report a problem: such lines get a mark (everything is listed anyway)
 var digestComplaint = regexp.MustCompile(`(?i)\b(broken|not (?:loading|working|load|work)|doesn'?t (?:load|work)|won'?t (?:load|work)|can'?t (?:load|open|select|pick|choose)|missing|404|error|bug(?:ged|gy)?|glitch|black screen|blank|stuck|images? (?:are|is) (?:gone|missing|broken)|new version|updated? version|outdated|duplicate|dupe|wrong (?:link|points?|cost))\b`)
 
 func registerAgentDigest(app core.App) {
@@ -53,7 +53,7 @@ func buildAgentDigest(app core.App, now time.Time) (string, error) {
 	day := now.Add(-24 * time.Hour).Format("2006-01-02 15:04:05.000Z")
 	w := &digestW{}
 	w.f("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\">"+
-		"<title>cyoa.cafe – moderation digest</title></head><body>\n<h1>cyoa.cafe – moderation digest</h1>\n<p>Built %s UTC. Public data only. Last 24 hours unless said otherwise.</p>\n", now.Format("2006-01-02 15:04"))
+		"<title>cyoa.cafe – moderation digest</title><style>"+digestCSS+"</style></head><body>\n<h1>cyoa.cafe – moderation digest</h1>\n<p>Built %s UTC. Public data only. Long messages are cut to one line – click to open.</p>\n", now.Format("2006-01-02 15:04"))
 
 	titles := map[string][2]string{} // game id → title, slug
 	title := func(id string) (string, string) {
@@ -75,7 +75,7 @@ func buildAgentDigest(app core.App, now time.Time) (string, error) {
 		return fmt.Sprintf("<a href=\"%s/game/%s\">%s</a>", digestBase, html.EscapeString(s), de(t, 80))
 	}
 
-	// ---- comments: complaints first
+	// ---- comments (left) and chat (right): everything fresh, builds skipped, one line each
 	type cm struct {
 		ID      string `db:"id"`
 		Game    string `db:"game"`
@@ -88,37 +88,44 @@ func buildAgentDigest(app core.App, now time.Time) (string, error) {
 	_ = app.DB().Select("c.id", "c.game", "c.content", "c.created", "c.parent", "COALESCE(u.username, '') AS by").
 		From("comments c").LeftJoin("users u", dbx.NewExp("u.id = c.author")).
 		Where(dbx.NewExp("c.created > {:d} AND (c.deleted IS NULL OR c.deleted = 0 OR c.deleted = '')", dbx.Params{"d": day})).
-		OrderBy("c.created DESC").Limit(300).All(&cms)
-	var bad, rest []cm
+		OrderBy("c.created DESC").Limit(200).All(&cms)
+	w.f("<div class=\"cols\"><section>\n")
+	shown := 0
+	var lines strings.Builder
 	for _, c := range cms {
 		if strings.Contains(c.Content, "```cyoa") || len(c.Content) > 3000 { // builds
 			continue
 		}
-		if digestComplaint.MatchString(c.Content) || strings.Contains(strings.ToLower(c.Content), "@moderator") {
-			bad = append(bad, c)
-		} else {
-			rest = append(rest, c)
-		}
-	}
-	row := func(c cm) {
+		shown++
 		reply := ""
 		if c.Parent != "" {
-			reply = " (reply)"
+			reply = " ↳"
 		}
-		w.f("<li>%s · %s · <b>%s</b>%s: %s</li>\n", c.Created[:16], gameLink(c.Game), de(c.By, 40), reply, de(c.Content, 400))
+		lines.WriteString(digestLine(c.Created, gameLink(c.Game)+reply, c.By, c.Content))
 	}
-	w.f("<h2>Comments that may report a problem (%d)</h2>\n<ul>\n", len(bad))
-	for _, c := range bad {
-		row(c)
-	}
-	w.f("</ul>\n<h2>Other comments (%d, builds skipped, newest 60)</h2>\n<ul>\n", len(rest))
-	for i, c := range rest {
-		if i >= 60 {
-			break
+	w.f("<h2>Comments under games, last 24 h (%d, builds skipped)</h2>\n%s</section>\n<section>\n", shown, lines.String())
+	for _, ch := range digestChannels {
+		crec, err := app.FindFirstRecordByFilter("shoutbox_channels", "slug = {:s} && is_private = false", dbx.Params{"s": ch})
+		if err != nil {
+			continue
 		}
-		row(c)
+		type msg struct {
+			Created string `db:"created"`
+			Text    string `db:"text"`
+			By      string `db:"by"`
+		}
+		var ms []msg
+		_ = app.DB().Select("m.created", "m.text", "COALESCE(NULLIF(m.anon_mask, ''), u.username, '') AS by").
+			From("shoutbox_messages m").LeftJoin("users u", dbx.NewExp("u.id = m.user")).
+			Where(dbx.NewExp("m.channel = {:c} AND m.created > {:d} AND TRIM(COALESCE(m.text, '')) != ''",
+				dbx.Params{"c": crec.Id, "d": now.Add(-7 * 24 * time.Hour).Format("2006-01-02 15:04:05.000Z")})).
+			OrderBy("m.created DESC").Limit(60).All(&ms)
+		w.f("<h2>Chat: %s (last 7 days, %d)</h2>\n", de(crec.GetString("title"), 60), len(ms))
+		for _, m := range ms {
+			w.f("%s", digestLine(m.Created, "", m.By, m.Text))
+		}
 	}
-	w.f("</ul>\n")
+	w.f("</section></div>\n")
 
 	// ---- markup edits (crowd card markup of clickable static games)
 	type mg struct {
@@ -166,31 +173,6 @@ func buildAgentDigest(app core.App, now time.Time) (string, error) {
 		w.f("</ul>\n")
 	}
 
-	// ---- tag votes
-	if recs, err := app.FindRecordsByFilter("game_tag_votes", "updated > {:d}", "-updated", 50, 0, dbx.Params{"d": day}); err == nil {
-		w.f("<h2>Tag votes changed (%d shown)</h2>\n<ul>\n", len(recs))
-		for _, r := range recs {
-			tag := r.GetString("tagId")
-			if t, err := app.FindRecordById("tags", tag); err == nil {
-				tag = t.GetString("name")
-			}
-			on := "proposed"
-			if g, err := app.FindRecordById("games", r.GetString("gameId")); err == nil {
-				for _, id := range g.GetStringSlice("tags") {
-					if id == r.GetString("tagId") {
-						on = "on the game"
-					}
-				}
-			}
-			score := r.GetInt("votes")
-			if on == "proposed" {
-				score += 1000 // proposals live in a low band: votes = -1000 + score (tag-vote, proposedBase)
-			}
-			w.f("<li>%s · %s · tag <b>%s</b> (%s) · score %d</li>\n", r.GetString("updated")[:16], gameLink(r.GetString("gameId")), de(tag, 40), on, score)
-		}
-		w.f("</ul>\n")
-	}
-
 	// ---- new games, review queue (count only: the queue is not public)
 	if recs, err := app.FindRecordsByFilter("games", "created > {:d} && hidden != true", "-created", 100, 0, dbx.Params{"d": day}); err == nil {
 		w.f("<h2>New games in the catalog (%d)</h2>\n<ul>\n", len(recs))
@@ -213,6 +195,37 @@ func buildAgentDigest(app core.App, now time.Time) (string, error) {
 	w.f("<h2>Review queue: %d games waiting</h2>\n<p>Oldest since %s. Details only for moderators: <a href=\"%s/moderator/agent\">%s/moderator/agent</a></p>\n", rq.N, oldest, digestBase, digestBase)
 	w.f("</body></html>\n")
 	return w.b.String(), nil
+}
+
+// public chat rooms worth a moderator's eye: Feedback and the Clickable Static / Translation Desk threads
+var digestChannels = []string{"suggestions", "c-88fvskabcr4hcm3m", "c-j44lqn4b3zq0effq"}
+
+const digestCSS = `body{font:14px/1.4 sans-serif;margin:12px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}` +
+	`@media(max-width:900px){.cols{grid-template-columns:1fr}}h2{font-size:16px;margin:14px 0 4px}` +
+	`.l,summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}details p{margin:2px 0 6px 12px;white-space:pre-wrap}` +
+	`.flag{color:#c00;font-weight:bold}`
+
+// one line per message; a long one opens on click
+func digestLine(at, where, by, text string) string {
+	mark := ""
+	if digestComplaint.MatchString(text) || strings.Contains(strings.ToLower(text), "@moderator") {
+		mark = "<span class=\"flag\">[problem?]</span> "
+	}
+	when := at
+	if len(when) > 16 {
+		when = when[5:16]
+	}
+	head := fmt.Sprintf("%s%s · %s<b>%s</b>: ", mark, when, func() string {
+		if where == "" {
+			return ""
+		}
+		return where + " · "
+	}(), de(by, 40))
+	flat := strings.Join(strings.Fields(text), " ")
+	if len([]rune(flat)) <= 110 {
+		return "<div class=\"l\">" + head + html.EscapeString(flat) + "</div>\n"
+	}
+	return "<details><summary>" + head + de(flat, 110) + "</summary><p>" + html.EscapeString(strings.TrimSpace(text)) + "</p></details>\n"
 }
 
 func digestWhy(s string) string {

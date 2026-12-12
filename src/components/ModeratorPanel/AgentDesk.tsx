@@ -1,11 +1,11 @@
 // /moderator/agent: one-item-per-screen moderation for the cloud moderator account (CafeAgent) working in a
 // browser while the owner watches the chat. Queues: crowd markup edits, the review queue, translation
-// edits, tag votes. Every button has a text label; items can be ticked and decided in one go. Uses the same endpoints as
+// edits. Tag votes stay with the players (owner, 2026-12-12). Every button has a text label; items can be ticked and decided in one go. Uses the same endpoints as
 // the regular desks (/markup, /moderator/review, /translate) – no new rights, the account's permissions apply.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Checkbox, Container, FormControlLabel, Link, Typography } from '@mui/material';
-import { authedFetch, pb } from '../../pocketbase/pocketbase';
+import { authedFetch } from '../../pocketbase/pocketbase';
 import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
 import type { MkOp } from '../Markup/model';
 import { opText, priceText } from '../Markup/model';
@@ -13,7 +13,7 @@ import { PageCut } from '../Markup/PageCanvas';
 import { GameWait, SrvRow, decideEdit, fetchFeed, fetchGames, fetchPages } from '../Markup/sync';
 import { BAD, Btn, DIM, Fld, OK, Seg, Tag, WARN } from '../Markup/ui';
 
-type Queue = 'markup' | 'review' | 'tr' | 'tags';
+type Queue = 'markup' | 'review' | 'tr';
 type Result = { error?: string };
 
 const errOf = async (res: Response): Promise<Result> => {
@@ -295,65 +295,6 @@ function TrQueue() {
   );
 }
 
-// ---------------------------------------------------------------- tag votes
-
-interface TagItem {
-  id: string; gameId: string; tagId: string; votes: number; up: number; down: number; updated: string;
-  title: string; slug: string; tag: string; about: string; onGame: boolean;
-}
-
-function TagQueue() {
-  const [items, setItems] = useState<TagItem[] | null>(null);
-  const [errs, setErrs] = useState<string[]>([]);
-  useEffect(() => {
-    // proposals (tag not on the game yet) and tags on the game that players vote down
-    void pb.collection('game_tag_votes').getList(1, 300, { sort: '-updated', expand: 'gameId,tagId' }).then((res) => {
-      const xs: TagItem[] = [];
-      for (const r of res.items as any[]) { // eslint-disable-line @typescript-eslint/no-explicit-any
-        const g = r.expand?.gameId;
-        const t = r.expand?.tagId;
-        if (!g || !t) continue;
-        const onGame = (g.tags ?? []).includes(r.tagId);
-        if (onGame && r.votes >= 0) continue;
-        // a proposal's score lives in a low band: votes = -1000 + score (main.go proposedBase)
-        xs.push({ id: r.id, gameId: r.gameId, tagId: r.tagId, votes: onGame ? r.votes : r.votes + 1000, up: (r.upVoters ?? []).length, down: (r.downVoters ?? []).length,
-          updated: r.updated, title: g.title, slug: g.slug, tag: t.name, about: t.description ?? '', onGame });
-      }
-      setItems(xs);
-    }).catch(() => setItems([]));
-  }, []);
-  const decide = (action: 'upvote' | 'downvote') => async (its: TagItem[]) => {
-    const done: string[] = [];
-    const bad: string[] = [];
-    for (const it of its) {
-      const x = await post('/api/custom/tag-vote', { game_id: it.gameId, tag_id: it.tagId, action, mod_override: true });
-      if (x.error) bad.push(`${it.title} / ${it.tag}: ${x.error}`); else done.push(it.id);
-    }
-    setErrs(bad);
-    return done;
-  };
-  if (items === null) return <Typography sx={{ color: DIM }}>Loading tag votes…</Typography>;
-  return (
-    <Box>
-      <Typography sx={{ fontSize: 13, color: DIM, mb: 1 }}>Newest first: proposed tags and tags players vote off. The decision is final (moderator decision), so open the game first.</Typography>
-      <Pager items={items} empty="No tag proposals or disputed tags right now."
-        actions={[
-          { label: 'Keep / add the tag', kind: 'primary', run: decide('upvote') },
-          { label: 'Remove / refuse the tag', kind: 'danger', run: decide('downvote') },
-        ]}
-        render={(it) => (
-          <Box>
-            <Typography sx={{ fontSize: 18, fontWeight: 700 }}><Link href={`/game/${it.slug}`} target="_blank" rel="noopener">{it.title}</Link></Typography>
-            <Typography sx={{ fontSize: 16, mt: 1 }}>Tag <b>{it.tag}</b> – {it.onGame ? 'on the game, players vote it off' : 'proposed, not on the game yet'}</Typography>
-            <Typography sx={{ fontSize: 13, color: DIM }}>{it.about}</Typography>
-            <Typography sx={{ fontSize: 14, mt: 1 }}>Votes {it.votes} (for {it.up}, against {it.down}) · last vote {it.updated.slice(0, 16)}</Typography>
-          </Box>
-        )} />
-      {errs.map((e, k) => <Typography key={k} sx={{ fontSize: 12, color: BAD }}>{e}</Typography>)}
-    </Box>
-  );
-}
-
 // ---------------------------------------------------------------- page
 
 export default function AgentDesk() {
@@ -365,12 +306,11 @@ export default function AgentDesk() {
       <Typography sx={{ fontSize: 13, color: DIM, mb: 1.5 }}>
         For the cloud moderator working with the owner. Public summary: <Link href="/api/custom/agent/digest" target="_blank" rel="noopener">/api/custom/agent/digest</Link>
       </Typography>
-      <Seg value={q} onChange={reset} options={[['markup', 'Markup edits'], ['review', 'Review queue'], ['tr', 'Translation edits'], ['tags', 'Tags']]} />
+      <Seg value={q} onChange={reset} options={[['markup', 'Markup edits'], ['review', 'Review queue'], ['tr', 'Translation edits']]} />
       <Box sx={{ mt: 2 }}>
         {q === 'markup' && <MarkupQueue />}
         {q === 'review' && <ReviewQueue />}
         {q === 'tr' && <TrQueue />}
-        {q === 'tags' && <TagQueue />}
       </Box>
     </Container>
   );

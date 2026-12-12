@@ -2166,6 +2166,7 @@ func main() {
 	registerPublicationQueue(app)
 	registerPublicationQueueAPI(app)
 	registerReviewWorkbench(app)
+	registerAgentDigest(app)
 	registerIdentityDupes(app)
 	registerIdentitySimilar(app)
 

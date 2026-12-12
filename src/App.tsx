@@ -73,6 +73,7 @@ const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/Release
 // Library lab (favorites 2.0): dev server only.
 const LibraryLab = import.meta.env.DEV ? lazy(() => import('./components/Library/lab/LibraryLab')) : null;
 const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup (old /markup-lab): the crowd's card edits
+const AgentDesk = lazy(() => import('./components/ModeratorPanel/AgentDesk')); // /moderator/agent: one item per screen for the cloud moderator
 
 import {
   AuthContext,
@@ -719,6 +720,7 @@ export default function App() {
                     </ModeratorRoute>
                   }
                 />
+                <Route path="/moderator/agent" element={<ModeratorRoute perm="markup"><AgentDesk /></ModeratorRoute>} />
                 <Route path="/moderator/dupes" element={<ModeratorRoute perm="review"><DupesPanel /></ModeratorRoute>} />
                 <Route
                   path="/moderator/suggestions"

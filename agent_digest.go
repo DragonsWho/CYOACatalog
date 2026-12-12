@@ -182,7 +182,11 @@ func buildAgentDigest(app core.App, now time.Time) (string, error) {
 					}
 				}
 			}
-			w.f("<li>%s · %s · tag <b>%s</b> (%s) · votes %d</li>\n", r.GetString("updated")[:16], gameLink(r.GetString("gameId")), de(tag, 40), on, r.GetInt("votes"))
+			score := r.GetInt("votes")
+			if on == "proposed" {
+				score += 1000 // proposals live in a low band: votes = -1000 + score (tag-vote, proposedBase)
+			}
+			w.f("<li>%s · %s · tag <b>%s</b> (%s) · score %d</li>\n", r.GetString("updated")[:16], gameLink(r.GetString("gameId")), de(tag, 40), on, score)
 		}
 		w.f("</ul>\n")
 	}

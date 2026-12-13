@@ -305,6 +305,7 @@ export default function AgentDesk() {
       <Typography variant="h5" sx={{ mb: 0.5 }}>Moderation, one item at a time</Typography>
       <Typography sx={{ fontSize: 13, color: DIM, mb: 1.5 }}>
         For the cloud moderator working with the owner. Public summary: <Link href="/api/custom/agent/digest" target="_blank" rel="noopener">/api/custom/agent/digest</Link>
+        {' · '}Fix a game's markup by typed commands: <Link href="/moderator/agent/markup">/moderator/agent/markup</Link>
       </Typography>
       <Seg value={q} onChange={reset} options={[['markup', 'Markup edits'], ['review', 'Review queue'], ['tr', 'Translation edits']]} />
       <Box sx={{ mt: 2 }}>

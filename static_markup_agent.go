@@ -1,0 +1,680 @@
+package main
+
+// Agent desk for crowd markup: a moderator (or the cloud agent's account) edits a game's markup with short typed
+// lines instead of clicks. Every line becomes the same ops the player's editor sends and goes through create():
+// the same checks, limits, trust and log. Nothing here touches the viewer or the bake.
+//
+//	GET  /api/custom/markup/agent/state?game=   the game as it is out now: cards #1…, groups g1…, one text line each
+//	POST /api/custom/markup/agent/cmd           {game, text, why?, dry?, hold?} → ops per line (dry: shown, not saved)
+//
+// A line: <card> <command>[; <command>…] [-- reason]. Card: #12 (number from state), @<id>, or "Name".
+// Commands: price 3 CP, 1 Drawback | price +2 CP (a gain) | price free; name <text>; takes <n> (0 = any);
+// top|bottom|left|right -20 / +20 / up 20 / down 20 / =250; move <dx> <dy>; grow <n>; box x0 y0 x1 y1;
+// del | undel; join g3 | leave g3; ups none | ups Better: 2 CP; Best: 4 CP.
+// A new card: add p<page> x0 y0 x1 y1 [name] [| price]. Lines starting with // are skipped.
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+)
+
+const mkAgentMaxLines = 200
+
+// mkNumbered: the state with stable handles – cards by their place in insertion order (auto layer, then adds),
+// groups the same way. Numbers hold while the auto layer stays; @id always holds.
+type mkNumbered struct {
+	st     *markupState
+	cardNo map[string]int
+	grpNo  map[string]int
+}
+
+func numberState(st *markupState) *mkNumbered {
+	n := &mkNumbered{st: st, cardNo: map[string]int{}, grpNo: map[string]int{}}
+	for i, id := range st.cOrder {
+		n.cardNo[id] = i + 1
+	}
+	for i, id := range st.gOrder {
+		n.grpNo[id] = i + 1
+	}
+	return n
+}
+
+func mkFmt(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+
+// priceText: a price as the game writes it – a spend without a sign, a gain with "+", none = "free"
+func priceText(c any) string {
+	a, _ := c.([]any)
+	if len(a) == 0 {
+		return "free"
+	}
+	var parts []string
+	for _, p := range a {
+		pa, _ := p.([]any)
+		if len(pa) != 2 {
+			continue
+		}
+		d, _ := mkNum(pa[0])
+		u, _ := pa[1].(string)
+		s := mkFmt(math.Abs(d))
+		if d > 0 {
+			s = "+" + s
+		}
+		if u != "" {
+			s += " " + u
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func boxText(b []any) string {
+	var p []string
+	for _, x := range b {
+		f, _ := mkNum(x)
+		p = append(p, mkFmt(math.Round(f)))
+	}
+	return "[" + strings.Join(p, " ") + "]"
+}
+
+func (n *mkNumbered) cardLabel(id string) string {
+	c := n.st.Cards[id]
+	if c == nil {
+		return id
+	}
+	name := c.N
+	if name == "" {
+		name = "(no name)"
+	}
+	return fmt.Sprintf("#%d %s", n.cardNo[id], name)
+}
+
+// cardLine: one card in one line, for the state text and the before / after of a command
+func (n *mkNumbered) cardLine(id string) string {
+	c := n.st.card(id)
+	if c == nil {
+		return id
+	}
+	s := fmt.Sprintf("%s p%d %s – %s", n.cardLabel(id), c.Page, boxText(c.B), priceText(c.C))
+	if t, ok := mkNum(c.Takes); ok && t != 1 {
+		if t == 0 {
+			s += " · takes any"
+		} else {
+			s += " · takes " + mkFmt(t)
+		}
+	}
+	for _, g := range c.Gs {
+		s += fmt.Sprintf(" · g%d", n.grpNo[g])
+	}
+	if len(c.Rules) > 0 {
+		s += fmt.Sprintf(" · rules %d", len(c.Rules))
+	}
+	if len(c.Ups) > 0 {
+		var u []string
+		for _, x := range c.Ups {
+			m, _ := x.(map[string]any)
+			nm, _ := m["n"].(string)
+			u = append(u, nm+": "+priceText(m["c"]))
+		}
+		s += " · ups " + strings.Join(u, "; ")
+	}
+	if c.Gone {
+		s += " · NOT A CARD"
+	}
+	return s
+}
+
+func (n *mkNumbered) groupLine(id string) string {
+	g := n.st.Groups[id]
+	s := fmt.Sprintf("g%d %s", n.grpNo[id], g.Rule.str("n"))
+	if mx, _ := mkNum(g.Rule["max"]); mx > 0 {
+		s += " · max " + mkFmt(mx)
+	}
+	if mn, _ := mkNum(g.Rule["min"]); mn > 0 {
+		s += " · min " + mkFmt(mn)
+	}
+	if len(g.Rules) > 0 {
+		s += fmt.Sprintf(" · rules %d", len(g.Rules))
+	}
+	if g.Gone {
+		s += " · NOT A GROUP"
+	}
+	return s
+}
+
+// text: the whole game, page by page: its groups, then its cards (open = proposals waiting on the card)
+func (n *mkNumbered) text(open map[string]int) string {
+	var b strings.Builder
+	for pi, p := range n.st.Pages {
+		fmt.Fprintf(&b, "== page p%d %s×%s ==\n", pi, mkFmt(p[0]), mkFmt(p[1]))
+		for _, id := range n.st.gOrder {
+			if n.st.Groups[id].Page == pi {
+				b.WriteString(n.groupLine(id) + "\n")
+			}
+		}
+		for _, id := range n.st.cOrder {
+			if n.st.Cards[id].Page == pi {
+				line := n.cardLine(id)
+				if k := open[id]; k > 0 {
+					line += fmt.Sprintf(" · open %d", k)
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// openByCard: proposals waiting, counted by action, per card
+func (s *markupSvc) openByCard(game string) map[string]int {
+	var rows []struct {
+		Card string `db:"card"`
+		N    int    `db:"n"`
+	}
+	_ = s.app.DB().Select("card", "COUNT(DISTINCT batch) AS n").From(mkEdits).
+		Where(dbx.HashExp{"game": game, "state": "proposed"}).GroupBy("card").All(&rows)
+	out := map[string]int{}
+	for _, r := range rows {
+		out[r.Card] = r.N
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- parsing
+
+var (
+	reAgCardNo = regexp.MustCompile(`^#(\d+)$`)
+	reAgGrpNo  = regexp.MustCompile(`^g(\d+)$`)
+	reAgPage   = regexp.MustCompile(`^p(\d+)$`)
+	reAgAmount = regexp.MustCompile(`^([+-]?)(\d+(?:\.\d+)?)\s*(.*)$`)
+)
+
+// splitRef: the card reference at the start of a line and the rest
+func splitRef(line string) (ref, rest string, err error) {
+	if strings.HasPrefix(line, `"`) {
+		end := strings.Index(line[1:], `"`)
+		if end < 0 {
+			return "", "", fmt.Errorf(`the card's name has no closing quote`)
+		}
+		return line[:end+2], strings.TrimSpace(line[end+2:]), nil
+	}
+	f := strings.SplitN(line, " ", 2)
+	if len(f) < 2 {
+		return f[0], "", nil
+	}
+	return f[0], strings.TrimSpace(f[1]), nil
+}
+
+func (n *mkNumbered) findCard(ref string) (string, error) {
+	if m := reAgCardNo.FindStringSubmatch(ref); m != nil {
+		i, _ := strconv.Atoi(m[1])
+		if i < 1 || i > len(n.st.cOrder) {
+			return "", fmt.Errorf("no card %s (the game has #1–#%d)", ref, len(n.st.cOrder))
+		}
+		return n.st.cOrder[i-1], nil
+	}
+	if strings.HasPrefix(ref, "@") {
+		id := ref[1:]
+		if n.st.Cards[id] == nil {
+			return "", fmt.Errorf("no card with id %s", id)
+		}
+		return id, nil
+	}
+	if strings.HasPrefix(ref, `"`) {
+		want := markupNorm(strings.Trim(ref, `"`))
+		var hits []string
+		for _, id := range n.st.cOrder {
+			if markupNorm(n.st.Cards[id].N) == want {
+				hits = append(hits, id)
+			}
+		}
+		switch len(hits) {
+		case 0:
+			return "", fmt.Errorf("no card named %s", ref)
+		case 1:
+			return hits[0], nil
+		}
+		var nos []string
+		for _, h := range hits {
+			nos = append(nos, fmt.Sprintf("#%d", n.cardNo[h]))
+		}
+		return "", fmt.Errorf("%d cards are named %s (%s) – use the number", len(hits), ref, strings.Join(nos, ", "))
+	}
+	return "", fmt.Errorf("a line starts with the card: #12, @id or \"Name\" (got %q)", ref)
+}
+
+func (n *mkNumbered) findGroup(ref string) (string, error) {
+	if m := reAgGrpNo.FindStringSubmatch(ref); m != nil {
+		i, _ := strconv.Atoi(m[1])
+		if i < 1 || i > len(n.st.gOrder) {
+			return "", fmt.Errorf("no group %s (the game has g1–g%d)", ref, len(n.st.gOrder))
+		}
+		return n.st.gOrder[i-1], nil
+	}
+	if strings.HasPrefix(ref, "@") && n.st.Groups[ref[1:]] != nil {
+		return ref[1:], nil
+	}
+	return "", fmt.Errorf("a group is g3 or @id (got %q)", ref)
+}
+
+// parsePrice: "3 CP, 1 Drawback" (spends), "+2 CP" (a gain), "free". A part without a unit takes `unit`.
+func parsePrice(s string, unit any) ([]any, error) {
+	s = strings.TrimSpace(s)
+	switch strings.ToLower(s) {
+	case "free", "none", "0", "nothing", "-":
+		return []any{}, nil
+	}
+	var out []any
+	for _, part := range strings.Split(s, ",") {
+		m := reAgAmount.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			return nil, fmt.Errorf("a price part is a number and a currency (%q)", strings.TrimSpace(part))
+		}
+		d, _ := strconv.ParseFloat(m[2], 64)
+		if m[1] != "+" {
+			d = -d // a plain number is what the card costs
+		}
+		var u any = strings.TrimSpace(m[3])
+		if u == "" {
+			u = unit
+		}
+		out = append(out, []any{d, u})
+	}
+	return out, nil
+}
+
+// firstUnit: the currency of the card's first price part (a bare "price 3" keeps it)
+func firstUnit(c any) any {
+	a, _ := c.([]any)
+	if len(a) > 0 {
+		if pa, _ := a[0].([]any); len(pa) == 2 {
+			return pa[1]
+		}
+	}
+	return nil
+}
+
+func agFloats(f []string, n int) ([]float64, error) {
+	if len(f) != n {
+		return nil, fmt.Errorf("expected %d numbers", n)
+	}
+	out := make([]float64, n)
+	for i, x := range f {
+		v, err := strconv.ParseFloat(x, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a number", x)
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// edgeMove: "-20" / "+20" / "up 20" / "=250" for one edge → its new value
+func edgeMove(edge string, cur float64, args []string) (float64, error) {
+	if len(args) == 2 {
+		v, err := strconv.ParseFloat(args[1], 64)
+		if err != nil || v < 0 {
+			return 0, fmt.Errorf("%s %s needs a distance in px", edge, args[0])
+		}
+		switch args[0] {
+		case "up", "left":
+			return cur - v, nil
+		case "down", "right":
+			return cur + v, nil
+		}
+		return 0, fmt.Errorf("%s moves up, down, left or right", edge)
+	}
+	if len(args) != 1 {
+		return 0, fmt.Errorf("%s -20 / +20 / up 20 / =250", edge)
+	}
+	a := args[0]
+	switch {
+	case strings.HasPrefix(a, "="):
+		return strconv.ParseFloat(a[1:], 64)
+	case strings.HasPrefix(a, "+") || strings.HasPrefix(a, "-"):
+		v, err := strconv.ParseFloat(a, 64)
+		return cur + v, err
+	}
+	return 0, fmt.Errorf("say %s -%s or +%s to move it, =%s to put it at that px", edge, a, a, a)
+}
+
+// fitBox: the frame kept inside the page (a nudge past the edge stops at it)
+func fitBox(b [4]float64, p [2]float64) []any {
+	b[0], b[2] = math.Max(0, b[0]), math.Min(p[0], b[2])
+	b[1], b[3] = math.Max(0, b[1]), math.Min(p[1], b[3])
+	out := make([]any, 4)
+	for i, v := range b {
+		out[i] = math.Round(v)
+	}
+	return out
+}
+
+func curBox(c *mkCard) [4]float64 {
+	var b [4]float64
+	for i := 0; i < 4 && i < len(c.B); i++ {
+		b[i], _ = mkNum(c.B[i])
+	}
+	return b
+}
+
+type agLine struct {
+	No     int        `json:"line"`
+	Text   string     `json:"text"`
+	Card   string     `json:"card,omitempty"`
+	Before string     `json:"before,omitempty"`
+	After  string     `json:"after,omitempty"`
+	Ops    []markupOp `json:"ops,omitempty"`
+	Error  string     `json:"error,omitempty"`
+}
+
+// agentCommands turns the text into ops, line by line, each line one action; every line is applied to a working
+// copy of the state, so a later line sees the earlier ones (two nudges of one frame add up).
+func agentCommands(st *markupState, text, why string) ([]agLine, []markupOp, bool) {
+	n := numberState(st)
+	var lines []agLine
+	var all []markupOp
+	bad := false
+	for i, raw := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		if len(lines) >= mkAgentMaxLines {
+			lines = append(lines, agLine{No: i + 1, Text: line, Error: fmt.Sprintf("up to %d lines at once", mkAgentMaxLines)})
+			bad = true
+			break
+		}
+		l := agLine{No: i + 1, Text: line}
+		ops, err := n.lineOps(&l, line, why, fmt.Sprintf("ag%x-%d", markupSeq(), i+1))
+		if err != nil {
+			l.Error = err.Error()
+			bad = true
+		} else {
+			l.Ops = ops
+			all = append(all, ops...)
+		}
+		lines = append(lines, l)
+	}
+	return lines, all, bad
+}
+
+func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, error) {
+	if i := strings.Index(line, " -- "); i >= 0 {
+		why, line = strings.TrimSpace(line[i+4:]), strings.TrimSpace(line[:i])
+	}
+	if why == "" {
+		why = "Fix"
+	}
+	st := n.st
+	op := func(kind, card string, page int, kv ...any) markupOp {
+		o := markupOp{"op": kind, "card": card, "page": float64(page), "why": why, "share": true, "batch": batch,
+			"id": fmt.Sprintf("ag%x", markupSeq())}
+		for i := 0; i+1 < len(kv); i += 2 {
+			o[kv[i].(string)] = kv[i+1]
+		}
+		return o
+	}
+	f := strings.Fields(line)
+	if len(f) > 0 && strings.EqualFold(f[0], "add") {
+		return n.addLine(l, line, op)
+	}
+	ref, rest, err := splitRef(line)
+	if err != nil {
+		return nil, err
+	}
+	id, err := n.findCard(ref)
+	if err != nil {
+		return nil, err
+	}
+	if rest == "" {
+		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", n.cardLabel(id))
+	}
+	l.Card, l.Before = n.cardLabel(id), n.cardLine(id)
+	var ops []markupOp
+	boxAt := -1 // the frame edits of one line become one box op
+	// "ups A: 2 CP; B: 4 CP" holds its own semicolons: it takes the rest of the line
+	var cmds []string
+	if i := strings.Index(strings.ToLower(rest), "ups "); i >= 0 && (i == 0 || strings.HasSuffix(strings.TrimSpace(rest[:i]), ";")) {
+		if i > 0 {
+			cmds = strings.Split(strings.TrimSuffix(strings.TrimSpace(rest[:i]), ";"), ";")
+		}
+		cmds = append(cmds, rest[i:])
+	} else {
+		cmds = strings.Split(rest, ";")
+	}
+	for _, cmd := range cmds {
+		cmd = strings.TrimSpace(cmd)
+		if cmd == "" {
+			continue
+		}
+		c := st.Cards[id]
+		w := strings.Fields(cmd)
+		verb, arg := strings.ToLower(w[0]), strings.TrimSpace(cmd[len(w[0]):])
+		var o markupOp
+		switch verb {
+		case "price", "cost":
+			p, err := parsePrice(arg, firstUnit(c.C))
+			if err != nil {
+				return nil, err
+			}
+			o = op("cost", id, c.Page, "c", p)
+		case "name":
+			if arg == "" {
+				return nil, fmt.Errorf("name needs the text")
+			}
+			o = op("name", id, c.Page, "n", arg)
+		case "takes":
+			t, err := strconv.Atoi(arg)
+			if err != nil || t < 0 || t > markupLim.Takes {
+				return nil, fmt.Errorf("takes is a whole number 0–%d (0 = any number of times)", markupLim.Takes)
+			}
+			o = op("takes", id, c.Page, "takes", float64(t))
+		case "top", "bottom", "left", "right", "move", "grow", "box":
+			b := curBox(c)
+			k := map[string]int{"left": 0, "top": 1, "right": 2, "bottom": 3}
+			switch verb {
+			case "move":
+				d, err := agFloats(w[1:], 2)
+				if err != nil {
+					return nil, fmt.Errorf("move <dx> <dy>: %v", err)
+				}
+				b = [4]float64{b[0] + d[0], b[1] + d[1], b[2] + d[0], b[3] + d[1]}
+			case "grow":
+				d, err := agFloats(w[1:], 1)
+				if err != nil {
+					return nil, fmt.Errorf("grow <px> (minus shrinks): %v", err)
+				}
+				b = [4]float64{b[0] - d[0], b[1] - d[0], b[2] + d[0], b[3] + d[0]}
+			case "box":
+				d, err := agFloats(w[1:], 4)
+				if err != nil {
+					return nil, fmt.Errorf("box x0 y0 x1 y1: %v", err)
+				}
+				b = [4]float64{d[0], d[1], d[2], d[3]}
+			default:
+				v, err := edgeMove(verb, b[k[verb]], w[1:])
+				if err != nil {
+					return nil, err
+				}
+				b[k[verb]] = v
+			}
+			o = op("box", id, c.Page, "b", fitBox(b, st.Pages[c.Page]))
+			if boxAt >= 0 { // a second frame edit on the line: one op with the sum
+				st.apply(o)
+				ops[boxAt]["b"] = o["b"]
+				continue
+			}
+			boxAt = len(ops)
+		case "del", "delete", "notcard":
+			o = op("del", id, c.Page)
+		case "undel", "restore":
+			o = op("undel", id, c.Page)
+		case "join", "leave":
+			gid, err := n.findGroup(arg)
+			if err != nil {
+				return nil, err
+			}
+			o = op("group", id, c.Page, "g", gid, "on", verb == "join")
+		case "ups":
+			ups := []any{}
+			if a := strings.ToLower(arg); a != "none" && a != "" {
+				for _, u := range strings.Split(arg, ";") {
+					nm, pr, ok := strings.Cut(u, ":")
+					if !ok {
+						return nil, fmt.Errorf("ups Name: price; Name: price (or ups none)")
+					}
+					p, err := parsePrice(pr, firstUnit(c.C))
+					if err != nil {
+						return nil, err
+					}
+					ups = append(ups, map[string]any{"n": strings.TrimSpace(nm), "c": p})
+				}
+			}
+			o = op("ups", id, c.Page, "ups", ups)
+		default:
+			return nil, fmt.Errorf("unknown command %q: price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", verb)
+		}
+		st.apply(o)
+		ops = append(ops, o)
+	}
+	l.After = n.cardLine(id)
+	return ops, nil
+}
+
+// add p<page> x0 y0 x1 y1 [name] [| price]
+func (n *mkNumbered) addLine(l *agLine, line string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	head, price, _ := strings.Cut(line, "|")
+	f := strings.Fields(head)
+	if len(f) < 6 {
+		return nil, fmt.Errorf("add p<page> x0 y0 x1 y1 [name] [| price]")
+	}
+	m := reAgPage.FindStringSubmatch(f[1])
+	if m == nil {
+		return nil, fmt.Errorf("add p<page> …: the page is p0, p1…")
+	}
+	page, _ := strconv.Atoi(m[1])
+	if page >= len(n.st.Pages) {
+		return nil, fmt.Errorf("the game has pages p0–p%d", len(n.st.Pages)-1)
+	}
+	d, err := agFloats(f[2:6], 4)
+	if err != nil {
+		return nil, fmt.Errorf("add: %v", err)
+	}
+	name := strings.Join(f[6:], " ")
+	c := []any{}
+	if strings.TrimSpace(price) != "" {
+		if c, err = parsePrice(price, nil); err != nil {
+			return nil, err
+		}
+	}
+	id := fmt.Sprintf("%d:new-ag%x", page, markupSeq())
+	o := op("add", id, page, "b", fitBox([4]float64{d[0], d[1], d[2], d[3]}, n.st.Pages[page]), "n", name, "c", c)
+	if o["why"] == "Fix" {
+		o["why"] = "Missing card"
+	}
+	n.st.apply(o)
+	n.cardNo[id] = len(n.st.cOrder)
+	l.Card, l.After = n.cardLabel(id), n.cardLine(id)
+	return []markupOp{o}, nil
+}
+
+// ---------------------------------------------------------------- routes
+
+func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn func(e *core.RequestEvent, key string) error) func(*core.RequestEvent) error) {
+	gameOf := func(e *core.RequestEvent, g string) (string, error) {
+		if !staticKeyRe.MatchString(g) {
+			return "", fmt.Errorf("game is a bundle key")
+		}
+		return g, nil
+	}
+
+	se.Router.GET("/api/custom/markup/agent/state", guard(func(e *core.RequestEvent, _ string) error {
+		return requirePerm(permMarkup, func(e *core.RequestEvent) error {
+			game, err := gameOf(e, e.Request.URL.Query().Get("game"))
+			if err != nil {
+				return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			}
+			st, err := s.state(game, s.accepted(game), 0)
+			if err != nil {
+				return e.JSON(http.StatusNotFound, map[string]string{"error": "no bundle"})
+			}
+			n := numberState(st)
+			open := s.openByCard(game)
+			cards := make([]map[string]any, 0, len(st.cOrder))
+			for _, id := range st.cOrder {
+				c := st.card(id)
+				gs := []string{}
+				for _, g := range c.Gs {
+					gs = append(gs, fmt.Sprintf("g%d", n.grpNo[g]))
+				}
+				cards = append(cards, map[string]any{"no": n.cardNo[id], "id": id, "page": c.Page, "b": c.B, "n": c.N,
+					"price": priceText(c.C), "c": c.C, "takes": c.Takes, "gs": gs, "rules": len(c.Rules), "ups": c.Ups,
+					"gone": c.Gone, "open": open[id], "line": n.cardLine(id)})
+			}
+			groups := make([]map[string]any, 0, len(st.gOrder))
+			for _, id := range st.gOrder {
+				g := st.Groups[id]
+				groups = append(groups, map[string]any{"no": fmt.Sprintf("g%d", n.grpNo[id]), "id": id, "page": g.Page, "b": g.B,
+					"n": g.Rule.str("n"), "max": g.Rule["max"], "min": g.Rule["min"], "gone": g.Gone, "line": n.groupLine(id)})
+			}
+			return e.JSON(http.StatusOK, map[string]any{"game": game, "pages": st.Pages, "cards": cards, "groups": groups,
+				"text": n.text(open)})
+		})(e)
+	}))
+
+	se.Router.POST("/api/custom/markup/agent/cmd", guard(func(e *core.RequestEvent, _ string) error {
+		return requirePerm(permMarkup, func(e *core.RequestEvent) error {
+			var req struct {
+				Game string `json:"game"`
+				Text string `json:"text"`
+				Why  string `json:"why"`
+				Dry  bool   `json:"dry"`
+				Hold bool   `json:"hold"`
+			}
+			if err := mkBody(e, &req); err != nil {
+				return mkReply(e, err)
+			}
+			game, err := gameOf(e, req.Game)
+			if err != nil {
+				return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			}
+			a, err := s.actorOf(e, "")
+			if err != nil {
+				return mkReply(e, mkFail(http.StatusUnauthorized, "%s", err.Error()))
+			}
+			st, err := s.state(game, s.accepted(game), 0)
+			if err != nil {
+				return e.JSON(http.StatusNotFound, map[string]string{"error": "no bundle"})
+			}
+			lines, ops, bad := agentCommands(st, req.Text, strings.TrimSpace(req.Why))
+			if bad || len(ops) == 0 {
+				msg := "nothing to send"
+				if bad {
+					msg = "some lines are not understood – nothing was sent"
+				}
+				return e.JSON(http.StatusBadRequest, map[string]any{"error": msg, "lines": lines})
+			}
+			if req.Dry {
+				return e.JSON(http.StatusOK, map[string]any{"dry": true, "lines": lines})
+			}
+			res, lvl, err := s.create(game, a, ops, req.Hold)
+			if err != nil {
+				msg := err.Error()
+				code := http.StatusBadRequest
+				var me *mkErr
+				if errors.As(err, &me) {
+					msg, code = me.msg, me.code
+				}
+				return e.JSON(code, map[string]any{"error": msg + " – nothing was sent", "lines": lines})
+			}
+			return e.JSON(http.StatusOK, map[string]any{"lines": lines, "items": res, "level": lvl})
+		})(e)
+	}))
+}

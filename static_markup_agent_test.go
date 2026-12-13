@@ -1,0 +1,156 @@
+package main
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
+)
+
+func TestMarkupAgentCommands(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	st, err := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := numberState(st)
+	txt := n.text(nil)
+	for _, want := range []string{"== page p0 1000×2000 ==", "g1 Weapons (pick one) · max 1", "#1 Sword p0 [100 300 400 500] – 2 CP · g1 · rules 1", "#3 Bow"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("state text lacks %q:\n%s", want, txt)
+		}
+	}
+
+	// a bad line stops the whole text
+	if _, _, bad := agentCommands(st, "#1 price 3 CP\n#9 name X", ""); !bad {
+		t.Fatal("#9 must be refused")
+	}
+	if lines, _, bad := agentCommands(st, "#1 top 20", ""); !bad || !strings.Contains(lines[0].Error, "=20") {
+		t.Fatalf("a bare edge number asks for a sign: %+v", lines)
+	}
+
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	text := strings.Join([]string{
+		"// a comment",
+		"#1 price 3; top -20 -- price under the title",
+		`"bow" name Longbow; takes 0`,
+		"#2 top up 50",
+		"#2 bottom +5; left =490",
+		"#3 ups Better: 2 CP; Best: +1 Luck",
+		"add p0 100 1000 300 1200 Axe | 2 CP, 1 Drawback",
+		"#2 price free",
+	}, "\n")
+	lines, ops, bad := agentCommands(st, text, "agent pass")
+	if bad {
+		t.Fatalf("%+v", lines)
+	}
+	if len(lines) != 7 {
+		t.Fatalf("lines: %d", len(lines))
+	}
+	if lines[0].Before == lines[0].After || !strings.Contains(lines[0].After, "[100 280 400 500] – 3 CP") {
+		t.Fatalf("price keeps the unit, top moves up: %+v", lines[0])
+	}
+	if lines[0].Ops[0]["why"] != "price under the title" || lines[1].Ops[0]["why"] != "agent pass" {
+		t.Fatalf("reasons: %v / %v", lines[0].Ops[0]["why"], lines[1].Ops[0]["why"])
+	}
+	if len(lines[3].Ops) != 1 || !strings.Contains(lines[3].After, "[490 250 800 505]") {
+		t.Fatalf("two frame edits on a line = one box op, built on the line before: %+v", lines[3])
+	}
+	if !strings.Contains(lines[5].After, "#4 Axe p0 [100 1000 300 1200] – 2 CP, 1 Drawback") {
+		t.Fatalf("add: %+v", lines[5])
+	}
+
+	res, _, err := env.s.create(mkGameKey, mod, mkOps(t, ops...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if r.State != "accepted" {
+			t.Fatalf("a moderator's lines go out at once: %+v", res)
+		}
+	}
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	n = numberState(st)
+	got := n.text(nil)
+	for _, want := range []string{
+		"#1 Sword p0 [100 280 400 500] – 3 CP",
+		"#2 Shield p0 [490 250 800 505] – free",
+		"#3 Longbow p0 [100 700 400 900] – free · takes any · g1 · ups Better: 2 CP; Best: +1 Luck",
+		"#4 Axe p0 [100 1000 300 1200] – 2 CP, 1 Drawback",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("after: lacks %q:\n%s", want, got)
+		}
+	}
+	// one action per line in the feed
+	rows, _ := env.s.feed(mkGameKey, mkFeedQ{}, mkActor{})
+	if len(rows) != 7 {
+		t.Fatalf("feed actions: %d", len(rows))
+	}
+}
+
+func TestMarkupAgentRoutes(t *testing.T) {
+	factory := func(t testing.TB) *tests.TestApp {
+		env := newMkEnv(t.(*testing.T))
+		env.app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+			registerStaticMarkupRoutes(env.app, se, env.store)
+			return se.Next()
+		})
+		return env.app
+	}
+	tokenOf := func(app *tests.TestApp, name string, mod bool) string {
+		users, _ := app.FindCollectionByNameOrId("users")
+		r := core.NewRecord(users)
+		r.Set("username", name)
+		r.Set("email", strings.ToLower(name)+"@example.com")
+		r.SetPassword("password123456")
+		r.Set("isModerator", mod)
+		if err := app.Save(r); err != nil {
+			t.Fatal(err)
+		}
+		tok, err := r.NewAuthToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	withUser := func(name string, mod bool, sc *tests.ApiScenario) {
+		sc.TestAppFactory = func(tb testing.TB) *tests.TestApp {
+			app := factory(tb)
+			sc.Headers = map[string]string{"Authorization": tokenOf(app, name, mod)}
+			return app
+		}
+		sc.Test(t)
+	}
+	withUser("Player", false, &tests.ApiScenario{
+		Name: "state needs the markup permission", Method: "GET", URL: "/api/custom/markup/agent/state?game=gm1",
+		ExpectedStatus: 403, ExpectedContent: []string{"markup"},
+	})
+	withUser("Moder", true, &tests.ApiScenario{
+		Name: "state", Method: "GET", URL: "/api/custom/markup/agent/state?game=gm1",
+		ExpectedStatus: 200, ExpectedContent: []string{`"no":1`, `"price":"2 CP"`, `#3 Bow p0`, `"no":"g1"`},
+	})
+	withUser("Moder", true, &tests.ApiScenario{
+		Name: "dry run saves nothing", Method: "POST", URL: "/api/custom/markup/agent/cmd",
+		Body:           strings.NewReader(`{"game":"gm1","text":"#1 price 3","dry":true}`),
+		ExpectedStatus: 200, ExpectedContent: []string{`"dry":true`, `"after":"#1 Sword p0 [100 300 400 500] – 3 CP`},
+		AfterTestFunc: func(t testing.TB, app *tests.TestApp, _ *http.Response) {
+			if n, _ := app.CountRecords(mkEdits); n != 0 {
+				t.Fatalf("dry run wrote %d rows", n)
+			}
+		},
+	})
+	withUser("Moder", true, &tests.ApiScenario{
+		Name: "a bad line stops the text", Method: "POST", URL: "/api/custom/markup/agent/cmd",
+		Body:           strings.NewReader(`{"game":"gm1","text":"#1 price 3\n#7 name X"}`),
+		ExpectedStatus: 400, ExpectedContent: []string{`no card #7`, `nothing was sent`},
+	})
+	withUser("Moder", true, &tests.ApiScenario{
+		Name: "send", Method: "POST", URL: "/api/custom/markup/agent/cmd",
+		Body:           strings.NewReader(`{"game":"gm1","text":"#1 price 3; top -20","hold":true}`),
+		ExpectedStatus: 200, ExpectedContent: []string{`"state":"proposed"`},
+	})
+}

@@ -15,6 +15,7 @@
 //	GET  /api/static/{key}/markup/credits                       who marked the game up (cacheable)
 //	GET  /api/custom/markup/feed?state=&cursor=                 feed of the whole site
 //	GET  /api/custom/markup/me                                  my level, counts, limits
+//	GET  /api/custom/markup/agent/state, POST …/agent/cmd        typed lines for a moderator / agent (static_markup_agent.go)
 //
 // Collections markup_edits / markup_votes / markup_flags (pb_scripts/2026-11-13_markup_collections.py)
 // have no API rules: guest keys and IP hashes never leave this file. One row per op; the ops of one
@@ -1996,6 +1997,8 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 		}
 		return e.JSON(http.StatusOK, map[string]any{"items": rows})
 	}))
+
+	registerMarkupAgentRoutes(se, s, guard)
 
 	se.Router.GET("/api/custom/markup/me", guard(func(e *core.RequestEvent, _ string) error {
 		a, err := s.actorOf(e, "")

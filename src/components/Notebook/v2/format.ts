@@ -296,7 +296,13 @@ export function parseMd(raw: string, curs: Cur[], opts: ParseOpts = {}): Parsed 
   const first = nl < 0 ? all : all.slice(0, nl);
   const more = nl < 0 ? '' : all.slice(nl + 1).trim();
   if (isCardLine(first)) {
-    const { name, rest } = cardParts(first);
+    const parts = cardParts(first);
+    const { name } = parts;
+    // after the brackets the name is over: "[Card] 20 mana" is a price in mana (an unknown one is asked about, as
+    // "Telepathy 20mana" is), not the free card's comment "20 mana". Only the first amount; a word the player said
+    // is just a word stays apart.
+    const rest = name ? parts.rest.replace(/^((?:x\d{1,3}\s+)?[+\-−–—=]?\d+(?:[.,]\d+)?)\s+([A-Za-z$][\w$']*)/i,
+      (m, amount: string, w: string) => (opts.notUnit?.has(w.toLowerCase()) || /^(free|x\d+)$/i.test(w) ? m : amount + w)) : parts.rest;
     let p: Parsed;
     if (name == null) {
       if (!rest.trim()) return { intent: { k: 'empty' }, issues: none };

@@ -4,8 +4,9 @@
 import type { Game } from '../../../pocketbase/pocketbase';
 import { hasForm, hasTagName, type Form } from '../../../utils/gameForms';
 import { yearRange } from '../../Home/feedParams';
+import type { SavedView } from './shelf';
 
-export type SortKey = 'added' | 'build' | 'title' | 'catalog' | 'popular' | 'talk' | 'release' | 'rating' | 'order' | 'random';
+export type SortKey = 'added' | 'build' | 'catalog' | 'popular' | 'talk' | 'release' | 'rating' | 'order' | 'random';
 export type View = 'grid' | 'small' | 'tiers';
 export type Scale = 'stars' | 'tiers' | 'ten';
 
@@ -17,7 +18,7 @@ export interface Entry {
   folders?: string[];
 }
 export interface Folder { id: string; name: string; color: string }
-export interface Prefs { showNotes: boolean; catalogMarks: boolean }
+export interface Prefs { sizes?: { tiers?: number }; moveOnBuild: boolean; showNotes: boolean; catalogMarks: boolean; folderLetters?: boolean }
 export interface LibState {
   v: 1;
   entries: Record<string, Entry>;
@@ -31,9 +32,10 @@ export interface LibState {
   dir: 1 | -1;
   shelf: string;                         // all | liked | want | built | unbuilt | f:<folder id>
   likedDates?: Record<string, number>;   // demo only: dates of the seeded likes (real likes have none)
+  views?: SavedView[];
 }
 
-export const DEFAULT_PREFS: Prefs = { showNotes: true, catalogMarks: true };
+export const DEFAULT_PREFS: Prefs = { moveOnBuild: true, showNotes: true, catalogMarks: true };
 export const emptyState = (): LibState => ({
   v: 1, entries: {}, folders: [], order: [], desk: '', prefs: { ...DEFAULT_PREFS },
   view: 'grid', sort: 'catalog', dir: -1, shelf: 'all',
@@ -74,17 +76,20 @@ export interface Row {
   e: Entry;
   liked: boolean;
   likedAt?: number;   // known like date (likeDates on)
-  wantAt?: number;    // Want to play (wantBtn on), also kept after the game got built
+  wantAt?: number;    // Active bookmark, including an explicit replay
   ib?: BuildInfo;     // builds registry (interactive games)
   nb?: BuildInfo;     // notebook builds (static games, staticBuilds on)
   built: boolean;
   lastBuild?: number;
   added?: number;     // when it joined the library, if known
+  updatedAfterBuild?: number;
+  sampleUpdate?: boolean;
 }
 
 export interface RowFlags {
   likeDates: boolean; buildMarks: boolean; staticBuilds: boolean; wantBtn: boolean;
-  notes: boolean; folders: boolean; rating: boolean;
+  moveOnBuild: boolean; notes: boolean; folders: boolean; rating: boolean;
+  scoped?: boolean; sinceBuild?: boolean; demo?: boolean;
 }
 
 export function likedAtOf(st: LibState, baseLiked: ReadonlySet<string>, id: string): number | null {
@@ -93,6 +98,11 @@ export function likedAtOf(st: LibState, baseLiked: ReadonlySet<string>, id: stri
   if (o && o > 0) return o;
   if (baseLiked.has(id)) return st.likedDates?.[id] ?? 0; // 0 = liked, date unknown
   return null;
+}
+
+// Keep the original bookmark so deleting the last build restores it. A later bookmark means replay.
+export function wantedAt(want: number | undefined, lastBuild: number | undefined, move: boolean) {
+  return move && lastBuild && want && lastBuild >= want ? undefined : want;
 }
 
 export function buildRows(
@@ -108,37 +118,45 @@ export function buildRows(
   ids.forEach((id) => {
     const g = games.get(id);
     if (!g) return;
-    const e = st.entries[id] ?? {};
+    const raw = st.entries[id] ?? {};
+    const e = f.scoped ? { ...raw, rating: f.rating ? raw.rating : undefined, folders: f.folders ? raw.folders : undefined,
+      note: f.notes ? raw.note : undefined } : raw;
     const la = likedAtOf(st, baseLiked, id);
     const liked = la !== null;
-    const wantAt = f.wantBtn ? e.want : undefined;
-    const ibi = ib.get(id);
-    const nbi = f.staticBuilds ? nb.get(id) : undefined;
+    const ibi = !f.scoped || f.buildMarks ? ib.get(id) : undefined;
+    const nbi = f.staticBuilds && (!f.scoped || f.buildMarks) ? nb.get(id) : undefined;
     const built = !!ibi || !!nbi;
+    const lastBuild = Math.max(ibi?.last ?? 0, nbi?.last ?? 0) || undefined;
+    const wantAt = f.wantBtn ? wantedAt(e.want, lastBuild, f.buildMarks && f.moveOnBuild) : undefined;
     const member = liked || !!wantAt || (f.buildMarks && built)
       || (f.notes && !!e.note) || (f.folders && !!e.folders?.length) || (f.rating && !!e.rating);
     if (!member) return;
     const likedAt = liked && f.likeDates && la ? la : undefined;
-    const lastBuild = Math.max(ibi?.last ?? 0, nbi?.last ?? 0) || undefined;
-    const added = Math.max(likedAt ?? 0, wantAt ?? 0) || undefined;
-    rows.push({ id, g, e, liked, likedAt, wantAt, ib: ibi, nb: nbi, built, lastBuild, added });
+    const added = Math.max(likedAt ?? 0, f.wantBtn ? (f.scoped ? wantAt : e.want) ?? 0 : 0) || undefined;
+    const updated = f.sinceBuild && f.buildMarks && lastBuild ? ts(g.game_updated_at) : 0;
+    // A local seed often has no update dates. Keep examples out of real records and exports.
+    const sampleUpdate = !!(f.sinceBuild && f.buildMarks && f.demo && lastBuild && !updated
+      && hash(id) % 2 === 0 && lastBuild < Date.now() - DAY);
+    const updatedAfterBuild = lastBuild && updated > lastBuild ? updated : sampleUpdate ? lastBuild! + DAY : undefined;
+    rows.push({ id, g, e, liked, likedAt, wantAt, ib: ibi, nb: nbi, built, lastBuild, added, updatedAfterBuild, sampleUpdate });
   });
   return rows;
 }
 
 export const SORT_DIR: Record<SortKey, 1 | -1> = {
-  added: -1, build: -1, title: 1, catalog: -1, popular: -1, talk: -1, release: -1, rating: -1, order: 1, random: 1,
+  added: -1, build: -1, catalog: -1, popular: -1, talk: -1, release: -1, rating: -1, order: 1, random: 1,
 };
 
 const ts = (s?: string) => (s ? Date.parse(s) || 0 : 0);
 
 export function sortRows(rows: Row[], key: SortKey, dir: 1 | -1, order: string[], seed = 0): Row[] {
-  const pos = new Map(order.map((id, i) => [id, i]));
+  // Reverse the complete manual list, including games without an explicit position.
+  if (key === 'order' && dir === -1) return sortRows(rows, key, 1, order).reverse();
+  const pos = new Map(key === 'order' ? order.map((id, i) => [id, i] as const) : []);
   const val = (r: Row): number | string | undefined => {
     switch (key) {
       case 'added': return r.added;
       case 'build': return r.lastBuild;
-      case 'title': return (r.g.title || '').toLowerCase();
       case 'catalog': return ts(r.g.created);
       case 'popular': return r.g.upvotes_count ?? 0;
       case 'talk': return r.g.comments_count ?? 0;
@@ -178,7 +196,7 @@ export function groupRows(rows: Row[], key: SortKey): Group[] {
   const out: Group[] = [];
   for (const r of rows) {
     const v = key === 'added' ? r.added : r.lastBuild;
-    const label = v ? MONTH.format(new Date(v)) : key === 'added' ? 'Earlier – liked before dates were kept' : 'No builds yet';
+    const label = v ? MONTH.format(new Date(v)) : key === 'added' ? 'Date unknown' : 'No builds yet';
     const last = out[out.length - 1];
     if (last && last.label === label) last.rows.push(r);
     else out.push({ label, rows: [r] });
@@ -188,7 +206,7 @@ export function groupRows(rows: Row[], key: SortKey): Group[] {
 
 // ----- rating
 
-export const TIER_COLORS = ['#7fbfff', '#bfff7f', '#ffdf7f', '#ffbf7f', '#ff7f7f']; // D C B A S
+export const TIER_COLORS = ['#7fbfff', '#bfff7f', '#ffdf7f', '#ffbf7f', '#fc3447']; // D C B A S (S – the site's red, theme primary)
 export const levelOf = (rating?: number) => (rating ? Math.ceil(rating / 2) : 0);
 
 export function levelLabel(level: number, scale: Scale): string {
@@ -301,7 +319,8 @@ export function seedDemo(pool: Game[], now = Date.now()): Demo {
     if (i === 3) e.folders = ['f2'];
     st.entries[g.id] = e;
   });
-  // A saved game that got a build: it leaves Want to play on its own.
+  // Keep overlapping marks in the demo so intersections are easy to try.
+  liked.slice(0, 8).forEach((g, i) => { (st.entries[g.id] ??= {}).want = now - (i + 1) * DAY; });
   if (want[2]) ib.set(want[2].id, { n: 1, last: now - 2 * DAY });
   st.order = liked.slice(0, 12).map((g) => g.id);
   const m = (i: number) => (want[i] ? mention(want[i]) : '');

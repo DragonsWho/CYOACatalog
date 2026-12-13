@@ -16,6 +16,10 @@ export interface LabNote {
   aside?: string;
 }
 
+const CARDS = 'Round 8 · Layout';
+const TOOLS = 'Round 8 · Five shelf tools';
+const DETAILS = 'Round 8 · Interaction';
+const MENU = 'Round 9 · Your review';
 export const GROUPS = [
   'Where it lives and how it looks',
   'Finding your games',
@@ -24,9 +28,220 @@ export const GROUPS = [
   'Folders and notes',
   'Own rating and order',
   'View and settings',
+  CARDS, TOOLS, DETAILS, MENU,
 ];
 
+export const ROUND_GROUPS = [CARDS, TOOLS, DETAILS];
+export const REVIEW_GROUPS = [MENU, ...ROUND_GROUPS, ...GROUPS.filter((g) => g !== MENU && !ROUND_GROUPS.includes(g))];
+
 export const NOTES: LabNote[] = [
+  {
+    id: 'menuCopy', group: MENU, cost: 'S', phase: 1,
+    title: '"Move to…" and "Duplicate to…" in the card menu',
+    sum: 'Card ⋮ in My order by folders: move the game to another folder or add a copy there – no Ctrl + drag needed.',
+    what: 'Two items in ⋮: "Move to…" – pick a folder (or Not in a folder) and the game goes there; "Duplicate to…" – the game stays here and also appears in the picked folder, first in its own order (secOrder) so the copy is easy to spot. Folders that already hold the game are not offered. Same for mouse and touch.',
+    why: 'Ctrl / Alt + drag is undiscoverable and phones have no Ctrl at all. A menu is the familiar path, like "Copy to…" in a file manager.',
+  },
+  {
+    id: 'folderPalette', group: MENU, cost: 'S', phase: 1,
+    title: 'Folder colour from a palette',
+    sum: 'Folders & notes → ⋯ → Change colour… opens a picker: any colour on top, preset swatches below.',
+    what: 'A saturation / brightness square and a hue strip (as in Photoshop), a hex field and 20 preset swatches. The colour applies live. Off – each click takes the next of 8 colours.',
+    why: 'Cycling through 8 colours is a lottery: the one you want may be seven clicks away, and two folders easily end up alike.',
+  },
+  {
+    id: 'folderLetters', group: MENU, cost: 'S', phase: 0,
+    title: 'Folder initials instead of colour dots (colour-blind friendly)',
+    sum: 'On small cards each folder is its first letter in a ring of the folder colour instead of a 6 px dot (a ring, not a filled chip, so it is not mistaken for Tier).',
+    what: 'The one-line footer shows up to three folders as letter chips in the folder colour. Variant "Always" – for everyone; "Setting" – dots stay by default, the switch is in ⚙ Favorites settings.',
+    why: 'Dots differ only by colour – with colour blindness (about 1 in 12 men) two folders look the same. A letter reads without colour.',
+    choice: { key: 'folderMarks', options: [['letters', 'Always'], ['setting', 'Setting in ⚙']] },
+  },
+  {
+    id: 'plainLetters', group: MENU, cost: 'S', phase: 0,
+    title: 'Folder initials: a plain coloured letter',
+    sum: 'With "Folder initials" on: a bigger, bolder letter in the folder colour, no ring.',
+    what: 'Off – the letter sits in a thin ring of the folder colour. On – the ring goes, the letter grows from 9.5 to 13.5 px and gets the heaviest weight. Needs "Folder initials instead of colour dots".',
+    why: 'The ring is a frame around a tiny letter; a bare letter is easier to read at this size and takes less room.',
+  },
+  {
+    id: 'gameShelf', group: MENU, cost: 'S', phase: 1,
+    title: 'Game page: tier, folders and note in plain sight',
+    sum: 'Screen "Game": a "My shelf · private" row under the action buttons – the tier, folder chips + "Add to a folder", the note.',
+    what: 'Tier – the same chip as under the cards (S–D menu). Folders – chips of the folders the game is in, a click opens the tick list (+ New folder). The note – click and write, as under the cards. Before, all of this hid behind the bookmark (only the "Folders & note" link of the message after saving).',
+    why: 'Rating or filing a game right after playing it is the natural moment – the page you are on, not the shelf.',
+  },
+  {
+    id: 'marksBottom', group: MENU, cost: 'S', phase: 0,
+    title: 'Catalog card marks in the byline row',
+    sum: '♥ / note / bookmark on catalog cards move from the top-left corner (over the title) to the bottom line, before the counters.',
+    what: 'Smaller round badges between the author and the 💬 / ♥ counters – the bottom line has room to spare. The empty bookmark still shows on hover. Needs "My marks on catalog cards".',
+    why: 'In the corner the marks sat on top of the title and the cover art.',
+  },
+  {
+    id: 'notesEverywhere', group: MENU, cost: 'S', phase: 1,
+    title: 'Folders & notes on every search page, not only in Favorites',
+    sum: 'The notes window stays with you on the plain catalog (heart off): jot a note or an @game link while browsing.',
+    what: 'With the heart off the window (or its folded one-line note field) stays on screen; when closed, a round 📝 button in the bottom-right corner brings it back (on a phone it opens the drawer). Clicking a folder or "Updated since my build" there switches to Favorites with that folder. On the real site – the home page and the search page.',
+    why: 'Ideas come while browsing the catalog, not while sorting favorites. Having to switch modes to write one line loses the thought.',
+  },
+  {
+    id: 'noShelfTools', group: MENU, cost: 'S', phase: 0,
+    title: 'No Shelf tools; "Updated since my build" is an automatic folder',
+    sum: 'The Shelf tools dropdown goes. "Updated since my build" sits at the top of the folder list, made by the site.',
+    what: 'In Folders & notes (and the folder chips) an italic row with a green ↻ icon and its count: click – only games updated after your last build; click again or pick a folder – off. You cannot rename it, drop cards on it or delete it. Pick a game, Saved views, Select games and Show all saved leave with the dropdown (selection lives on as the corner tick).',
+    why: 'The dropdown hid one useful view behind a click and kept four the shelf can do without. A folder that fills itself is where people look for "what changed".',
+  },
+  {
+    id: 'cornerSelect', group: MENU, cost: 'M', phase: 1,
+    title: 'A quiet tick on every card; picked cards drag as a group',
+    sum: 'Instead of a separate "Select games" mode: a small tick in the cover\'s top-right corner. Pick a few cards, drag one – they all go.',
+    what: 'The whole 52 px corner is clickable, drawn over the Fresh / Bump badges. Games picked in different folder sections each leave their own section when the group moves to another one. The tick shows on hover (on touch screens it is always faintly there; once something is picked – on every card). Picked cards get a blue outline and stay clickable and draggable. Dragging a picked card carries the whole group (the ghost shows a stack and a count): into a folder, Want to play, My notes, a tier row, another folder section, or a new place in My order – as one block in the shown order. The bottom bar shows the count, All / Clear, Organize and ✕. Replaces Shelf tools → Select games and ⋮ → Select.',
+    why: 'A separate select mode freezes the page: no drag, no menus, one more thing to enter and leave. A tick that is always there works like a file manager – pick, then move.',
+  },
+  {
+    id: 'wantOnCover', group: MENU, cost: 'S', phase: 1,
+    title: '"Want to play" on the cover with its date',
+    sum: 'The bookmark and the date you saved it move from the footer to the cover corner, like the build badge.',
+    what: 'A dark pill with the blue bookmark and the date in the top-left corner (above the author line on small covers). With "One build mark – on the cover" both pills stack there. The footer keeps the like, folders, rating and menu. The full history still lists everything.',
+    why: 'The footer line is tight on small cards; the bookmark is a status of the game like the build, and reads at a glance on the cover.',
+  },
+  {
+    id: 'lastFolderWarn', group: MENU, cost: 'S', phase: 1,
+    title: 'Ask before taking a game out of its last folder',
+    sum: 'Card ⋮ → unticking the only folder of a game asks first – the game would vanish from the list you look at.',
+    what: 'A short dialog: "only folder – moves to Not in a folder", or, when no like, bookmark, build, note or rating keeps it, "leaves your Favorites" (red button). Other folder ticks work at once, as now.',
+    why: 'One tap and the card is gone from the folder you are sorting, with no trace where it went.',
+  },
+  {
+    id: 'oneBuildMark', group: MENU, cost: 'S', phase: 0,
+    title: 'One build mark per card',
+    sum: 'The build icon was on the cover and in the footer. Keep one: on the cover with the date, or only in the footer.',
+    what: '"On the cover" – the cover badge gets the last build date (and ×N for several builds), the footer drops its build icon. "In the footer" – the cover badge is hidden, the footer keeps the build with its date. The full history (tap the marks) still lists everything.',
+    why: 'The same icon twice on one card reads as two different things and takes footer room from the dates.',
+    choice: { key: 'buildMarkAt', options: [['cover', 'On the cover'], ['footer', 'In the footer']] },
+  },
+  {
+    id: 'compactMarks', group: CARDS, cost: 'S', phase: 0,
+    title: 'One line for dates and marks',
+    sum: 'Small cards show the date that explains the order. Tap the marks for all dates and folders.',
+    what: 'The date beside the leading icon follows Date added or Last build. Extra marks and folder colors use the space left before the rating and menu. Five stars become a single rating button. Try a bookmarked game with a build and two folders.',
+    why: 'A game with several dates used to push every card in its row down. One stable line keeps the next row aligned without losing the history.',
+  },
+  {
+    id: 'compactAuthors', group: CARDS, cost: 'S', phase: 0,
+    title: 'More room for the author',
+    sum: 'Tighter counters and margins on small covers give the author all remaining space.',
+    what: 'The byline uses smaller counter icons, less padding and a compact ellipsis. Hover to read every author. Compare a long name beside two three-digit counts.',
+    why: 'Four visible letters rarely identify an author. The half-width cap wasted room on games with short counters.',
+  },
+  {
+    id: 'compactTitles', group: CARDS, cost: 'S', phase: 0,
+    title: 'Titles that fit small covers',
+    sum: 'Up to three shorter lines, clear of the build and update badges.',
+    what: 'Small covers get a smaller title with room for long words. The large view keeps its usual type. On a 320 px phone two small cards still fit side by side.',
+    why: 'The catalog title size cut off version numbers and subtitles. They often distinguish two similar covers.',
+  },
+  {
+    id: 'quietNotes', group: CARDS, cost: 'S', phase: 1,
+    title: 'Borderless card notes',
+    sum: 'Read a line of your note. Hover or focus an empty slot to add one. Touch screens keep a visible hint.',
+    what: 'Open a note to write in a wider editor without moving the grid. Save with Ctrl or Cmd + Enter, Save, or a click outside. Escape or Cancel discards the draft.',
+    why: 'Repeated empty outlines compete with covers. A consistent baseline also stops long notes stretching just one row.',
+  },
+  {
+    id: 'stableHead', group: CARDS, cost: 'S', phase: 0,
+    title: 'One header above the first row',
+    sum: 'The first month or folder shares the result line. Switch between Date added, Most liked and My order.',
+    what: 'The left side names the first group. The center shows the count and order. A chosen folder stays removable even with the folder window closed. On narrow screens the count takes priority. Sorting and filtering skip the drag animation.',
+    why: 'Moving covers make it easy to click the wrong game when comparing orders. The first group can use space that was already there.',
+  },
+  {
+    id: 'phoneSearch', group: CARDS, cost: 'S', phase: 0,
+    title: 'Shorter search on phones',
+    sum: 'Keep the title, sorting and personal marks visible. Filters shows how many other criteria are active.',
+    what: 'Below 900 px the other three fields fold into Filters. On phones, period, year and format join them on the shelf. The compact layout also removes duplicate side padding and keeps related controls together.',
+    why: 'On a small phone the search panel used to fill most of the first screen before a single game appeared.',
+  },
+  {
+    id: 'savedViews', group: TOOLS, cost: 'M', phase: 0,
+    title: 'Saved views',
+    sum: 'Shelf tools → Save this view. Give a repeated search a name and reopen it later.',
+    what: 'Try Liked + No build and a tag. Save the view, change filters and open it again. Each view remembers the search, filters, folder and sort for this layout. It runs against the current collection each time. Manage names or delete views from the same menu.',
+    why: 'A hand-maintained folder goes stale as soon as you make another build. A saved search keeps itself current.',
+    aside: 'Private to this browser and data mode. A missing folder or disabled filter is reported before a view can be applied.',
+  },
+  {
+    id: 'sinceBuild', group: TOOLS, cost: 'S', phase: 0,
+    title: 'Updated since my build',
+    sum: 'Shelf tools → Updated since my build. See which games changed after you last played.',
+    what: 'Compares the game update date with the latest known build, including notebook builds when enabled. A roulette bump or a comment does not qualify. The count follows the other filters. Make another build to clear the game from this view.',
+    why: 'An old favorite may have new choices. Checking every page or relying on the short-lived Updated badge misses them.',
+    aside: 'Needs Build marks. Demo includes sample updates. My likes uses recorded dates only.',
+  },
+  {
+    id: 'batchEdit', group: TOOLS, cost: 'M', phase: 1,
+    title: 'Organize several games at once',
+    sum: 'Shelf tools → Select games, or ⋮ → Select on a card. Choose a folder or change bookmarks together.',
+    what: 'In either card grid, select individual games or all results, including those behind Show more. A game in two folders counts once. The action preview names the destination. One folder mode moves games. Labels mode preserves their other folders. Escape exits selection.',
+    why: 'Sorting a backlog one menu at a time is slow, especially on touch screens. A visible count makes the scope clear before any edit.',
+  },
+  {
+    id: 'quickLook', group: TOOLS, cost: 'M', phase: 0,
+    title: 'Quick view',
+    sum: 'Card ⋮ → Quick view, or tap the marks on a small card. Browse with arrows.',
+    what: 'See the whole title, authors, cover, description, dates, folders and personal note. Rate or bookmark here. Left and right follow this set of results. Close to return to the grid.',
+    why: 'Comparing games with similar names should not take a dozen browser tabs. The usual click on a cover still opens the game.',
+  },
+  {
+    id: 'pickOne', group: TOOLS, cost: 'S', phase: 0,
+    title: 'Pick a game for me',
+    sum: 'Shelf tools → Pick a game. Draw one match at a time without repeats.',
+    what: 'Filter to a mood or a folder, then draw from all matching games. Go back to a previous pick, try another or start a new round when all are seen. Closing leaves the shelf order alone.',
+    why: 'Shuffling hundreds of covers still leaves hundreds of decisions. A single suggestion is easier to act on.',
+  },
+  {
+    id: 'undoChanges', group: DETAILS, cost: 'M', phase: 0,
+    title: 'Undo removals and bulk edits',
+    sum: 'An Undo action restores the last removal, folder deletion or batch while its message is visible.',
+    what: 'Try removing a bookmark from Want to play, deleting a folder or organizing several games. Undo restores the affected data, including folder positions, without rewinding your search.',
+    why: 'A removed game may disappear immediately from the current filter. Finding it again to fix a slip can be difficult.',
+  },
+  {
+    id: 'scopedFilters', group: DETAILS, cost: 'S', phase: 0,
+    title: 'Predictable filter resets',
+    sum: 'Keep the shelf open on the last filter click. Clear hidden restrictions with Show all saved.',
+    what: 'All saved clears active personal filters first. Press it again to leave. Empty results offer a reset, including on the standalone page. Hidden sorts, folders, notes and ratings stop affecting searches and exports. Old data stays available when its switch returns.',
+    why: 'An invisible filter can make a collection appear empty. Cycling a mark to off should keep you on the same shelf.',
+  },
+  {
+    id: 'safeFolders', group: DETAILS, cost: 'S', phase: 1,
+    title: 'Folder controls at any height',
+    sum: 'Reach folder actions by touch and keyboard, including in a short window.',
+    what: 'Manage folders from the compact folder strip. The menu stays reachable on phones. Confirm deletion with a count of affected games.',
+    why: 'Hover-only menus disappear on phones. A long folder list used to hide management even on a large screen.',
+  },
+  {
+    id: 'safeDrag', group: DETAILS, cost: 'S', phase: 0,
+    title: 'Safer drag and tier drops',
+    sum: 'Dropping outside cancels. Dropping into the same tier keeps the exact score.',
+    what: 'Try moving a 9/10 within S, copying to a folder that already contains the game, or releasing after leaving a drop target. The drop strip is bounded even with many folders.',
+    why: 'A preview should not silently reorder a list on a missed drop. A tier represents two possible scores.',
+  },
+  {
+    id: 'safeShare', group: DETAILS, cost: 'S', phase: 0,
+    title: 'Accurate copy and sharing',
+    sum: 'Show what goes into a tier list and confirm clipboard success only after it happens.',
+    what: 'By rating counts rated games only. Links and notes stay available in list formats. If the browser denies copying, the text is selected for manual copying. Empty charts cannot be exported.',
+    why: 'A false confirmation can cause someone to paste old clipboard contents into a public post.',
+  },
+  {
+    id: 'reviewPanel', group: DETAILS, cost: 'S', phase: 0,
+    title: 'Compact review panel',
+    sum: 'Keep switches within reach on a small screen. Open a title for the reasoning.',
+    what: 'A fresh visit opens the shelf with both windows folded away. Your window preferences take priority. Use the Round 8 checkbox to compare this round with your previous settings. Reset asks before discarding sandbox work.',
+    why: 'On a laptop, the two open windows hid the first group and Shelf tools. A smaller, scrollable panel keeps every switch reachable even after resizing.',
+  },
   {
     id: 'page', group: GROUPS[0], cost: 'M', phase: 0,
     title: 'Where Favorites live: a catalog mode or a page of its own',
@@ -38,10 +253,10 @@ export const NOTES: LabNote[] = [
   },
   {
     id: 'cardSize', group: GROUPS[0], cost: 'S', phase: 0,
-    title: 'Small cards – one button (decided 11.12)',
-    sum: 'cards are catalog-sized by default; the "Small cards" button – smaller and more per row',
-    what: 'A view switch in the favorites row: "Cards" (as in the catalog: 5 per row on wide screens, tags and description visible) · "Small cards" (8 per row on wide, 5 on a laptop, 2 on a phone; cover and title, no description – marks, rating and note under the card stay) · "Tier chart". The choice is remembered. Last round\'s slider is gone.',
-    why: 'You said: instead of a slider – just cards / small cards, one button. Two sizes cover both cases (look closely / take it all in), and an 8-step slider is one setting too many.',
+    title: 'Card size by view',
+    sum: 'Cards and Small cards on the toolbar. Tier cover size in settings.',
+    what: 'The grid fits as many columns as possible. Medium and large tier covers include titles.',
+    why: 'Keep a dense overview and switch to larger covers when comparing games.',
     aside: 'The same button can later be given to the whole catalog – it sits in the same row as the format.',
   },
   {
@@ -63,7 +278,7 @@ export const NOTES: LabNote[] = [
   {
     id: 'sorts', group: GROUPS[1], cost: 'S', phase: 0,
     title: 'Orders',
-    sum: 'Newest in catalog / Date added / Last build / Title / Most liked / Release date, ↑↓ reverse, month headings',
+    sum: 'Newest in catalog / Date added / Last build / Most liked / Release date, ↑↓ reverse, month headings',
     what: 'In catalog mode the home bar sets the order (Fresh, Release, Most liked, Discussed, Random), and the own orders are the first group of the favorites row: Last build (a clock – not to mix up with the Built shelf), My rating, My order; click – descending, again – reversed (red), a third – back to rest, as in the bar; on the own page – a "Sort" dropdown and a direction button. "Last build" – by the date of the last build (builds have dates), "Release date" – by release date (release_date is filled by the harvester), "Most liked" – by the shared counter. Date orders get headings "December 2026", "November 2026"… "Date added" is grey until like dates are on. "Own rating" and "My order" add "My rating" and "My order".',
     why: 'A direct user request ("a way to sort your own favorite CYOAs"). Now there is one order – by the date the game entered the catalog, which means nothing to a person. Everything except "Date added" needs no schema: the data is already in games and builds.',
   },
@@ -77,9 +292,9 @@ export const NOTES: LabNote[] = [
   },
   {
     id: 'shelves', group: GROUPS[1], cost: 'S', phase: 0,
-    title: 'Shelf filters: All · Liked · Want to play · Built · No build yet',
-    sum: 'buttons with counts in the home bar style; "Built" and "No build yet" – from the builds registry',
-    what: 'Under the home bar – a group of buttons looking like Month / Year / All: All, Liked, Want to play (if the bookmark is on), Built (has a build), No build yet (liked, but no build – "should build it"). Folders – the next group (when they are not in the "Folders & notes" window), "+" – a new folder.',
+    title: 'Shelf filters',
+    sum: 'All, Liked and Want to play in the standalone layout',
+    what: 'A single build filter cycles through built, no build and off. Search and folder filters still apply.',
     why: 'A build for us = "played/built" (your decision 04.07: "played = an attached build"). So the shelf splits itself into "built" and "not yet" – a free "to come back to" list, without manual playing/finished/dropped statuses. The look matches the bar so the page does not look foreign (feedback 11.12).',
   },
   {
@@ -133,7 +348,7 @@ export const NOTES: LabNote[] = [
     id: 'notes', group: GROUPS[4], cost: 'S', phase: 1,
     title: 'A note under every card',
     sum: 'private text: two lines under the card, click – edit',
-    what: 'Under the card "+ Note" (faint, brighter on hover). Click – a field; saved by clicking away or Ctrl+Enter, Esc – cancel. A finished note – two lines with a bar on the left. Up to 2000 characters, found by the "Title" field (search over notes).',
+    what: 'Click Add note below either card style. Click away or press Ctrl+Enter to save, Esc to cancel. The title field also searches private notes.',
     why: 'A direct request. A note on a game – "what I built", "where to continue", "who to recommend it to". Comments do not fit: they are public.',
   },
   {
@@ -201,16 +416,16 @@ export const NOTES: LabNote[] = [
     id: 'wantBar', group: GROUPS[3], cost: 'S', phase: 1,
     title: '🔖 Want to play – a button in the home bar, next to ♥ (round 5)',
     sum: '♥ = what I liked, 🔖 = what I want to play; the All / Liked / Want to play pills leave the favorites row',
-    what: 'In the home bar right after the heart – a bookmark. Press ♥ – the catalog shows liked games; press 🔖 – those put aside "for later". The buttons are exclusive (?liked=1 or ?want=1 in the URL). In 🔖 played games (with a build) go down into an "Already built" group. The bar\'s width does not change on press: the bookmark is always there, like the heart. Unticked – as in round 4: one ♥ and All / Liked / Want to play pills under the bar.',
+    what: 'Click a mark to include, exclude, then clear it. All active conditions apply together. The library icon shows all saved games.',
     why: 'You noticed: "Want to play" lived as a subsection of liked, though it is not a like. You press the heart – and see "All 46" with unliked games in it; and the "Liked" pill repeated the heart itself. Consequence: a game with a build but no like no longer gets into favorites – the build badge on the catalog card stays.',
-    aside: 'A change in the real FeedModeControls – the optional wantTip prop: without it the bar is the same as on the site.',
+    aside: 'The regular catalog still uses its single heart.',
   },
   {
     id: 'builtPill', group: GROUPS[2], cost: 'S', phase: 0,
-    title: 'One "Built" pill instead of "Built / No build yet" (round 5)',
+    title: 'Build filter in the favorites row',
     sum: 'a toggle: pressed – only games with a build, released – all',
-    what: 'One "☑ Built" button in the favorites row (?built=1 in the URL). Works on top of folders and search fields. Not in 🔖 mode – played games are already gathered at the bottom there.',
-    why: 'Two pills split the same set in half. The "for later" list is now 🔖, so "No build yet" is not needed separately.',
+    what: 'An alternative Built button for the layout without the build filter in the main bar.',
+    why: 'One control covers both directions without changing the width of the row.',
   },
   {
     id: 'noCounts', group: GROUPS[6], cost: 'S', phase: 0,
@@ -258,7 +473,7 @@ export const NOTES: LabNote[] = [
     id: 'builtBar', group: GROUPS[2], cost: 'S', phase: 0,
     title: '☑ Built – a third button in the home bar, after ♥ and 🔖 (round 6)',
     sum: '"games I made a build for" – a list of its own, liked or not; a divider before ♥',
-    what: 'In the home bar after the bookmark – ☑. Press it – the catalog shows all games with your build (interactive and static), whether you liked them or not. The three buttons ♥ / 🔖 / ☑ are exclusive (?liked=1 / ?want=1 / ?built=1), a second click – back to the catalog. At rest it orders by the last build, split by month. There is now a divider before ♥, as between the bar\'s other groups. The "Built" pill leaves the favorites row with this flag.',
+    what: 'Every build appears in Played. By default a new build moves the game out of Want to play. Turn off Move to Played in settings to keep both. Bookmark again to replay.',
     why: 'You said: "show the games I made a build for" is a list of its own, not a subsection of liked: an unliked game may have a build too.',
   },
   {
@@ -288,7 +503,7 @@ export const NOTES: LabNote[] = [
 ];
 
 // Variants still under discussion start unticked, also for a new visitor.
-export const START_OFF: LibFlag[] = ['myOrder'];
+export const START_OFF: LibFlag[] = [];
 
 export const PHASE: Record<LabNote['phase'], [string, string]> = {
   0: ['no schema', 'front only: the data is already there (games, builds, notebook_chunks)'],
@@ -304,11 +519,4 @@ export const INTRO = {
 };
 
 // Lab hints shown inside the screens.
-export const LAB_TEXT = {
-  pickGame: 'Lab – sample game:',
-  homeFields: 'Lab: the search fields are a copy of the home fields, the bar is the real home bar. Press ♥ on the right – the catalog becomes your favorites, and the fields and bar will search and order over them.',
-  publicMock: 'Lab: mockup only – no link yet (needs schema, later).',
-  gameHint: 'Lab: the heart and bookmark here work only in the sandbox – nothing reaches the site.\nThe bookmark style is switched in the panel, item "Want to play" bookmark on the game page → Icon / ▾ at the heart / Text button.',
-  catalogOn: 'Lab: the home page with personal marks. A few games from your shelf are mixed into the feed so the marks have something to show. Hover a card – a bookmark appears.',
-  catalogOff: 'Lab: the home page as now – the only personal thing is the build badge. Turn on "My marks on catalog cards".',
-};
+export { LAB_TEXT } from './labText';

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Box, Button, Checkbox, Chip, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Switch,
+  Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Switch,
   TextField, Tooltip, Typography,
 } from '@mui/material';
 import FavoriteIcon from '@mui/icons-material/Favorite';
@@ -18,6 +18,13 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import VerticalAlignTopIcon from '@mui/icons-material/VerticalAlignTop';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import AddIcon from '@mui/icons-material/Add';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import CheckBoxOutlinedIcon from '@mui/icons-material/CheckBoxOutlined';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import FolderOffOutlinedIcon from '@mui/icons-material/FolderOffOutlined';
 import { useLib } from './flags';
 import { Folder, NOTE_MAX, Row, Scale, TIER_COLORS, fmtDay, levelOf, ratingText } from './model';
 import { useLibActions, useLibStore } from './store';
@@ -37,8 +44,9 @@ function Mark({ icon, text, tip, color }: { icon: React.ReactNode; text?: string
 
 // ♥ date · 🔖 · builds · folders – what the library knows about the game.
 export function Marks({ r }: { r: Row }) {
-  const { on } = useLib();
+  const { on, choice } = useLib();
   const { st } = useLibStore();
+  const builds = !(on('oneBuildMark') && choice('buildMarkAt') === 'cover');
   const folders = on('folders') ? (r.e.folders ?? []).map((id) => st.folders.find((f) => f.id === id)).filter(Boolean) as Folder[] : [];
   const nb = r.nb && on('staticBuilds');
   return (
@@ -48,17 +56,17 @@ export function Marks({ r }: { r: Row }) {
           text={r.likedAt ? fmtDay(r.likedAt) : undefined}
           tip={r.likedAt ? `Liked ${fmtDay(r.likedAt)}` : on('likeDates') ? 'Liked before like dates were kept' : 'Liked'} />
       )}
-      {r.wantAt && (
-        <Mark icon={<BookmarkIcon sx={{ fontSize: 14 }} />} color={r.built ? 'success.light' : WANT}
-          text={r.built ? 'played' : on('likeDates') || on('sorts') ? fmtDay(r.wantAt) : undefined}
-          tip={r.built ? `Saved ${fmtDay(r.wantAt)} – you made a build, so it left Want to play` : `Want to play – saved ${fmtDay(r.wantAt)}`} />
+      {r.wantAt && !on('wantOnCover') && (
+        <Mark icon={<BookmarkIcon sx={{ fontSize: 14 }} />} color={WANT}
+          text={on('likeDates') || on('sorts') ? fmtDay(r.wantAt) : undefined}
+          tip={`Want to play – saved ${fmtDay(r.wantAt)}`} />
       )}
-      {on('buildMarks') && r.ib && (
+      {on('buildMarks') && builds && r.ib && (
         <Mark icon={<AssignmentTurnedInIcon sx={{ fontSize: 14 }} />} color="#e0e0e0"
           text={`${r.ib.n > 1 ? `${r.ib.n} · ` : ''}${fmtDay(r.ib.last)}`}
           tip={`${r.ib.n} build${r.ib.n > 1 ? 's' : ''}, last ${fmtDay(r.ib.last)} – open the game to see them`} />
       )}
-      {on('buildMarks') && nb && (
+      {on('buildMarks') && builds && nb && (
         <Mark icon={<MenuBookIcon sx={{ fontSize: 14 }} />} color="#e0e0e0"
           text={`${r.nb!.n > 1 ? `${r.nb!.n} · ` : ''}${fmtDay(r.nb!.last)}`}
           tip={`Notebook build${r.nb!.n > 1 ? 's' : ''} (${r.nb!.n}), last ${fmtDay(r.nb!.last)}`} />
@@ -75,11 +83,11 @@ export function Marks({ r }: { r: Row }) {
   );
 }
 
-export function RatingControl({ id, rating, scale }: { id: string; rating?: number; scale: Scale }) {
+export function RatingControl({ id, rating, scale, compact }: { id: string; rating?: number; scale: Scale; compact?: boolean }) {
   const A = useLibActions();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const lv = levelOf(rating);
-  if (scale === 'stars') {
+  if (scale === 'stars' && !compact) {
     return (
       <Stack direction="row" sx={{ '& button': { p: 0.1 } }} onClick={(e) => e.stopPropagation()}>
         {[1, 2, 3, 4, 5].map((n) => (
@@ -91,18 +99,21 @@ export function RatingControl({ id, rating, scale }: { id: string; rating?: numb
       </Stack>
     );
   }
-  const options = scale === 'tiers' ? [5, 4, 3, 2, 1].map((l) => ({ v: l * 2, label: 'DCBAS'[l - 1], color: TIER_COLORS[l - 1] }))
+  const options = scale !== 'ten' ? [5, 4, 3, 2, 1].map((l) => ({ v: l * 2, label: 'DCBAS'[l - 1], color: TIER_COLORS[l - 1] }))
     : [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((v) => ({ v, label: `${v}`, color: undefined as string | undefined }));
-  const label = rating ? ratingText(rating, scale) : scale === 'tiers' ? 'Tier' : 'Rate';
+  const label = compact && scale === 'stars' ? (lv ? `★ ${lv}` : '☆')
+    : compact && scale === 'ten' && rating ? rating : rating ? ratingText(rating, scale) : scale === 'tiers' ? 'Tier' : 'Rate';
   const color = scale === 'tiers' && lv ? TIER_COLORS[lv - 1] : undefined;
   return (
     <>
       <Chip size="small" label={label} onClick={(e) => setAnchor(e.currentTarget)} variant={rating ? 'filled' : 'outlined'}
-        sx={{ height: 20, fontSize: 11, fontWeight: 700, minWidth: 30, ...(color ? { bgcolor: color, color: '#222' } : {}), ...(rating ? {} : { color: 'text.disabled', borderColor: 'rgba(255,255,255,.15)' }) }} />
+        aria-label={compact ? `My rating: ${ratingText(rating, scale) || 'Unrated'}` : undefined}
+        sx={{ height: 20, fontSize: 11, fontWeight: 700, minWidth: 30, ...(color ? { bgcolor: color, color: '#222' } : {}), ...(rating ? {} : { color: 'text.disabled', borderColor: 'rgba(255,255,255,.15)' }),
+          ...(compact && { height: 24, width: 34, '& .MuiChip-label': { px: 0.25 }, ...(!rating && { color: 'text.secondary' }) }) }} />
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} slotProps={{ paper: { sx: { maxHeight: 360 } } }}>
         {options.map((o) => (
-          <MenuItem key={o.v} dense selected={rating === o.v || (scale === 'tiers' && lv * 2 === o.v)} onClick={() => { A.setRating(id, o.v); setAnchor(null); }}>
-            {o.color ? <Box sx={{ width: 26, height: 20, borderRadius: 0.5, bgcolor: o.color, color: '#222', fontWeight: 800, display: 'grid', placeItems: 'center', fontSize: 12 }}>{o.label}</Box> : `${o.label} / 10`}
+          <MenuItem key={o.v} dense selected={rating === o.v || (scale !== 'ten' && lv * 2 === o.v)} onClick={() => { A.setRating(id, o.v); setAnchor(null); }}>
+            {scale === 'stars' ? '★'.repeat(o.v / 2) : o.color ? <Box sx={{ width: 26, height: 20, borderRadius: 0.5, bgcolor: o.color, color: '#222', fontWeight: 800, display: 'grid', placeItems: 'center', fontSize: 12 }}>{o.label}</Box> : `${o.label} / 10`}
           </MenuItem>
         ))}
         {rating && <Divider />}
@@ -115,40 +126,37 @@ export function RatingControl({ id, rating, scale }: { id: string; rating?: numb
 export function NoteEditor({ id, note, clamp = 2, compact = false }: { id: string; note?: string; clamp?: number; compact?: boolean }) {
   const A = useLibActions();
   const [edit, setEdit] = useState<string | null>(null);
+  const [returnFocus, setReturnFocus] = useState(false);
   if (edit !== null) {
     const save = () => { A.setNote(id, edit.slice(0, NOTE_MAX)); setEdit(null); };
     return (
-      <TextField autoFocus multiline fullWidth size="small" minRows={2} value={edit} placeholder="Your note – only you see it"
+      <TextField autoFocus multiline fullWidth size="small" minRows={2} maxRows={8} value={edit} placeholder="Your note – only you see it"
         onChange={(e) => setEdit(e.target.value)} onBlur={save}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') { e.preventDefault(); setEdit(null); }
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setReturnFocus(true); setEdit(null); }
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setReturnFocus(true); save(); }
         }}
-        slotProps={{ htmlInput: { maxLength: NOTE_MAX } }}
+        slotProps={{ htmlInput: { maxLength: NOTE_MAX, 'aria-label': 'Private note' } }}
         helperText={`${edit.length}/${NOTE_MAX} · Ctrl+Enter or click away to save · Esc to cancel`}
         sx={{ '& .MuiInputBase-root': { fontSize: 13, py: 0.75 }, '& .MuiFormHelperText-root': { mx: 0, fontSize: 10 } }} />
     );
   }
-  if (!note) {
-    return (
-      <Typography className="lib-addnote" data-lab="notes" onClick={() => setEdit('')} role="button"
-        sx={{ fontSize: 12, color: 'text.disabled', cursor: 'pointer', py: compact ? 0 : 0.25, '&:hover': { color: 'text.secondary' } }}>
-        + Note
-      </Typography>
-    );
-  }
   return (
-    <Tooltip title="Click to edit" placement="bottom-start" enterDelay={600}>
-      <Typography onClick={() => setEdit(note)} role="button"
-        sx={{
-          fontSize: 13, color: '#cfcfcf', cursor: 'text', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.4,
-          borderLeft: '2px solid rgba(255,255,255,.18)', pl: 1, py: 0.25,
-          ...(clamp ? { display: '-webkit-box', WebkitLineClamp: clamp, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}),
-          '&:hover': { borderLeftColor: 'rgba(255,255,255,.45)' },
-        }}>
-        {note}
-      </Typography>
-    </Tooltip>
+    <Box component="button" type="button" data-lab="notes" autoFocus={returnFocus}
+      onClick={() => { setReturnFocus(false); setEdit(note ?? ''); }}
+      aria-label={note ? 'Edit private note' : 'Add private note'}
+      sx={{
+        display: 'block', width: '100%', textAlign: 'left', font: 'inherit', fontSize: compact ? 12 : 13,
+        color: note ? 'text.primary' : 'text.secondary', cursor: 'text', bgcolor: 'rgba(255,255,255,.035)',
+        border: '1px solid rgba(255,255,255,.12)', borderRadius: 1.5, py: 0.6, px: 1,
+        '&:hover, &:focus-visible': { borderColor: 'primary.light', bgcolor: 'action.hover' },
+      }}>
+      <Box component="span" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', display: '-webkit-box',
+        WebkitLineClamp: clamp, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+        {note || '+ Add note'}
+      </Box>
+    </Box>
   );
 }
 
@@ -175,16 +183,39 @@ function NewFolderItem({ onCreate }: { onCreate: (name: string) => void }) {
 }
 
 // Folder checklist (labels) or one-of (single folder), shared by the card menu and the save panel.
-export function FolderPicker({ id, dense = true }: { id: string; dense?: boolean }) {
-  const { choice } = useLib();
+// r (a shelf card): lastFolderWarn asks before taking the game out of its last folder – it leaves that folder's list
+// at once, and the whole shelf if nothing else (like, bookmark, build, note, rating) keeps it there.
+export function FolderPicker({ id, dense = true, r }: { id: string; dense?: boolean; r?: Row }) {
+  const { on, choice } = useLib();
   const { st } = useLibStore();
   const A = useLibActions();
   const single = choice('folderMode') === 'single';
   const mine = st.entries[id]?.folders ?? [];
+  const [ask, setAsk] = useState<string | null>(null);
+  const asked = st.folders.find((f) => f.id === ask);
+  const stays = !!r && (r.liked || !!r.wantAt || r.built || !!r.e.note || !!r.e.rating);
+  const toggle = (fid: string) => {
+    if (r && on('lastFolderWarn') && mine.length === 1 && mine[0] === fid) setAsk(fid);
+    else A.toggleFolder(id, fid);
+  };
   return (
     <>
+      {asked && (
+        <Dialog open onClose={() => setAsk(null)} maxWidth="xs" fullWidth>
+          <DialogTitle sx={{ overflowWrap: 'anywhere' }}>Remove from “{asked.name}”?</DialogTitle>
+          <DialogContent sx={{ fontSize: 14 }}>
+            {stays
+              ? `It is the game's only folder: it leaves this folder's list and moves to Not in a folder.`
+              : `It is the game's only folder and nothing else keeps it saved – it leaves your Favorites.`}
+          </DialogContent>
+          <DialogActions>
+            <Button color="inherit" onClick={() => setAsk(null)}>Cancel</Button>
+            <Button color={stays ? 'primary' : 'error'} onClick={() => { A.toggleFolder(id, asked.id); setAsk(null); }}>Remove</Button>
+          </DialogActions>
+        </Dialog>
+      )}
       {st.folders.map((f) => (
-        <MenuItem key={f.id} dense={dense} onClick={() => A.toggleFolder(id, f.id)}>
+        <MenuItem key={f.id} dense={dense} onClick={() => toggle(f.id)}>
           <Checkbox size="small" checked={mine.includes(f.id)} sx={{ p: 0.25, mr: 1, borderRadius: single ? '50%' : undefined }}
             icon={single ? <Box sx={{ width: 16, height: 16, borderRadius: '50%', border: '2px solid', borderColor: 'text.disabled' }} /> : undefined}
             checkedIcon={single ? <Box sx={{ width: 16, height: 16, borderRadius: '50%', border: '5px solid', borderColor: f.color }} /> : undefined} />
@@ -197,26 +228,68 @@ export function FolderPicker({ id, dense = true }: { id: string; dense?: boolean
   );
 }
 
-// ⋮ on a library card.
-export function EntryMenu({ r, ordered, onMove }: { r: Row; ordered: boolean; onMove: (id: string, to: 'top' | 'up' | 'down') => void }) {
-  const { on } = useLib();
+// ⋮ on a library card. sec + onFolder (menuCopy, folder sections of My order): "Move to…" / "Duplicate to…".
+export function EntryMenu({ r, ordered, onMove, look, select, sec, onFolder }: { r: Row; ordered: boolean; onMove: (id: string, to: 'top' | 'up' | 'down') => void;
+  look?: () => void; select?: () => void; sec?: string; onFolder?: (to: string, copy: boolean) => void }) {
+  const { on, choice } = useLib();
+  const { st, lab } = useLibStore();
   const A = useLibActions();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const close = () => setAnchor(null);
+  const [sub, setSub] = useState<'move' | 'copy' | null>(null);
+  const close = () => { setAnchor(null); setSub(null); };
+  const mine = r.e.folders ?? [];
+  const folderMenu = !!onFolder && !!sec;
+  const canDup = folderMenu && sec !== 'none' && choice('folderMode') !== 'single';
+  // move: every folder but this section (+ "Not in a folder"); duplicate: folders that do not hold the game yet
+  const targets = sub === 'copy' ? st.folders.filter((f) => !mine.includes(f.id)) : st.folders.filter((f) => f.id !== sec);
   return (
     <>
-      <IconButton size="small" aria-label="More" onClick={(e) => setAnchor(e.currentTarget)} sx={{ p: 0.25, color: 'text.secondary' }}>
+      <IconButton size="small" aria-label="More" data-lab="quickLook batchEdit" onClick={(e) => setAnchor(e.currentTarget)} sx={{ p: on('compactMarks') ? 0.5 : 0.25, color: 'text.secondary' }}>
         <MoreVertIcon sx={{ fontSize: 18 }} />
       </IconButton>
-      <Menu anchorEl={anchor} open={!!anchor} onClose={close} slotProps={{ paper: { sx: { minWidth: 220 } } }}>
+      <Menu anchorEl={anchor} open={!!anchor && !!sub} onClose={close} slotProps={{ paper: { sx: { minWidth: 220 } } }}>
+        <MenuItem dense onClick={() => setSub(null)}>
+          <ListItemIcon><ArrowBackIcon fontSize="small" /></ListItemIcon>{sub === 'copy' ? 'Duplicate to…' : 'Move to…'}
+        </MenuItem>
+        <Divider />
+        {targets.map((f) => (
+          <MenuItem key={f.id} dense onClick={() => { onFolder?.(f.id, sub === 'copy'); close(); }}>
+            <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: f.color, mr: 1.5, ml: 0.5 }} />
+            <ListItemText slotProps={{ primary: { fontSize: 14 } }}>{f.name}</ListItemText>
+          </MenuItem>
+        ))}
+        {sub === 'move' && sec !== 'none' && (
+          <MenuItem dense onClick={() => { onFolder?.('none', false); close(); }}>
+            <ListItemIcon><FolderOffOutlinedIcon fontSize="small" /></ListItemIcon>Not in a folder
+          </MenuItem>
+        )}
+        {!targets.length && sub === 'copy' && <MenuItem dense disabled>Already in every folder</MenuItem>}
+      </Menu>
+      <Menu anchorEl={anchor} open={!!anchor && !sub} onClose={close} slotProps={{ paper: { sx: { minWidth: 220 } } }}>
+        {look && <MenuItem dense onClick={() => { close(); look(); }}>
+          <ListItemIcon><VisibilityOutlinedIcon fontSize="small" /></ListItemIcon>Quick view
+        </MenuItem>}
+        {select && <MenuItem dense onClick={() => { close(); select(); }}>
+          <ListItemIcon><CheckBoxOutlinedIcon fontSize="small" /></ListItemIcon>Select
+        </MenuItem>}
         {on('wantBtn') && (
           <MenuItem dense onClick={() => { A.toggleWant(r.id); close(); }}>
-            <ListItemIcon><BookmarkIcon fontSize="small" sx={{ color: r.e.want ? WANT : 'text.disabled' }} /></ListItemIcon>
-            <ListItemText>{r.e.want ? 'Remove from Want to play' : 'Want to play'}</ListItemText>
+            <ListItemIcon><BookmarkIcon fontSize="small" sx={{ color: r.wantAt ? WANT : 'text.disabled' }} /></ListItemIcon>
+            <ListItemText>{r.wantAt ? 'Remove from Want to play' : 'Want to play'}</ListItemText>
           </MenuItem>
         )}
         {on('folders') && <Divider textAlign="left" sx={{ fontSize: 11, color: 'text.disabled', my: '4px !important' }}>Folders</Divider>}
-        {on('folders') && <FolderPicker id={r.id} />}
+        {folderMenu && (
+          <MenuItem dense onClick={() => setSub('move')}>
+            <ListItemIcon><DriveFileMoveOutlinedIcon fontSize="small" /></ListItemIcon>Move to…
+          </MenuItem>
+        )}
+        {canDup && (
+          <MenuItem dense onClick={() => setSub('copy')}>
+            <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon>Duplicate to…
+          </MenuItem>
+        )}
+        {on('folders') && <FolderPicker id={r.id} r={r} />}
         {ordered && <Divider />}
         {ordered && <MenuItem dense onClick={() => { onMove(r.id, 'top'); close(); }}><ListItemIcon><VerticalAlignTopIcon fontSize="small" /></ListItemIcon>Move to top</MenuItem>}
         {ordered && <MenuItem dense onClick={() => { onMove(r.id, 'up'); close(); }}><ListItemIcon><ArrowUpwardIcon fontSize="small" /></ListItemIcon>Move up</MenuItem>}
@@ -226,7 +299,7 @@ export function EntryMenu({ r, ordered, onMove }: { r: Row; ordered: boolean; on
           <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon>Open the game page
         </MenuItem>
         {r.liked && (
-          <Tooltip title="Removes your like – the public counter goes down by one" placement="left">
+          <Tooltip title={lab && on('scopedFilters') ? 'Remove this like in the sandbox only' : 'Removes your like – the public counter goes down by one'} placement="left">
             <MenuItem dense onClick={() => { A.toggleLike(r.id); close(); }}>
               <ListItemIcon><FavoriteIcon fontSize="small" sx={{ color: PINK }} /></ListItemIcon>Unlike
             </MenuItem>
@@ -234,6 +307,40 @@ export function EntryMenu({ r, ordered, onMove }: { r: Row; ordered: boolean; on
         )}
       </Menu>
     </>
+  );
+}
+
+// gameShelf: the game page's own row under the actions – tier, folders and the private note, always in sight
+// (no detour through the bookmark). Folders: chips of the ones the game is in + a menu to tick others.
+export function GameShelfRow({ id }: { id: string }) {
+  const { on, choice } = useLib();
+  const { st } = useLibStore();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const e = st.entries[id] ?? {};
+  const mine = on('folders') ? st.folders.filter((f) => e.folders?.includes(f.id)) : [];
+  return (
+    <Box data-lab="gameShelf" sx={{ mt: 1.5, p: 1.25, borderRadius: 2, bgcolor: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.08)', maxWidth: 560 }}>
+      <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', mr: 0.5 }}>My shelf · private</Typography>
+        {on('rating') && <RatingControl id={id} rating={e.rating} scale={choice('ratingScale')} />}
+        {on('folders') && (
+          <>
+            {mine.map((f) => (
+              <Chip key={f.id} size="small" label={f.name} onClick={(ev) => setAnchor(ev.currentTarget)}
+                sx={{ height: 22, fontSize: 12, bgcolor: 'transparent', border: '1px solid', borderColor: f.color, color: f.color }} />
+            ))}
+            <Button size="small" onClick={(ev) => setAnchor(ev.currentTarget)} startIcon={<FolderOutlinedIcon sx={{ fontSize: '16px !important' }} />}
+              sx={{ textTransform: 'none', fontSize: 12, color: 'text.secondary', minWidth: 0, px: 1, height: 24 }}>
+              {mine.length ? 'Folders' : 'Add to a folder'}
+            </Button>
+            <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+              <FolderPicker id={id} />
+            </Menu>
+          </>
+        )}
+      </Stack>
+      {on('notes') && <Box sx={{ mt: 0.75 }}><NoteEditor id={id} note={e.note} clamp={4} /></Box>}
+    </Box>
   );
 }
 
@@ -246,9 +353,9 @@ export function SavePanel({ id, onOpenLibrary }: { id: string; onOpenLibrary: ()
   return (
     <Box sx={{ width: 300, py: 1 }}>
       <Stack direction="row" alignItems="center" sx={{ px: 2, py: 0.5 }}>
-        <BookmarkIcon sx={{ fontSize: 18, color: e.want ? WANT : 'text.disabled', mr: 1 }} />
+        <BookmarkIcon sx={{ fontSize: 18, color: A.isWanted(id) ? WANT : 'text.disabled', mr: 1 }} />
         <Typography sx={{ flex: 1, fontSize: 14 }}>Want to play</Typography>
-        <Switch size="small" checked={!!e.want} onChange={() => A.toggleWant(id)} />
+        <Switch size="small" checked={A.isWanted(id)} onChange={() => A.toggleWant(id)} />
       </Stack>
       {on('folders') && (
         <>

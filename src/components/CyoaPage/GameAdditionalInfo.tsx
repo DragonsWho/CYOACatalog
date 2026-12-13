@@ -22,7 +22,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { BUMP_COOLDOWN_MS } from './bumpCooldown';
 import BumpVoteWidget from './BumpVoteWidget';
 
-const LOGIN_TOOLTIP = 'Login to upvote';
+const LOGIN_TOOLTIP = 'Log in to like';
 
 // One icon source by link host for BOTH buttons (iframe game and original_link). Hostings
 // (neocities/nekoweb) → their STABLE brand icon (per-site favicons there are unreliable — a
@@ -127,7 +127,8 @@ export default function GameAdditionalInfo({
 
   const isHidden = blockedGameIds.includes(gameId);
   const [hideLoading, setHideLoading] = useState(false);
-  const [snack, setSnack] = useState<{ open: boolean; msg: string; undo: (() => void) | null }>({
+  // undo: an Undo button; open: an "Open" button (a like → the viewer's Favorites)
+  const [snack, setSnack] = useState<{ open: boolean; msg: string; undo: (() => void) | null; go?: () => void }>({
     open: false,
     msg: '',
     undo: null,
@@ -185,6 +186,8 @@ export default function GameAdditionalInfo({
       const resJSON = await res.json();
       if (resJSON.count !== undefined) setLocalUpvoteCount(resJSON.count);
       if (onUpvoteChange) onUpvoteChange();
+      // the heart is a like that also keeps the game in Favorites – say where it went
+      if (newIsUpvoted) setSnack({ open: true, msg: 'Added to your Favorites', undo: null, go: () => navigate('/?liked=1') });
 
     } catch(error) {
         console.error("Failed to upvote:", error);
@@ -195,7 +198,7 @@ export default function GameAdditionalInfo({
       setShowLoader(false);
       setIsLoading(false);
     }
-  }, [gameId, isUpvoted, localUpvoteCount, onUpvoteChange, userID, isLoading]);
+  }, [gameId, isUpvoted, localUpvoteCount, onUpvoteChange, userID, isLoading, navigate]);
 
   // Hide/show in the personal blocklist via relation modifiers `+`/`-` (no full-array races);
   // authRefresh then recomputes blockedGameIds in App via authStore.onChange.
@@ -249,10 +252,10 @@ export default function GameAdditionalInfo({
         
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             {/* describeChild: the name goes on the button itself (aria-label on the wrapper span is invalid ARIA). */}
-            <Tooltip title={userID ? (isUpvoted ? 'Remove upvote' : 'Upvote') : LOGIN_TOOLTIP} arrow describeChild>
+            <Tooltip title={userID ? (isUpvoted ? 'Liked – it’s in your Favorites. Click to unlike' : 'Like – shows the author you liked it and keeps it in your Favorites') : LOGIN_TOOLTIP} arrow describeChild>
             <span>
                 <IconButton
-                aria-label={userID ? (isUpvoted ? 'Remove upvote' : 'Upvote') : LOGIN_TOOLTIP}
+                aria-label={userID ? (isUpvoted ? 'Unlike' : 'Like') : LOGIN_TOOLTIP}
                 onClick={handleUpvote}
                 disabled={isLoading || !userID}
                 size="small"
@@ -524,7 +527,11 @@ export default function GameAdditionalInfo({
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         message={snack.msg}
         action={
-          snack.undo ? (
+          snack.go ? (
+            <Button color="secondary" size="small" onClick={() => { const fn = snack.go; setSnack((s) => ({ ...s, open: false })); fn?.(); }}>
+              Open
+            </Button>
+          ) : snack.undo ? (
             <Button
               color="secondary"
               size="small"

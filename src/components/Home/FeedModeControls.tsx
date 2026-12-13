@@ -26,8 +26,6 @@ import NewReleasesIcon from '@mui/icons-material/NewReleases';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 import CommentIcon from '@mui/icons-material/Comment';
 import FavoriteIcon from '@mui/icons-material/Favorite';
-import BookmarkIcon from '@mui/icons-material/Bookmark';
-import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn';
 import ShuffleIcon from '@mui/icons-material/Shuffle';
 import AppsIcon from '@mui/icons-material/Apps';
 import ImageIcon from '@mui/icons-material/Image';
@@ -49,16 +47,11 @@ interface Props {
   // is small; "Most liked of the month" would hide most of it).
   likedTip?: string;
   allTime?: boolean;
-  // A "Want to play" bookmark button right after the heart (library lab: wantBar). The two are exclusive:
-  // ?want=1 and ?liked=1 never stand together.
-  wantTip?: string;
-  // "Games I made a build for" as a third own list after the bookmark (?built=1; exclusive with the other two).
-  builtTip?: string;
+  personalFilters?: React.ReactNode;
+  filtersFolded?: boolean;
 }
 
-const WANT_BLUE = '#4fc3f7';
-
-export default function FeedModeControls({ variant = 'page', onReroll, randomLoading = false, likedTip, allTime = false, wantTip, builtTip }: Props) {
+export default function FeedModeControls({ variant = 'page', onReroll, randomLoading = false, personalFilters, likedTip, allTime = false, filtersFolded }: Props) {
   const theme = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useContext(AuthContext);
@@ -70,11 +63,8 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
   const periodDefault = allTime ? 'all' : defaultPeriod(searchParams);
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
-  const want = !!wantTip && searchParams.get('want') === '1';
-  const built = !!builtTip && searchParams.get('built') === '1';
-  // the own lists (heart, bookmark, built) are exclusive: turning one on turns the others off
-  const ownOff = { ...(wantTip ? { want: null } : {}), ...(builtTip ? { built: null } : {}) };
-  const seed = readSeed(searchParams);
+  // In favorites semantic results can be re-sorted like any other subset.
+  const seed = allTime ? (searchParams.get('seed') === 'random' ? 'random' : 'none') : readSeed(searchParams);
   const released = RELEASE_SORT && sort === 'released' && seed === 'none';
   const year = RELEASE_SORT ? readYear(searchParams) : '';
 
@@ -166,7 +156,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
             // all-time is a choice made each time (author's call), never carried over. The release
             // year survives order changes: it is a filter in every order ("most liked of 2023").
             const resetPeriod = (next: string): Record<string, null> =>
-              next === 'top' || sort === 'top' ? { period: null } : {};
+              !allTime && (next === 'top' || sort === 'top') ? { period: null } : {};
             if (v) {
               patchParams({ sort: v, dir: null, seed: null, ...resetPeriod(v) });
               return;
@@ -211,15 +201,15 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
         />
       )}
 
+      {!filtersFolded && <>
       {divider}
-
       {/*
         Period is a real filter, not a "Top" suffix: applies to any sort and any seed. Hidden in the
         "by release date" order: "added this month" next to an age order reads as a contradiction.
         The release year sits next to it and works everywhere; the two are one time axis, so
         picking one clears the other.
       */}
-      {!released && (
+      {(!released || allTime) && (
       <ToggleButtonGroup
         exclusive
         size="small"
@@ -298,8 +288,9 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
         </ToggleButton>
       </ToggleButtonGroup>
 
-      {user && (wantTip || builtTip) && divider}
-      {user && (
+      {user && personalFilters && divider}
+      </>}
+      {user && (personalFilters ?? (
         <Tooltip title={likedTip ?? 'Only what I liked'}>
           {/*
             A standalone ToggleButton outside a group depends on MUI onChange subtleties — use
@@ -309,7 +300,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
             value="liked"
             size="small"
             selected={liked}
-            onClick={() => patchParams({ ...ownOff, liked: liked ? null : '1' })}
+            onClick={() => patchParams({ liked: liked ? null : '1' })}
             sx={{
               borderRadius: '10px',
               px: compact ? 1.1 : 1.5,
@@ -329,63 +320,7 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
             <FavoriteIcon fontSize="small" />
           </ToggleButton>
         </Tooltip>
-      )}
-      {user && wantTip && (
-        <Tooltip title={wantTip}>
-          <ToggleButton
-            value="want"
-            size="small"
-            selected={want}
-            onClick={() => patchParams({ ...ownOff, liked: null, want: want ? null : '1' })}
-            sx={{
-              borderRadius: '10px',
-              px: compact ? 1.1 : 1.5,
-              py: 0.5,
-              border: 0,
-              ml: -0.5,
-              color: theme.palette.text.secondary,
-              bgcolor: alpha(theme.palette.primary.main, 0.05),
-              '&.Mui-selected': {
-                color: WANT_BLUE,
-                bgcolor: alpha(WANT_BLUE, 0.16),
-                '&:hover': { bgcolor: alpha(WANT_BLUE, 0.24) },
-              },
-              '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.1) },
-            }}
-            aria-label="Want to play"
-          >
-            <BookmarkIcon fontSize="small" />
-          </ToggleButton>
-        </Tooltip>
-      )}
-      {user && builtTip && (
-        <Tooltip title={builtTip}>
-          <ToggleButton
-            value="built"
-            size="small"
-            selected={built}
-            onClick={() => patchParams({ ...ownOff, liked: null, built: built ? null : '1' })}
-            sx={{
-              borderRadius: '10px',
-              px: compact ? 1.1 : 1.5,
-              py: 0.5,
-              border: 0,
-              ml: -0.5,
-              color: theme.palette.text.secondary,
-              bgcolor: alpha(theme.palette.primary.main, 0.05),
-              '&.Mui-selected': {
-                color: theme.palette.success.light,
-                bgcolor: alpha(theme.palette.success.main, 0.16),
-                '&:hover': { bgcolor: alpha(theme.palette.success.main, 0.24) },
-              },
-              '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.1) },
-            }}
-            aria-label="Games I made a build for"
-          >
-            <AssignmentTurnedInIcon fontSize="small" />
-          </ToggleButton>
-        </Tooltip>
-      )}
+      ))}
     </Box>
   );
 }

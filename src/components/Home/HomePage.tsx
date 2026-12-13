@@ -2,6 +2,8 @@
 // FeedModeControls, shared by the wide panel and the narrow variant (`page` / `panel` layouts).
 
 import {
+  Suspense,
+  lazy,
   useCallback,
   useContext,
   startTransition,
@@ -55,6 +57,11 @@ import { getUsedTagIds } from '../../utils/tagUsage';
 import { inlineRatingTagIds, loadTagDictionary, peekTagDictionary, tagMapOf } from '../../utils/tagDictionary';
 import { SEARCH_HOME_EVENT, requestSearchOpen } from '../../utils/searchTagBus';
 import FeedModeControls from './FeedModeControls';
+import { FavoritesMarks, isFavoritesMode } from '../Library/favoritesBar';
+import { FavBridge, type MarkHandler } from '../Library/lab/bridge';
+
+// The Favorites shelf is a lazy chunk: the home page loads it only when Favorites is opened.
+const Favorites = lazy(() => import('../Library/Favorites'));
 import { pickFeedSeed } from '../../prepaint/feedSeed';
 import AnnouncementBanner from '../Announcements/AnnouncementBanner';
 import { RELEASE_SORT, readPeriod, readSeed, readYear, yearRange } from './feedParams';
@@ -203,6 +210,9 @@ export default function HomePage({
   const period = readPeriod(searchParams);
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
+  // Favorites 2.0: a signed-in viewer's ♥ / ☑ / All saved turn the page into their shelf (no feed requests then).
+  const favMode = !!userId && isFavoritesMode(searchParams);
+  const favBridge = useRef<MarkHandler | null>(null);
   // Seed mode is driven by content: text in the "by meaning" field = semantic mode. No separate
   // toggle.
   const seed: SeedKey = readSeed(searchParams);
@@ -759,7 +769,7 @@ export default function HomePage({
   useEffect(() => {
     // Mode/filter change invalidates even a pending response.
     ++generationRef.current;
-    if (!filterReady) return;
+    if (!filterReady || favMode) return;
     if (prevKeyRef.current === stateKey && seed !== 'random') return;
     prevKeyRef.current = stateKey;
     setPage(1);
@@ -933,6 +943,7 @@ export default function HomePage({
   });
 
   return (
+    <FavBridge.Provider value={favBridge}>
     <Container maxWidth={false} disableGutters sx={{ maxWidth: '2200px', mx: 'auto', px: { xs: 1, sm: 2, md: 3 }, pb: 2 }}>
       <AnnouncementBanner />
       {/* unmountOnExit: on phones the hidden wide panel (3 Autocompletes) was still rendered. */}
@@ -1117,7 +1128,8 @@ export default function HomePage({
             </Paper>
           </Box>
 
-          <FeedModeControls randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)} />
+          <FeedModeControls randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)}
+            likedTip="Favorites" allTime={favMode} personalFilters={userId ? <FavoritesMarks compact={false} /> : undefined} />
 
         </Box>
       </Collapse>
@@ -1152,10 +1164,18 @@ export default function HomePage({
             </Typography>
           </ButtonBase>
 
-          <FeedModeControls variant="panel" randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)} />
+          <FeedModeControls variant="panel" randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)}
+            likedTip="Favorites" allTime={favMode} personalFilters={userId ? <FavoritesMarks compact /> : undefined} />
         </Box>
       )}
 
+      {favMode && (
+        <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress size={28} /></Box>}>
+          <Favorites />
+        </Suspense>
+      )}
+
+      {!favMode && <>
       {error && (
         <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
           {error}
@@ -1189,6 +1209,8 @@ export default function HomePage({
           </Typography>
         </Box>
       )}
+      </>}
     </Container>
+    </FavBridge.Provider>
   );
 }

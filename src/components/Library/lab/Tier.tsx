@@ -15,10 +15,10 @@ import type { Game } from '../../../pocketbase/pocketbase';
 import { cfImage } from '../../../utils/cfImage';
 import { useLib } from './flags';
 import { Row, Scale, TIER_COLORS, levelLabel, levelOf } from './model';
-import { useLibActions } from './store';
+import { useLibActions, useLibStore } from './store';
 import { useDrag, useDragItem } from './drag';
 import { gameHref } from './ui';
-import { LAB_TEXT } from './notes';
+import { LAB_TEXT } from './labText';
 
 const STAR_BG = ['#555', '#5f5a48', '#6b6346', '#7a6a3c', '#8d7530'];
 const rowColor = (lv: number, scale: Scale) => (lv ? (scale === 'tiers' ? TIER_COLORS[lv - 1] : STAR_BG[lv - 1]) : '#3a3a3a');
@@ -26,14 +26,15 @@ export const coverUrl = (g: Game) => (g.image ? `/api/files/${g.collectionId || 
 
 export function Cover({ g, w }: { g: Game; w: number }) {
   const orig = coverUrl(g);
-  const [src, setSrc] = useState(() => (orig ? cfImage(orig, { width: w * 2, quality: 60 }) : ''));
+  const [failed, setFailed] = useState('');
+  const src = !orig || failed === orig ? orig : cfImage(orig, { width: w * 2, quality: 60 });
   return (
-    <Box component="img" src={src || undefined} alt="" loading="lazy" draggable={false} onError={() => src !== orig && setSrc(orig)}
+    <Box component="img" src={src || undefined} alt="" loading="lazy" draggable={false} onError={() => src !== orig && setFailed(orig)}
       sx={{ width: w, height: Math.round(w * 4 / 3), objectFit: 'cover', borderRadius: 1, bgcolor: '#333', display: 'block', flexShrink: 0 }} />
   );
 }
 
-function TierCover({ r, picked, onPick, html5 }: { r: Row; picked: boolean; onPick: () => void; html5: { drag: string | null; set: (id: string | null) => void } | null }) {
+function TierCover({ width, r, picked, onPick, html5 }: { width: number; r: Row; picked: boolean; onPick: () => void; html5: { drag: string | null; set: (id: string | null) => void } | null }) {
   const { dragging, props } = useDragItem(r.id);
   const native = html5 ? {
     draggable: true,
@@ -42,15 +43,17 @@ function TierCover({ r, picked, onPick, html5 }: { r: Row; picked: boolean; onPi
   } : props;
   return (
     <Tooltip title={r.g.title} arrow>
-      <Box {...native} onClick={onPick}
+      <Box {...native} tabIndex={0} aria-label={r.g.title} aria-pressed={picked} role="button"
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(); } }} onClick={onPick}
         sx={{ cursor: 'grab', borderRadius: 1, outline: picked ? '3px solid #ffb300' : 'none', opacity: dragging || html5?.drag === r.id ? 0.35 : 1, touchAction: 'manipulation' }}>
-        <Cover g={r.g} w={58} />
+        <Cover g={r.g} w={width} />
+        {width >= 96 && <Typography noWrap sx={{ width, fontSize: 12, px: 0.25, mt: 0.25 }}>{r.g.title}</Typography>}
       </Box>
     </Tooltip>
   );
 }
 
-export function TierBoard({ rows, scale, title, noShare }: { rows: Row[]; scale: Scale; title: string; noShare?: boolean }) {
+export function TierBoard({ width, rows, scale, title, noShare }: { width: number; rows: Row[]; scale: Scale; title: string; noShare?: boolean }) {
   const { on } = useLib();
   const A = useLibActions();
   const { over } = useDrag();
@@ -59,8 +62,14 @@ export function TierBoard({ rows, scale, title, noShare }: { rows: Row[]; scale:
   const [h5over, setH5over] = useState<number | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [share, setShare] = useState(false);
-  const put = (id: string, lv: number) => { A.setRating(id, lv ? lv * 2 : undefined); setPicked(null); };
+  const put = (id: string, lv: number) => {
+    if (!on('safeDrag') || levelOf(rows.find((r) => r.id === id)?.e.rating) !== lv) A.setRating(id, lv ? lv * 2 : undefined);
+    setPicked(null);
+  };
   const pickedRow = rows.find((r) => r.id === picked);
+  const levels = [5, 4, 3, 2, 1, 0];
+  const buckets: Row[][] = levels.map(() => []);
+  rows.forEach((r) => buckets[levelOf(r.e.rating)].push(r));
   return (
     <Box>
       {on('chartShare') && !noShare && (
@@ -68,8 +77,8 @@ export function TierBoard({ rows, scale, title, noShare }: { rows: Row[]; scale:
           <Button size="small" variant="contained" startIcon={<IosShareIcon />} onClick={() => setShare(true)} data-lab="chartShare" sx={{ textTransform: 'none' }}>Share chart</Button>
         </Stack>
       )}
-      {[5, 4, 3, 2, 1, 0].map((lv) => {
-        const rs = rows.filter((r) => levelOf(r.e.rating) === lv);
+      {levels.map((lv) => {
+        const rs = buckets[lv];
         const hot = pointer ? over === `tier:${lv}` : h5over === lv;
         return (
           <Stack key={lv} direction="row" data-drop={pointer ? `tier:${lv}` : undefined}
@@ -77,17 +86,18 @@ export function TierBoard({ rows, scale, title, noShare }: { rows: Row[]; scale:
             onDragLeave={pointer ? undefined : () => setH5over((o) => (o === lv ? null : o))}
             onDrop={pointer ? undefined : (e) => { e.preventDefault(); if (h5) put(h5, lv); setH5(null); setH5over(null); }}
             sx={{ mb: 0.5, minHeight: 88, bgcolor: hot ? 'rgba(255,179,0,.14)' : '#262626', borderRadius: 1, overflow: 'hidden', transition: 'background-color .12s' }}>
-            <Box onClick={() => picked && put(picked, lv)}
+            <Box component="button" type="button" disabled={!pickedRow} onClick={() => pickedRow && put(pickedRow.id, lv)}
               sx={{
-                width: 76, flexShrink: 0, bgcolor: rowColor(lv, scale), color: lv && scale === 'tiers' ? '#222' : '#eee', display: 'grid', placeItems: 'center',
+                width: { xs: 62, sm: 76 }, border: 0, flexShrink: 0, bgcolor: rowColor(lv, scale), color: lv && scale === 'tiers' ? '#222' : '#eee', display: 'grid', placeItems: 'center',
                 fontWeight: 800, fontSize: scale === 'tiers' && lv ? 30 : 13, textAlign: 'center', cursor: picked ? 'pointer' : 'default', px: 0.5,
                 outline: picked ? '2px dashed rgba(255,255,255,.5)' : 'none', outlineOffset: -4,
               }}>
-              {levelLabel(lv, scale)}
+              <span>{levelLabel(lv, scale)}<Box component="span" sx={{ display: 'block', opacity: 0.75, fontSize: 12 }}>{rs.length}</Box></span>
             </Box>
-            <Stack direction="row" flexWrap="wrap" useFlexGap spacing={0.75} sx={{ p: 0.75, flex: 1, alignContent: 'flex-start' }}>
+            <Stack onClick={(e) => { if (pickedRow && e.target === e.currentTarget) put(pickedRow.id, lv); }}
+              direction="row" flexWrap="wrap" useFlexGap spacing={0.75} sx={{ p: 0.75, flex: 1, alignContent: 'flex-start' }}>
               {rs.map((r) => (
-                <TierCover key={r.id} r={r} picked={picked === r.id} onPick={() => setPicked((p) => (p === r.id ? null : r.id))}
+                <TierCover width={width} key={r.id} r={r} picked={picked === r.id} onPick={() => setPicked((p) => (p === r.id ? null : r.id))}
                   html5={pointer ? null : { drag: h5, set: (id) => { setH5(id); if (!id) setH5over(null); } }} />
               ))}
             </Stack>
@@ -95,10 +105,10 @@ export function TierBoard({ rows, scale, title, noShare }: { rows: Row[]; scale:
         );
       })}
       {pickedRow && (
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'sticky', bottom: 8, mt: 1, p: 1, bgcolor: '#333', borderRadius: 1, boxShadow: 6 }}>
-          <Typography sx={{ flex: 1, fontSize: 13 }}>Tap a row to move <b>{pickedRow.g.title}</b></Typography>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'sticky', bottom: 8, zIndex: 5, mx: 'auto', maxWidth: 560, flexWrap: 'wrap', mt: 1, p: 1, bgcolor: '#333', borderRadius: 1, boxShadow: 6 }}>
+          <Typography sx={{ flex: 1, fontSize: 13, overflowWrap: 'anywhere' }}>Tap a row to move <b>{pickedRow.g.title}</b></Typography>
           <Button size="small" component={RouterLink} to={gameHref(pickedRow.g)} target="_blank">Open</Button>
-          <IconButton size="small" onClick={() => setPicked(null)}><CloseIcon fontSize="small" /></IconButton>
+          <IconButton size="small" onClick={() => setPicked(null)} aria-label="Close selection"><CloseIcon fontSize="small" /></IconButton>
         </Stack>
       )}
       <Typography sx={{ fontSize: 11, color: 'text.disabled', mt: 1 }}>
@@ -167,6 +177,8 @@ export async function chartPng(rows: Row[], scale: Scale, title: string): Promis
 }
 
 export function ShareDialog({ rows, scale, title, onClose }: { rows: Row[]; scale: Scale; title: string; onClose: () => void }) {
+  const { on } = useLib();
+  const { lab } = useLibStore();
   const [pub, setPub] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -201,14 +213,14 @@ export function ShareDialog({ rows, scale, title, onClose }: { rows: Row[]; scal
         <TextField fullWidth size="small" label="Title" value={name} onChange={(e) => setName(e.target.value.slice(0, 60))} sx={{ mt: 0.5, mb: 2 }} />
         <Typography sx={{ fontSize: 13, color: 'text.secondary', mb: 1 }}>{rated} rated games. Unrated ones stay out; your notes are never shared.</Typography>
         <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
-          <Button variant="contained" startIcon={<DownloadIcon />} disabled={busy} onClick={() => make(false)} sx={{ textTransform: 'none' }}>Save picture</Button>
-          <Button variant="outlined" startIcon={<ContentCopyIcon />} disabled={busy} onClick={() => make(true)} sx={{ textTransform: 'none' }}>Copy picture</Button>
+          <Button variant="contained" startIcon={<DownloadIcon />} disabled={busy || (on('safeShare') && !rated)} onClick={() => make(false)} sx={{ textTransform: 'none' }}>Save picture</Button>
+          <Button variant="outlined" startIcon={<ContentCopyIcon />} disabled={busy || (on('safeShare') && !rated)} onClick={() => make(true)} sx={{ textTransform: 'none' }}>Copy picture</Button>
         </Stack>
         {msg && <Alert severity={msg.startsWith('Could') ? 'error' : 'success'} sx={{ mb: 2, py: 0 }}>{msg}</Alert>}
-        <FormControlLabel control={<Switch checked={pub} onChange={(e) => setPub(e.target.checked)} />}
+        {lab && <FormControlLabel control={<Switch checked={pub} onChange={(e) => setPub(e.target.checked)} />}
           label={<Box><Typography sx={{ fontSize: 14 }}>Public link</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary' }}>Anyone with the link sees the chart (titles and covers, no notes). Turn off any time.</Typography></Box>}
-          sx={{ alignItems: 'flex-start', '& .MuiSwitch-root': { mt: -0.5 } }} />
-        {pub && <TextField fullWidth size="small" value="https://cyoa.cafe/chart/k3v9x2" slotProps={{ htmlInput: { readOnly: true } }} sx={{ mt: 1 }} helperText={LAB_TEXT.publicMock} />}
+          sx={{ alignItems: 'flex-start', '& .MuiSwitch-root': { mt: -0.5 } }} />}
+        {lab && pub && <TextField fullWidth size="small" value="https://cyoa.cafe/chart/k3v9x2" slotProps={{ htmlInput: { readOnly: true } }} sx={{ mt: 1 }} helperText={LAB_TEXT.publicMock} />}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>

@@ -5,7 +5,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Autocomplete, Box, Chip, IconButton, Paper, TextField, Tooltip, useTheme } from '@mui/material';
+import { Autocomplete, Box, Button, Chip, IconButton, Paper, TextField, Tooltip, useTheme } from '@mui/material';
+import FilterListIcon from '@mui/icons-material/FilterList';
 import type { SxProps, Theme } from '@mui/material';
 import TitleIcon from '@mui/icons-material/Title';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
@@ -22,15 +23,21 @@ interface Props {
   tagPool: string[];      // tag names in the shown set (suggestions)
   authorPool: string[];   // author names in the shown set (suggestions)
   titleHolder?: string;
+  compact?: { expanded: boolean; toggle: () => void; foldCatalogFilters: boolean };
 }
 
-export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title...' }: Props) {
+export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title...', compact }: Props) {
   const theme = useTheme();
   const [sp, setSp] = useSearchParams();
   const q = sp.get('q') || '';
   const sem = sp.get('sem') || '';
   const tags = listOf(sp.get('tags'));
   const authors = listOf(sp.get('authors'));
+  const extra = !compact || compact.expanded;
+  const period = sp.get('period');
+  const format = sp.get('format');
+  const active = tags.length + authors.length + Number(!!sem) + (compact?.foldCatalogFilters
+    ? Number(!!sp.get('year') || (!!period && period !== 'all')) + Number(!!format && format !== 'all') : 0);
   const patch = (o: Record<string, string | null>) => setSp((prev) => {
     const n = new URLSearchParams(prev);
     Object.entries(o).forEach(([k, v]) => (v ? n.set(k, v) : n.delete(k)));
@@ -43,7 +50,7 @@ export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title..
     const id = setTimeout(() => { if (titleDraft.trim() !== q) patch({ q: titleDraft.trim() || null }); }, 350);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [titleDraft]);
+  }, [titleDraft, sp]);
   const [semDraft, setSemDraft] = useState(sem);
   useEffect(() => setSemDraft(sem), [sem]);
   const [tagDraft, setTagDraft] = useState('');
@@ -81,12 +88,17 @@ export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title..
   return (
     <>
       <Box sx={{ display: 'flex', gap: 1, width: '100%', maxWidth: 1080, alignItems: { xs: 'stretch', md: 'center' }, flexDirection: { xs: 'column', md: 'row' } }}>
-        <Paper elevation={0} sx={fSx}>
+        <Paper elevation={0} data-lab="phoneSearch" sx={fSx}>
           <TitleIcon color="action" sx={iconSx} />
           <TextField fullWidth value={titleDraft} onChange={(e) => setTitleDraft(e.target.value)} placeholder={titleHolder} sx={textFieldSx}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); patch({ q: titleDraft.trim() || null }); } }} />
+          {compact && <Button size="small" color="inherit" aria-expanded={compact.expanded} startIcon={<FilterListIcon />}
+            onClick={compact.toggle} sx={{ flexShrink: 0, fontSize: 13, textTransform: 'none',
+              color: active || compact.expanded ? 'primary.light' : 'text.secondary' }}>
+            Filters{active ? ` (${active})` : ''}
+          </Button>}
         </Paper>
-        <Paper elevation={0} sx={fSx}>
+        {extra && <Paper elevation={0} sx={fSx}>
           <LocalOfferIcon color="action" sx={iconSx} />
           <Autocomplete multiple freeSolo fullWidth disableClearable options={tagOptions} value={tags} inputValue={tagDraft}
             onInputChange={(_, v, reason) => { if (reason !== 'reset') setTagDraft(v); }}
@@ -115,8 +127,8 @@ export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title..
               return <Chip key={key} {...rest} size="small" variant="outlined" label={neg ? t.slice(1) : t} sx={chipSx(neg ? theme.palette.error.main : theme.palette.success.main, neg)} />;
             })}
             renderInput={(params) => <TextField {...params} placeholder={tags.length ? '' : 'Tags (e.g. RPG, -Horror)'} sx={textFieldSx} />} />
-        </Paper>
-        <Paper elevation={0} sx={fSx}>
+        </Paper>}
+        {extra && <Paper elevation={0} sx={fSx}>
           <PersonSearchIcon color="action" sx={iconSx} />
           <Autocomplete multiple freeSolo fullWidth disableClearable options={authorOptions} filterOptions={(o) => o} value={authors} inputValue={authorDraft}
             onInputChange={(_, v, reason) => { if (reason !== 'reset') setAuthorDraft(v); }}
@@ -126,9 +138,9 @@ export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title..
               return <Chip key={key} {...rest} size="small" variant="outlined" label={a} sx={chipSx(theme.palette.text.secondary, false)} />;
             })}
             renderInput={(params) => <TextField {...params} placeholder={authors.length ? '' : 'Authors...'} sx={textFieldSx} />} />
-        </Paper>
+        </Paper>}
       </Box>
-      <Box sx={{ display: 'flex', gap: 1, width: '100%', maxWidth: 820, alignItems: 'center' }}>
+      {extra && <Box sx={{ display: 'flex', gap: 1, width: '100%', maxWidth: 820, alignItems: 'center' }}>
         <Paper elevation={0} sx={{ ...(fSx as object), ...(sem ? { borderColor: `${theme.palette.primary.main}80` } : {}) }}>
           <PsychologyIcon color={sem ? 'primary' : 'action'} sx={iconSx} />
           <TextField fullWidth value={semDraft} onChange={(e) => setSemDraft(e.target.value)} sx={textFieldSx}
@@ -144,7 +156,7 @@ export default function HomeSearch({ tagPool, authorPool, titleHolder = 'Title..
               },
             }} />
         </Paper>
-      </Box>
+      </Box>}
     </>
   );
 }

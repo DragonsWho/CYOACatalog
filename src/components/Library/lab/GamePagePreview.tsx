@@ -12,9 +12,9 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import LikeHeart from '../../CyoaPage/LikeHeart';
 import { useLib } from './flags';
 import { useLibActions, useLibStore } from './store';
-import { SavePanel } from './bits';
+import { GameShelfRow, SavePanel } from './bits';
 import { WANT } from './ui';
-import { LAB_TEXT } from './notes';
+import { LAB_TEXT } from './labText';
 
 export default function GamePagePreview() {
   const S = useLibStore();
@@ -29,7 +29,7 @@ export default function GamePagePreview() {
   const liked = A.isLiked(g.id);
   const count = (g.upvotes_count ?? 0) + (liked ? (S.baseLiked.has(g.id) ? 0 : 1) : (S.baseLiked.has(g.id) ? -1 : 0));
   const e = S.st.entries[g.id] ?? {};
-  const saved = !!e.want;
+  const saved = A.isWanted(g.id);
   const inSomething = saved || !!e.folders?.length || !!e.note || !!e.rating;
   const words = on('heartWords');
   const style = choice('wantStyle');
@@ -42,7 +42,7 @@ export default function GamePagePreview() {
   const want = () => {
     const now = A.toggleWant(g.id);
     if (now) S.notify('Saved to Want to play', { label: 'Folders & note', run: () => setPop(wantRef.current) });
-    else S.notify('Removed from Want to play');
+    else if (!on('undoChanges')) S.notify('Removed from Want to play');
   };
   const heartTip = words ? (liked ? 'Liked – it’s in your Favorites. Click to unlike' : 'Like – shows the author you liked it and keeps it in your Favorites') : (liked ? 'Remove upvote' : 'Upvote');
   const icon36 = { width: 36, height: 36, color: 'primary.light', '&:hover': { backgroundColor: 'action.hover' } } as const;
@@ -116,6 +116,8 @@ export default function GamePagePreview() {
             <Tooltip title="Find similar games" arrow><IconButton size="small" sx={icon36}><FilterNoneIcon fontSize="small" /></IconButton></Tooltip>
             <Tooltip title="Report a problem (call a moderator)" arrow><IconButton size="small" sx={{ ...icon36, color: 'text.disabled' }}><FlagOutlinedIcon fontSize="small" /></IconButton></Tooltip>
           </Box>
+
+          {on('gameShelf') && <GameShelfRow id={g.id} />}
 
           {desc && (
             <Typography sx={{ color: '#cfcfcf', fontSize: 15, lineHeight: 1.6, mt: 2, display: '-webkit-box', WebkitLineClamp: 8, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>

@@ -1,8 +1,9 @@
 // Folders and "My notes" of the favorites: one floating window in the notebook's look (PC), a pull-out drawer
 // (phones). Folder rows and the notes are drop targets for a dragged card.
 
-import { useEffect, useState } from 'react';
-import { Box, Drawer, IconButton, Menu, MenuItem, Stack, Tab, Tabs, TextField, Tooltip, Typography, alpha, useTheme } from '@mui/material';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, IconButton, Menu, MenuItem, Popover,
+  Stack, Tab, Tabs, TextField, Tooltip, Typography, alpha, useTheme } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
@@ -11,11 +12,13 @@ import CloseIcon from '@mui/icons-material/Close';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import RemoveIcon from '@mui/icons-material/Remove';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import UpdateIcon from '@mui/icons-material/Update';
 import type { Game } from '../../../pocketbase/pocketbase';
 import { useLibActions, useLibStore } from './store';
 import { useLib } from './flags';
 import { useDrag } from './drag';
 import Desk from './Desk';
+import { ColorPicker } from './ColorPicker';
 import { WANT } from './ui';
 
 function readLS<T>(k: string, def: T): T {
@@ -25,17 +28,40 @@ function writeLS(k: string, v: unknown) {
   try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ }
 }
 
+// noShelfTools: automatic folders (made by the site, not by you) listed above your own – for now one:
+// "Updated since my build". Not a drop target, no menu.
+export interface AutoFolderDef { key: string; label: string; count: number; active: boolean; toggle: () => void }
+export const AutoFolders = createContext<AutoFolderDef[]>([]);
+
+const autoColor = '#91d7a2';
+
 export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void }) {
   const { st } = useLibStore();
   const A = useLibActions();
+  const safe = useLib().on('safeFolders');
+  const [deleting, setDeleting] = useState('');
+  const folder = st.folders.find((f) => f.id === deleting);
   const { over, active } = useDrag();
   const theme = useTheme();
   const tint = (a: number) => alpha(theme.palette.primary.main, a);
   const [menu, setMenu] = useState<{ el: HTMLElement; id: string } | null>(null);
+  const [paint, setPaint] = useState<{ el: HTMLElement; id: string } | null>(null);
+  const palette = useLib().on('folderPalette');
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  const autos = useContext(AutoFolders);
   return (
-    <Box data-lab="folders">
+    <Box data-lab="folders safeFolders" data-nb-nograb>
+      {autos.map((a) => (
+        <Stack key={a.key} direction="row" alignItems="center" data-lab="noShelfTools sinceBuild" onClick={a.toggle} title="Made automatically"
+          sx={{ px: 1.25, py: 0.6, mb: 0.5, borderRadius: '10px', cursor: 'pointer', fontSize: 14, fontStyle: 'italic',
+            color: a.active ? 'text.primary' : 'text.secondary', fontWeight: a.active ? 600 : 400,
+            bgcolor: a.active ? alpha(autoColor, 0.18) : tint(0.05), '&:hover': { bgcolor: tint(0.1) } }}>
+          <UpdateIcon sx={{ fontSize: 15, color: autoColor, mr: 1, ml: -0.25 }} />
+          <Box sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.label}</Box>
+          <Typography sx={{ fontSize: 12, color: 'text.disabled', ml: 1, mr: 3.25 }}>{a.count}</Typography>
+        </Stack>
+      ))}
       {st.folders.map((f) => (rename?.id === f.id ? (
         <TextField key={f.id} autoFocus size="small" fullWidth value={rename.name} onChange={(e) => setRename({ id: f.id, name: e.target.value })}
           onBlur={() => { A.renameFolder(f.id, rename.name); setRename(null); }}
@@ -48,18 +74,20 @@ export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: 
             color: shelf === `f:${f.id}` ? 'text.primary' : 'text.secondary', fontWeight: shelf === `f:${f.id}` ? 600 : 400,
             bgcolor: over === `folder:${f.id}` ? `${f.color}40` : shelf === `f:${f.id}` ? tint(0.15) : tint(0.05),
             outline: active ? `1px dashed ${over === `folder:${f.id}` ? f.color : 'rgba(255,255,255,.18)'}` : 'none',
-            '&:hover': { bgcolor: tint(0.1) }, '&:hover .fmenu': { opacity: 1 },
+            '&:hover': { bgcolor: tint(0.1) }, '&:hover .fmenu, &:focus-within .fmenu': { opacity: 1 },
+            ...(safe && { py: 0.25, pr: 0.4, '@media (hover: none)': { '& .fmenu': { opacity: 1 }, minHeight: 40 } }),
           }}>
           <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: f.color, mr: 1.25, flexShrink: 0 }} />
-          <Box sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</Box>
+          <Box component="button" type="button" aria-pressed={shelf === `f:${f.id}`} title={f.name}
+            sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>{f.name}</Box>
           <Typography sx={{ fontSize: 12, color: 'text.disabled', ml: 1 }}>{counts.get(`f:${f.id}`) ?? 0}</Typography>
-          <IconButton className="fmenu" size="small" sx={{ p: 0.1, ml: 0.5, opacity: 0 }} onClick={(e) => { e.stopPropagation(); setMenu({ el: e.currentTarget, id: f.id }); }}>
+          <IconButton className="fmenu" size="small" aria-label={`Manage ${f.name}`} sx={{ p: safe ? 0.625 : 0.1, ml: 0.5, opacity: safe ? 0.65 : 0 }} onClick={(e) => { e.stopPropagation(); setMenu({ el: e.currentTarget, id: f.id }); }}>
             <MoreHorizIcon sx={{ fontSize: 16 }} />
           </IconButton>
         </Stack>
       )))}
       {adding === null ? (
-        <Stack direction="row" alignItems="center" onClick={() => setAdding('')} sx={{ px: 1.25, py: 0.6, borderRadius: '10px', color: 'text.secondary', cursor: 'pointer', fontSize: 14, '&:hover': { color: 'text.primary', bgcolor: tint(0.05) } }}>
+        <Stack component="button" type="button" direction="row" alignItems="center" onClick={() => setAdding('')} sx={{ width: '100%', px: 1.25, py: 0.6, borderRadius: '10px', color: 'text.secondary', cursor: 'pointer', fontSize: 14, '&:hover': { color: 'text.primary', bgcolor: tint(0.05) } }}>
           <AddIcon sx={{ fontSize: 16, mr: 1 }} /> New folder
         </Stack>
       ) : (
@@ -70,9 +98,27 @@ export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: 
       )}
       <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
         <MenuItem dense onClick={() => { const f = st.folders.find((x) => x.id === menu!.id); if (f) setRename({ id: f.id, name: f.name }); setMenu(null); }}>Rename</MenuItem>
-        <MenuItem dense onClick={() => A.recolorFolder(menu!.id)}>Change colour</MenuItem>
-        <MenuItem dense onClick={() => { A.deleteFolder(menu!.id); setMenu(null); }} sx={{ color: 'error.light' }}>Delete folder (games stay)</MenuItem>
+        <MenuItem dense onClick={() => { if (palette) { setPaint(menu); setMenu(null); } else A.recolorFolder(menu!.id); }}>Change colour{palette ? '…' : ''}</MenuItem>
+        <MenuItem dense onClick={() => { if (safe) setDeleting(menu!.id); else A.deleteFolder(menu!.id); setMenu(null); }}
+          sx={{ color: 'error.light' }}>{safe ? 'Delete folder…' : 'Delete folder (games stay)'}</MenuItem>
       </Menu>
+      {paint && (
+        <Popover open anchorEl={paint.el} onClose={() => setPaint(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+          <ColorPicker value={st.folders.find((f) => f.id === paint.id)?.color ?? '#81c784'} onChange={(c) => A.setFolderColor(paint.id, c)} />
+        </Popover>
+      )}
+      {folder && <Dialog open onClose={() => setDeleting('')} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ overflowWrap: 'anywhere' }}>Delete “{folder.name}”?</DialogTitle>
+        <DialogContent>
+          Games in this folder: {counts.get(`f:${folder.id}`) ?? 0}. Other labels, likes, notes and builds stay.
+          Games saved only in this folder will leave the shelf.
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" onClick={() => setDeleting('')}>Cancel</Button>
+          <Button color="error" onClick={() => { A.deleteFolder(folder.id); setDeleting(''); }}>Delete folder</Button>
+        </DialogActions>
+      </Dialog>}
     </Box>
   );
 }
@@ -81,13 +127,30 @@ export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: 
 function FolderChips({ shelf, counts, onShelf }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void }) {
   const { st } = useLibStore();
   const A = useLibActions();
+  const safe = useLib().on('safeFolders');
+  const [manage, setManage] = useState(false);
+  const autos = useContext(AutoFolders);
   const { over, active } = useDrag();
   const theme = useTheme();
   const tint = (a: number) => alpha(theme.palette.primary.main, a);
   return (
     <Stack direction="row" spacing={0.5} data-lab="folders winFit" sx={{ flexShrink: 0, overflowX: 'auto', scrollbarWidth: 'none', cursor: 'auto', pb: 0.25 }}>
+      {safe && <Tooltip title="Manage folders">
+        <IconButton size="small" data-lab="safeFolders" aria-label="Manage folders" onClick={() => setManage(true)}
+          sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', '&:hover': { bgcolor: '#444' } }}>
+          <FolderOutlinedIcon sx={{ fontSize: 17 }} />
+        </IconButton>
+      </Tooltip>}
+      {autos.map((a) => (
+        <Stack key={a.key} component="button" type="button" direction="row" alignItems="center" onClick={a.toggle} title={`${a.count} games · made automatically`}
+          sx={{ px: 1, py: 0.35, borderRadius: '8px', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontStyle: 'italic',
+            color: a.active ? 'text.primary' : 'text.secondary', fontWeight: a.active ? 600 : 400,
+            bgcolor: a.active ? alpha(autoColor, 0.18) : tint(0.05), '&:hover': { bgcolor: tint(0.1) } }}>
+          <UpdateIcon sx={{ fontSize: 14, color: autoColor, mr: 0.5 }} />{a.label}
+        </Stack>
+      ))}
       {st.folders.map((f) => (
-        <Stack key={f.id} direction="row" alignItems="center" data-drop={`folder:${f.id}`} onClick={() => onShelf(`f:${f.id}`)} title={`${counts.get(`f:${f.id}`) ?? 0} games`}
+        <Stack key={f.id} component="button" type="button" direction="row" alignItems="center" data-drop={`folder:${f.id}`} onClick={() => onShelf(`f:${f.id}`)} title={`${counts.get(`f:${f.id}`) ?? 0} games`}
           sx={{
             px: 1, py: 0.35, borderRadius: '8px', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0,
             color: shelf === `f:${f.id}` ? 'text.primary' : 'text.secondary', fontWeight: shelf === `f:${f.id}` ? 600 : 400,
@@ -104,6 +167,13 @@ function FolderChips({ shelf, counts, onShelf }: { shelf: string; counts: Map<st
           <AddIcon sx={{ fontSize: 16 }} />
         </Stack>
       </Tooltip>
+      {manage && <Dialog open onClose={() => setManage(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Manage folders</DialogTitle>
+        <DialogContent data-nb-nograb>
+          <FolderList shelf={shelf} counts={counts} onShelf={(s) => { onShelf(s); setManage(false); }} />
+        </DialogContent>
+        <DialogActions><Button onClick={() => setManage(false)}>Done</Button></DialogActions>
+      </Dialog>}
     </Stack>
   );
 }
@@ -200,7 +270,7 @@ export function NotesWindow({ folders, desk, pool, shelf, counts, onShelf, onClo
   const rad = (a: boolean, b: boolean) => (a || b ? 0 : RAD);
 
   const begin = (e: React.PointerEvent, edge: Edge | 'move') => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.currentTarget.contains(e.target as Node)) return;
     if (edge === 'move' && (e.target as Element).closest(NO_GRAB)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -286,7 +356,7 @@ export function NotesWindow({ folders, desk, pool, shelf, counts, onShelf, onClo
                 {folded ? <OpenInFullIcon sx={{ fontSize: 15 }} /> : <RemoveIcon sx={{ fontSize: 17 }} />}
               </IconButton>
             </Tooltip>
-            <Tooltip title="Close – the notes button in the Favorites row opens it again">
+            <Tooltip title="Close – the notes button (Favorites row or the round one in the corner) opens it again">
               <IconButton size="small" onClick={onClose}><CloseIcon sx={{ fontSize: 17 }} /></IconButton>
             </Tooltip>
           </Stack>
@@ -294,7 +364,8 @@ export function NotesWindow({ folders, desk, pool, shelf, counts, onShelf, onClo
         {!folded && (
           <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', p: 1, gap: 1 }}>
             {folders && (chips ? <FolderChips shelf={shelf} counts={counts} onShelf={onShelf} /> : (
-              <Box sx={{ flexShrink: 0, cursor: 'auto', ...(fit ? {} : { maxHeight: desk ? '38%' : 'none', overflowY: 'auto' }) }}>
+              <Box sx={{ flexShrink: 0, cursor: 'auto', ...(fit ? {} : { maxHeight: desk ? '38%' : 'none', overflowY: 'auto' }),
+                ...(on('safeFolders') && { maxHeight: desk ? 'calc(100% - 104px)' : '100%', overflowY: 'auto' }) }}>
                 {label('Folders')}
                 <FolderList shelf={shelf} counts={counts} onShelf={onShelf} />
               </Box>

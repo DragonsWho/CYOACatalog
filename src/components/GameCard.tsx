@@ -27,6 +27,12 @@ const transparentPixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEA
 interface GameCardProps {
   game: Game;
   variant?: 'standard' | 'simplified';
+  compactTitle?: boolean;
+  compactByline?: boolean;
+  // Favorites lab: the page draws its own build mark, so the cover badge stays off.
+  hideBuildBadge?: boolean;
+  // Favorites lab: the viewer's marks in the byline row, before the counters.
+  bylineExtra?: React.ReactNode;
   relevanceScore?: number;
   // First row (real LCP candidate): load the cover immediately + fetchpriority=high.
   priority?: boolean;
@@ -43,7 +49,7 @@ interface GameCardProps {
   preview?: boolean;
 }
 
-function GameCard({ game, variant = 'standard', relevanceScore, priority = false, eager = false, releaseLabel, releaseTip, imageSrc, preview = false }: GameCardProps) {
+function GameCard({ game, variant = 'standard', compactTitle, compactByline, hideBuildBadge, bylineExtra, relevanceScore, priority = false, eager = false, releaseLabel, releaseTip, imageSrc, preview = false }: GameCardProps) {
   const theme = useTheme();
   const cardRef = useRef<HTMLDivElement>(null);
   // Global tagId → categoryName map (replaces the per-game tags.tag_categories_via_tags expand
@@ -139,6 +145,9 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
 
   const gameUpvoteCount = game.upvotes_count ?? 0;
   const gameCommentCount = game.comments_count ?? 0;
+  const metaFont = compactByline ? '0.75rem' : CARD_META_FONT;
+  const metaIcon = compactByline ? 13 : CARD_META_ICON;
+  const badgePosition = compactTitle ? { bottom: 38, right: 8 } : { top: 10, right: 10 };
   // DOMPurify builds a real DOM via document.createElement and walks it — the simplified card
   // doesn't render the description, so don't parse it.
   const sanitizedDescription = useMemo(
@@ -149,6 +158,7 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
   return (
     <Link
       to={`/game/${gameCanonicalKey(game)}`}
+      title={compactTitle ? game.title : undefined}
       style={{ textDecoration: 'none', pointerEvents: preview ? 'none' : undefined }}
       tabIndex={preview ? -1 : undefined}
       onClick={preview ? (e) => e.preventDefault() : undefined}
@@ -250,12 +260,12 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
             catalog payload). Top-left to coexist with the relevance badge. Bare icon; drop-shadow
             keeps it readable on any cover.
           */}
-          {hasMyBuild && (
+          {hasMyBuild && !hideBuildBadge && (
             <Tooltip title="You made a build for this game" placement="top" arrow>
               <AssignmentTurnedInIcon
                 sx={{
                   position: 'absolute',
-                  top: 8,
+                  ...(compactTitle ? { bottom: 38 } : { top: 8 }),
                   left: 8,
                   zIndex: 20,
                   fontSize: 22,
@@ -295,7 +305,7 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
             wins on search pages.
           */}
           {releaseLabel && relevanceScore === undefined && (
-            <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
+            <Box sx={{ position: 'absolute', ...badgePosition, zIndex: 20 }}>
               <Tooltip title={releaseTip || ''} placement="top" arrow disableHoverListener={!releaseTip}>
                 <Chip
                   label={releaseLabel}
@@ -316,7 +326,7 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
           )}
 
           {isOriginal && relevanceScore === undefined && !releaseLabel && (
-            <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
+            <Box sx={{ position: 'absolute', ...badgePosition, zIndex: 20 }}>
               <Chip
                 label="Fresh"
                 size="small"
@@ -337,7 +347,7 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
             isFreshBump requires bumped_at past created).
           */}
           {isBumped && !isOriginal && relevanceScore === undefined && !releaseLabel && (
-            <Box sx={{ position: 'absolute', top: 10, right: 10, zIndex: 20 }}>
+            <Box sx={{ position: 'absolute', ...badgePosition, zIndex: 20 }}>
               <Chip
                 label={isUpdated ? 'Updated' : 'Bump!'}
                 size="small"
@@ -368,9 +378,9 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
                  display: 'flex',
                  justifyContent: 'center',
                  width: '100%',
-                 mt: CARD_PAD,
+                 mt: compactTitle ? '12px' : CARD_PAD,
                  mb: TITLE_MARGIN_BOTTOM,
-                 px: CARD_PAD,
+                 px: compactTitle ? '8px' : CARD_PAD,
                  position: 'relative',
                  zIndex: 10,
              }}>
@@ -402,7 +412,9 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
                         ...(theme.custom?.cardTitle ?? {}),
                         maxWidth: '100%',
                         overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box',
-                        WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                        WebkitLineClamp: compactTitle ? 3 : 2, WebkitBoxOrient: 'vertical',
+                        ...(compactTitle && { fontSize: { xs: '1.0625rem', sm: '1.1875rem' }, lineHeight: 1.14,
+                          letterSpacing: '-.015em', overflowWrap: 'anywhere', textShadow: '0 1px 3px #000, 0 1px 8px #000' }),
                     }}
                  >
                    {game.title || 'Untitled'}
@@ -502,19 +514,20 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
                sx={{
                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                  position: 'absolute',
-                 bottom: META_BOX_BOTTOM,
-                 left: CARD_PAD,
-                 right: CARD_PAD,
+                 bottom: compactByline ? '8px' : META_BOX_BOTTOM,
+                 left: compactByline ? '8px' : CARD_PAD,
+                 right: compactByline ? '8px' : CARD_PAD,
+                 ...(compactByline && { gap: '5px' }),
                }}
              >
                <Typography
-                 variant="body2"
+                 variant="body2" title={compactByline ? game.expand?.authors?.map((a) => a.name).join(', ') : undefined}
                  sx={{
-                   fontSize: CARD_META_FONT,
+                   fontSize: compactByline ? '0.8125rem' : CARD_META_FONT,
                    ...(theme.custom?.cardText ?? {}),
                    textShadow: '1px 1px 3px rgba(3, 3, 3, 1)',
                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                   maxWidth: '50%',
+                   ...(compactByline ? { minWidth: 0, flex: 1, letterSpacing: '-.015em' } : { maxWidth: '50%' }),
                    color: theme.palette.text.primary,
                  }}
                >
@@ -522,12 +535,13 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
                </Typography>
 
                <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                 <CommentIcon sx={{ color: theme.palette.secondary.main, fontSize: CARD_META_ICON, mr: 0.5 }} />
-                 <Typography variant="body2" sx={{ fontSize: CARD_META_FONT, color: 'white', fontWeight: 'bold', textShadow: '1px 1px 2px rgba(3,3,3,1)', mr: 1, }} >
+                 {bylineExtra}
+                 <CommentIcon sx={{ color: theme.palette.secondary.main, fontSize: metaIcon, mr: compactByline ? 0.25 : 0.5 }} />
+                 <Typography variant="body2" sx={{ fontSize: metaFont, color: 'white', fontWeight: 'bold', textShadow: '1px 1px 2px rgba(3,3,3,1)', mr: compactByline ? 0.75 : 1 }} >
                    {gameCommentCount}
                  </Typography>
-                 <FavoriteIcon sx={{ color: theme.palette.secondary.main, fontSize: CARD_META_ICON, mr: 0.5 }} />
-                 <Typography variant="body2" sx={{ fontSize: CARD_META_FONT, color: 'white', fontWeight: 'bold', textShadow: '1px 1px 2px rgba(3,3,3,1)', }} >
+                 <FavoriteIcon sx={{ color: theme.palette.secondary.main, fontSize: metaIcon, mr: compactByline ? 0.25 : 0.5 }} />
+                 <Typography variant="body2" sx={{ fontSize: metaFont, color: 'white', fontWeight: 'bold', textShadow: '1px 1px 2px rgba(3,3,3,1)', }} >
                    {gameUpvoteCount}
                  </Typography>
                </Box>
@@ -542,6 +556,10 @@ function GameCard({ game, variant = 'standard', relevanceScore, priority = false
 export default React.memo(GameCard, (prevProps, nextProps) => {
     return prevProps.game.id === nextProps.game.id &&
            prevProps.variant === nextProps.variant &&
+           prevProps.compactTitle === nextProps.compactTitle &&
+           prevProps.compactByline === nextProps.compactByline &&
+           prevProps.hideBuildBadge === nextProps.hideBuildBadge &&
+           prevProps.bylineExtra === nextProps.bylineExtra &&
            // title/description may change under the same id (catalog localization).
            prevProps.game.title === nextProps.game.title &&
            prevProps.game.description === nextProps.game.description &&

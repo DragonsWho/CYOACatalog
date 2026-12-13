@@ -5,8 +5,9 @@
 // [data-zone="<drop key>"] snaps to its nearest card, or gives the zone's key when it has none.
 // Ctrl or Alt held while dragging = copy (Hit.copy), as in file managers.
 
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
+import { useLib } from './flags';
 
 export interface Hit { drop?: string; card?: { id: string; after: boolean; sec?: string }; copy?: boolean }
 
@@ -63,6 +64,8 @@ function hitAt(x: number, y: number): Hit {
 }
 
 export function DragProvider({ enabled, children, onMove, onDrop, onCancel, ghost, strip }: Props) {
+  const { on } = useLib();
+  const safe = on('safeDrag');
   const [active, setActive] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [copy, setCopy] = useState(false);
@@ -72,7 +75,8 @@ export function DragProvider({ enabled, children, onMove, onDrop, onCancel, ghos
 
   const begin = useCallback((e: React.PointerEvent, id: string) => {
     if (!enabled || e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('button, input, textarea, [role=button], .MuiChip-root, [data-nodrag]')) return;
+    const control = (e.target as HTMLElement).closest('button, input, textarea, [role=button], .MuiChip-root, [data-nodrag]');
+    if (control && control !== e.currentTarget) return;
     const s = { id, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, started: false, key: '', last: {} as Hit, timer: 0, raf: 0, copy: e.ctrlKey || e.altKey };
     const mouse = e.pointerType === 'mouse';
 
@@ -145,8 +149,9 @@ export function DragProvider({ enabled, children, onMove, onDrop, onCancel, ghos
       setPos({ x: s.x, y: s.y });
       track();
     }
-    function up() {
+    function up(ev: PointerEvent) {
       const was = s.started;
+      if (was && safe) s.last = { ...hitAt(ev.clientX, ev.clientY), copy: ev.ctrlKey || ev.altKey };
       cleanup();
       if (!was) return;
       // The release lands on a card link: swallow that one click.
@@ -168,14 +173,17 @@ export function DragProvider({ enabled, children, onMove, onDrop, onCancel, ghos
     window.addEventListener('contextmenu', noMenu);
     window.addEventListener('keydown', key, true);
     window.addEventListener('keyup', key, true);
-  }, [enabled]);
+  }, [enabled, safe]);
 
+  // Moving the ghost alone should not re-render every game.
+  const drag = useMemo(() => ({ active, over, copy, begin }), [active, over, copy, begin]);
   return (
-    <DragCtx.Provider value={{ active, over, copy, begin }}>
+    <DragCtx.Provider value={drag}>
       {children}
       {active && strip.length > 0 && (
         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" justifyContent="center"
-          sx={{ position: 'fixed', top: 64, left: 0, right: 0, zIndex: 1390, px: 2, py: 1, bgcolor: 'rgba(20,20,20,.92)', borderBottom: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(4px)' }}>
+          sx={{ position: 'fixed', top: 64, left: 0, right: 0, zIndex: 1390, px: 2, py: 1, bgcolor: 'rgba(20,20,20,.92)', borderBottom: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(4px)',
+            ...(safe && { maxHeight: '28dvh', overflowY: 'auto', '& [data-drop]': { maxWidth: '100%', overflowWrap: 'anywhere' } }) }}>
           <Typography sx={{ fontSize: 12, color: 'text.secondary', alignSelf: 'center', mr: 1 }}>Drop on:</Typography>
           {strip.map((t) => (
             <Box key={t.key} data-drop={t.key}
@@ -217,11 +225,13 @@ export function useDragItem(id: string) {
 }
 
 // FLIP: items with [data-card] inside `ref` glide from their old place to the new one after a render.
-export function useFlip(ref: React.RefObject<HTMLElement | null>, on: boolean) {
+export function useFlip(ref: React.RefObject<HTMLElement | null>, on: boolean, dragging?: boolean) {
   const prev = useRef(new Map<string, { x: number; y: number }>());
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !on) { prev.current.clear(); return; }
+    if (!el || !on || (dragging !== undefined && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      prev.current.clear(); return;
+    }
     const items = [...el.querySelectorAll<HTMLElement>('[data-card]')];
     items.forEach((it) => { it.style.transition = 'none'; it.style.transform = ''; });
     const now = new Map<string, { x: number; y: number }>();
@@ -234,7 +244,7 @@ export function useFlip(ref: React.RefObject<HTMLElement | null>, on: boolean) {
       const k = it.dataset.flip ?? it.dataset.card!; // data-flip: one game shown in two folder sections
       const o = prev.current.get(k);
       const n = now.get(k)!;
-      if (o && (Math.abs(o.x - n.x) > 1 || Math.abs(o.y - n.y) > 1)) {
+      if (dragging !== false && o && (Math.abs(o.x - n.x) > 1 || Math.abs(o.y - n.y) > 1)) {
         it.style.transform = `translate(${o.x - n.x}px, ${o.y - n.y}px)`;
         moved.push(it);
       }

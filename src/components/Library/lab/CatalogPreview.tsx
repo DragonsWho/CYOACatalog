@@ -13,37 +13,46 @@ import { useLib } from './flags';
 import { DEFAULT_PREFS } from './model';
 import { useLibActions, useLibStore } from './store';
 import { PINK, WANT } from './ui';
-import { LAB_TEXT } from './notes';
+import { LAB_TEXT } from './labText';
 
 const badge = {
   width: 28, height: 28, borderRadius: '50%', bgcolor: 'rgba(0,0,0,.55)', display: 'grid', placeItems: 'center',
   backdropFilter: 'blur(2px)', boxShadow: '0 1px 3px rgba(0,0,0,.6)',
 } as const;
 
-function Overlay({ g }: { g: Game }) {
+// inline (marksBottom): smaller, in the byline row next to the counters instead of over the title.
+function Overlay({ g, inline = false }: { g: Game; inline?: boolean }) {
   const S = useLibStore();
   const A = useLibActions();
   const { on } = useLib();
   const e = S.st.entries[g.id] ?? {};
-  const saved = on('wantBtn') && !!e.want;
+  const saved = on('wantBtn') && A.isWanted(g.id);
   const liked = A.isLiked(g.id);
   const note = on('notes') ? e.note : undefined;
   // Top-left, after the build badge: the top-right corner belongs to Fresh / Bump / Updated.
   const built = useContext(MyBuiltGamesContext).has(g.id);
+  const b = inline ? { ...badge, width: 22, height: 22, bgcolor: 'rgba(0,0,0,.45)' } : badge;
+  const fs = inline ? 13 : 15;
   return (
-    <Stack direction="row" spacing={0.5} sx={{ position: 'absolute', top: 5, left: built ? 36 : 6, zIndex: 25 }} data-lab="cardMark">
-      {liked && <Tooltip title="You liked this" arrow><Box sx={badge}><FavoriteIcon sx={{ fontSize: 15, color: PINK }} /></Box></Tooltip>}
+    <Stack direction="row" spacing={inline ? 0.25 : 0.5} data-lab={inline ? 'cardMark marksBottom' : 'cardMark'}
+      sx={inline ? { mr: 1 } : { position: 'absolute', top: 5, left: built ? 36 : 6, zIndex: 25 }}>
+      {liked && <Tooltip title="You liked this" arrow><Box sx={b}><FavoriteIcon sx={{ fontSize: fs, color: PINK }} /></Box></Tooltip>}
       {note && (
         <Tooltip title={<Box sx={{ whiteSpace: 'pre-wrap', maxWidth: 260 }}><b>Your note:</b> {note}</Box>} arrow>
-          <Box sx={badge}><StickyNote2Icon sx={{ fontSize: 15, color: '#ffe082' }} /></Box>
+          <Box sx={b}><StickyNote2Icon sx={{ fontSize: fs, color: '#ffe082' }} /></Box>
         </Tooltip>
       )}
       {on('wantBtn') && (
         <Tooltip title={saved ? 'In Want to play – click to remove' : 'Save for later (Want to play)'} arrow>
           <IconButton className={saved ? undefined : 'lib-quick'} size="small" aria-label="Want to play"
-            onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); const now = A.toggleWant(g.id); S.notify(now ? 'Saved to Want to play' : 'Removed from Want to play'); }}
-            sx={{ ...badge, p: 0, color: saved ? WANT : '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,.8)' } }}>
-            {saved ? <BookmarkIcon sx={{ fontSize: 16 }} /> : <BookmarkBorderIcon sx={{ fontSize: 16 }} />}
+            onClick={(ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              const now = A.toggleWant(g.id);
+              if (now || !on('undoChanges')) S.notify(now ? 'Saved to Want to play' : 'Removed from Want to play');
+            }}
+            sx={{ ...b, p: 0, color: saved ? WANT : '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,.8)' } }}>
+            {saved ? <BookmarkIcon sx={{ fontSize: fs + 1 }} /> : <BookmarkBorderIcon sx={{ fontSize: fs + 1 }} />}
           </IconButton>
         </Tooltip>
       )}
@@ -58,6 +67,7 @@ export function CatalogCards({ filter }: { filter?: (games: Game[]) => Game[] })
   const { on } = useLib();
   const prefs = on('settings') ? S.st.prefs : DEFAULT_PREFS;
   const marks = on('cardMark') && prefs.catalogMarks;
+  const bottom = on('marksBottom');
   const games = useMemo(() => {
     const mine = [...Object.keys(S.st.entries), ...S.baseLiked].map((id) => S.games.get(id)).filter(Boolean).slice(0, 6) as Game[];
     const seen = new Set<string>();
@@ -75,8 +85,8 @@ export function CatalogCards({ filter }: { filter?: (games: Game[]) => Game[] })
       {list.map((g) => (
         <Grid2 key={g.id} size={{ xs: 12, sm: 6, md: 4, lg: 2.4 }}>
           <Box sx={{ position: 'relative', '& .lib-quick': { opacity: { xs: 1, md: 0 }, transition: 'opacity .15s' }, '&:hover .lib-quick': { opacity: 1 } }}>
-            <GameCard game={g} variant="standard" />
-            {marks && <Overlay g={g} />}
+            <GameCard game={g} variant="standard" bylineExtra={marks && bottom ? <Overlay g={g} inline /> : undefined} />
+            {marks && !bottom && <Overlay g={g} />}
           </Box>
         </Grid2>
       ))}

@@ -6,8 +6,9 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, CircularProgress, Snackbar, Typography } from '@mui/material';
 import {
-  AuthContext, CATALOG_GAME_FIELDS, Game, MyBuiltGamesContext, User, buildsCollection, gamesCollectionPublic, pb,
+  AuthContext, Game, MyBuiltGamesContext, User, gamesCollectionPublic, pb,
 } from '../../../pocketbase/pocketbase';
+import { GAME_Q, fetchByIds, loadBuilds, readNotebookRuns } from './data';
 import { DEFAULT_CHOICES, LibChoices, LibFlag, LibLabContext } from './flags';
 import { BuildInfo, LibState, emptyState, loadState, saveState, seedDemo } from './model';
 import { LibStore, LibStoreContext, Screen } from './store';
@@ -42,38 +43,6 @@ function writeLS(k: string, v: unknown) {
   try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ }
 }
 
-const GAME_Q = { expand: 'authors,tags', fields: CATALOG_GAME_FIELDS };
-
-async function fetchByIds(ids: string[]): Promise<Game[]> {
-  const out: Game[] = [];
-  for (let i = 0; i < ids.length; i += 30) {
-    const part = ids.slice(i, i + 30);
-    const filter = part.map((id) => pb.filter('id = {:id}', { id })).join(' || ');
-    out.push(...await gamesCollectionPublic.getFullList({ ...GAME_Q, filter }));
-  }
-  return out;
-}
-
-// Notebook (static games) builds this browser holds: runs with at least one event.
-function readNotebookRuns(uid: string | null): Map<string, BuildInfo> {
-  const out = new Map<string, BuildInfo>();
-  const keys = ['nb2.data', ...(uid ? [`nb2.data.u.${uid}`] : [])];
-  for (const k of keys) {
-    try {
-      const d = JSON.parse(localStorage.getItem(k) ?? 'null') as { runs?: { id: string; game: string; created: number; del?: number }[]; events?: { run: string; at: number }[] } | null;
-      if (!d?.runs) continue;
-      const last = new Map<string, number>();
-      d.events?.forEach((e) => last.set(e.run, Math.max(last.get(e.run) ?? 0, e.at)));
-      d.runs.filter((r) => !r.del && last.has(r.id)).forEach((r) => {
-        const cur = out.get(r.game);
-        const at = last.get(r.id) ?? r.created;
-        out.set(r.game, { n: (cur?.n ?? 0) + 1, last: Math.max(cur?.last ?? 0, at) });
-      });
-    } catch { /* not a notebook */ }
-  }
-  return out;
-}
-
 interface Loaded {
   games: Map<string, Game>;
   baseLiked: Set<string>;
@@ -84,18 +53,12 @@ interface Loaded {
 }
 
 async function loadMine(uid: string): Promise<Loaded> {
-  const [liked, builds, catalog] = await Promise.all([
+  const [liked, ib, catalog] = await Promise.all([
     gamesCollectionPublic.getFullList({ ...GAME_Q, filter: pb.filter('upvotes ?~ {:u}', { u: uid }), sort: '-created', batch: 200 }),
-    buildsCollection.getFullList({ fields: 'game,created,updated', batch: 500 }).catch(() => []),
+    loadBuilds(),
     gamesCollectionPublic.getList(1, 30, { ...GAME_Q, sort: '-bumped_at,-created' }).then((r) => r.items),
   ]);
   const games = new Map<string, Game>([...liked, ...catalog].map((g) => [g.id, g]));
-  const ib = new Map<string, BuildInfo>();
-  builds.forEach((b) => {
-    const at = Date.parse(b.updated || b.created) || 0;
-    const cur = ib.get(b.game);
-    ib.set(b.game, { n: (cur?.n ?? 0) + 1, last: Math.max(cur?.last ?? 0, at) });
-  });
   return { games, baseLiked: new Set(liked.map((g) => g.id)), ib, nb: readNotebookRuns(uid), catalog };
 }
 
@@ -112,7 +75,7 @@ async function loadDemo(): Promise<Loaded> {
 export default function LibraryLab() {
   const auth = useContext(AuthContext);
   const uid = auth.user?.id ?? null;
-  const [, setSp] = useSearchParams();
+  const [sp, setSp] = useSearchParams();
   const [flags, setFlagsState] = useState<Set<LibFlag>>(loadFlags);
   const [choices, setChoicesState] = useState<LibChoices>(() => ({ ...DEFAULT_CHOICES, ...readLS<Partial<LibChoices>>(LS_CHOICES, {}) }));
   const [screen, setScreen] = useState<Screen>(() => readLS<Screen>(LS_SCREEN, 'library'));
@@ -127,10 +90,22 @@ export default function LibraryLab() {
   const [reload, setReload] = useState(0);
   const pending = useRef(new Set<string>());
 
+  // Only choose an initial screen on direct entry. Leaving the shelf also clears the URL.
+  const entering = useRef(true);
+  useEffect(() => {
+    if (!entering.current) return;
+    entering.current = false;
+    if (sp.toString() || screen !== 'library' || !flags.has('reviewPanel') || !flags.has('page') || choices.place !== 'catalog') return;
+    const lists = (flags.has('wantBar') && flags.has('wantBtn')) || (flags.has('builtBar') && flags.has('buildMarks'));
+    setSp(lists ? { library: '1' } : { liked: '1' }, { replace: true });
+  }, [choices.place, flags, screen, sp, setSp]);
+
   useEffect(() => {
     let dead = false;
+    pending.current = new Set();
     setLoaded(null);
     setError('');
+    setSnack(null);
     (mode === 'mine' ? loadMine(uid!) : loadDemo()).then((l) => {
       if (dead) return;
       const stored = loadState(stKey);
@@ -141,6 +116,36 @@ export default function LibraryLab() {
     return () => { dead = true; };
   }, [mode, uid, stKey, reload]);
 
+  // Coming back from a game in another tab must not discard draft notes or reset the grid.
+  // Builds are re-read only after the page was hidden for a while and at most once a minute: an alt-tab or a
+  // click into the devtools is not a reason to download the whole build list again.
+  useEffect(() => {
+    if (mode !== 'mine' || !uid) return;
+    let current = true;
+    let busy = false;
+    let hiddenAt = 0;
+    let lastAt = Date.now();
+    const refresh = async () => {
+      if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+      const now = Date.now();
+      if (busy || (hiddenAt && now - hiddenAt < 15_000) || now - lastAt < 60_000) return;
+      hiddenAt = 0;
+      lastAt = now;
+      busy = true;
+      try {
+        const ib = await loadBuilds();
+        if (current) {
+          const nb = readNotebookRuns(uid);
+          setLoaded((l) => l && { ...l, ib, nb });
+        }
+      } catch {
+        if (current) setSnack({ msg: 'Could not refresh builds. Showing the previous list.', n: Date.now() });
+      } finally { busy = false; }
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => { current = false; document.removeEventListener('visibilitychange', refresh); };
+  }, [mode, uid]);
+
   // Games the sandbox refers to but the first load did not bring (saved from the catalog, mentions).
   useEffect(() => {
     if (!loaded) return;
@@ -149,9 +154,15 @@ export default function LibraryLab() {
     loaded.nb.forEach((_, id) => { if (!loaded.games.has(id) && !pending.current.has(id)) want.push(id); });
     if (!want.length) return;
     want.forEach((id) => pending.current.add(id));
+    const owner = pending.current;
     fetchByIds([...new Set(want)]).then((gs) => {
+      if (owner !== pending.current) return;
       setLoaded((l) => (l ? { ...l, games: new Map([...l.games, ...gs.map((g) => [g.id, g] as const)]) } : l));
-    }).catch(() => {});
+    }).catch(() => {
+      if (owner !== pending.current) return;
+      want.forEach((id) => owner.delete(id));
+      setSnack({ msg: 'Some saved games could not be loaded. Reload to retry.', n: Date.now() });
+    });
   }, [loaded, st.entries]);
 
   const set = useCallback((fn: (s: LibState) => LibState) => {
@@ -168,21 +179,23 @@ export default function LibraryLab() {
     setScreen(s);
     writeLS(LS_SCREEN, s);
     if (gameId) setPreviewGame(gameId);
-    // "Open Favorites": in the catalog mode that is the heart of the home bar.
-    if (s === 'library') setSp((p) => { const n = new URLSearchParams(p); n.set('liked', '1'); return n; }, { replace: true });
+    if (s === 'library') {
+      const lists = (flags.has('wantBar') && flags.has('wantBtn')) || (flags.has('builtBar') && flags.has('buildMarks'));
+      setSp(lists ? { library: '1' } : { liked: '1' }, { replace: true });
+    }
     window.scrollTo({ top: 0 });
-  }, [setSp]);
+  }, [setSp, flags]);
   const setData = useCallback((d: DataMode) => { setDataState(d); writeLS(LS_DATA, d); }, []);
   const resetData = useCallback(() => {
     try { localStorage.removeItem(stKey); } catch { /* storage off */ }
-    pending.current.clear();
+    pending.current = new Set();
     setReload((x) => x + 1);
   }, [stKey]);
 
   const store: LibStore | null = useMemo(() => (loaded ? {
-    st, games: loaded.games, baseLiked: loaded.baseLiked, ib: loaded.ib, nb: loaded.nb, catalog: loaded.catalog,
+    st, demo: mode === 'demo', games: loaded.games, baseLiked: loaded.baseLiked, ib: loaded.ib, nb: loaded.nb, catalog: loaded.catalog,
     username: mode === 'mine' ? (auth.user?.username || 'you') : 'Demo reader',
-    set, notify: (msg, action) => setSnack({ msg, action, n: Date.now() }), go, previewGame,
+    set, notify: (msg, action) => setSnack({ msg, action, n: Date.now() }), go, previewGame, lab: true,
   } : null), [loaded, st, mode, auth.user?.username, set, go, previewGame]);
 
   const lab = useMemo(() => ({ flags, choices }), [flags, choices]);
@@ -211,10 +224,10 @@ export default function LibraryLab() {
         )}
         <LabPanel flags={flags} setFlags={setFlags} choices={choices} setChoices={setChoices} screen={screen} setScreen={(s) => go(s)}
           data={mode} setData={setData} canMine={!!uid} onReset={resetData} />
-        <Snackbar key={snack?.n} open={!!snack} autoHideDuration={4000} onClose={(_, reason) => { if (reason !== 'clickaway') setSnack(null); }} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Snackbar key={snack?.n} open={!!snack} autoHideDuration={snack?.action?.label === 'Undo' ? 8000 : 4000} onClose={(_, reason) => { if (reason !== 'clickaway') setSnack(null); }} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
           {snack ? (
             <Alert severity="success" variant="filled" onClose={() => setSnack(null)} sx={{ alignItems: 'center' }}
-              action={snack.action ? <Button color="inherit" size="small" onClick={() => { snack.action!.run(); setSnack(null); }}>{snack.action.label}</Button> : undefined}>
+              action={snack.action && (snack.action.label !== 'Undo' || flags.has('undoChanges')) ? <Button color="inherit" size="small" onClick={() => { snack.action!.run(); setSnack(null); }}>{snack.action.label}</Button> : undefined}>
               {snack.msg}
             </Alert>
           ) : undefined}

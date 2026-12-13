@@ -1,17 +1,13 @@
-// /moderator/agent: one-item-per-screen moderation for the cloud moderator account (CafeAgent) working in a
-// browser while the owner watches the chat. Queues: crowd markup edits, the review queue, translation
+// /moderator/agent: moderation for the cloud moderator account (CafeAgent) working in a browser while the owner
+// watches the chat. Queues: crowd markup edits (nine on a sheet, one typed decision: MarkupSheet.tsx), the review queue, translation
 // edits. Tag votes stay with the players (owner, 2026-12-12). Every button has a text label; items can be ticked and decided in one go. Uses the same endpoints as
 // the regular desks (/markup, /moderator/review, /translate) – no new rights, the account's permissions apply.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Checkbox, Container, FormControlLabel, Link, Typography } from '@mui/material';
 import { authedFetch } from '../../pocketbase/pocketbase';
-import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
-import type { MkOp } from '../Markup/model';
-import { opText, priceText } from '../Markup/model';
-import { PageCut } from '../Markup/PageCanvas';
-import { GameWait, SrvRow, decideEdit, fetchFeed, fetchGames, fetchPages } from '../Markup/sync';
-import { BAD, Btn, DIM, Fld, OK, Seg, Tag, WARN } from '../Markup/ui';
+import MarkupSheet from './MarkupSheet';
+import { BAD, Btn, DIM, Fld, OK, Seg, WARN } from '../Markup/ui';
 
 type Queue = 'markup' | 'review' | 'tr';
 type Result = { error?: string };
@@ -83,96 +79,6 @@ function Pager<T extends { id: string }>({ items, render, actions, empty }: {
 }
 
 // ---------------------------------------------------------------- markup edits
-
-const nowText = (op: MkOp): string => (op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : opText(op));
-
-function MarkupQueue() {
-  const [games, setGames] = useState<GameWait[] | null>(null);
-  const [game, setGame] = useState('');
-  const [mans, setMans] = useState<Record<string, BundleManifest | null>>({});
-  const [rows, setRows] = useState<SrvRow[] | null>(null);
-  const [errs, setErrs] = useState<string[]>([]);
-  useEffect(() => { void fetchGames().then((g) => setGames(g ?? [])); }, []);
-  useEffect(() => {
-    (games ?? []).slice(0, 40).forEach((g) => {
-      if (!(g.game in mans)) void fetchManifest(g.game).then((m) => setMans((x) => ({ ...x, [g.game]: m })));
-    });
-  }, [games]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!game) return;
-    setRows(null);
-    void fetchPages((c) => fetchFeed(game, c, 'proposed', 'edit', true), 10).then((f) => setRows(f?.items ?? []));
-  }, [game]);
-  const m = mans[game];
-  if (!game) {
-    return (
-      <Box>
-        <Typography sx={{ mb: 1 }}>Pick a game. Most waiting edits first.</Typography>
-        {games === null ? <Typography sx={{ color: DIM }}>Loading…</Typography> : games.slice(0, 40).map((g) => (
-          <Box key={g.game} sx={{ display: 'flex', gap: 1, alignItems: 'center', py: 0.5 }}>
-            <Btn small onClick={() => setGame(g.game)}>Open</Btn>
-            <Typography sx={{ fontSize: 14 }}>{mans[g.game]?.title ?? g.game} – {g.edits} edits by {g.people} players</Typography>
-          </Box>
-        ))}
-      </Box>
-    );
-  }
-  const decide = (accept: boolean) => async (its: SrvRow[], why: string) => {
-    const done: string[] = [];
-    const bad: string[] = [];
-    for (const r of its) {
-      const x = await decideEdit(r.game, r.id, accept, accept ? '' : why);
-      if (x.error) bad.push(`${r.was?.n ?? r.op.card}: ${x.error}`); else done.push(r.id);
-    }
-    setErrs(bad);
-    return done;
-  };
-  return (
-    <Box>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1 }}>
-        <Btn small onClick={() => { setGame(''); setRows(null); }}>Back to the games</Btn>
-        <Typography sx={{ fontWeight: 700 }}>{m?.title ?? game}</Typography>
-        <Link href={`/game/${m?.card ?? game}`} target="_blank" rel="noopener" sx={{ fontSize: 13 }}>Open the game page</Link>
-      </Box>
-      {rows === null ? <Typography sx={{ color: DIM }}>Loading the edits…</Typography> : (
-        <Pager items={rows} empty="No waiting edits in this game."
-          actions={[
-            { label: 'Accept', kind: 'primary', run: decide(true) },
-            { label: 'Reject', kind: 'danger', needsNote: true, run: decide(false) },
-          ]}
-          render={(r) => {
-            const all = [r.op, ...(r.more ?? [])];
-            const box = r.op.op === 'box' || r.op.op === 'add' ? r.op.b : r.was?.b;
-            return (
-              <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-                <Box sx={{ flex: '0 0 auto' }}>
-                  {m && box ? <PageCut m={m} page={r.op.page} b={box} maxW={520} maxH={460} pad={30} mark={box} color={WARN} />
-                    : <Typography sx={{ color: DIM }}>No picture for this edit.</Typography>}
-                </Box>
-                <Box sx={{ flex: 1, minWidth: 260 }}>
-                  <Typography sx={{ fontSize: 13, color: DIM }}>Card <code>{r.op.card ?? '–'}</code> · page {r.op.page + 1} · edit type: {r.op.op}</Typography>
-                  <Typography sx={{ fontSize: 18, fontWeight: 700, mt: 0.5 }}>{r.was?.n ?? (r.op.op === 'add' ? r.op.n : 'Card')}</Typography>
-                  {all.map((o, k) => (
-                    <Typography key={k} sx={{ fontSize: 15, mt: 0.5 }}>
-                      {o.op === 'cost' && r.was && <><Box component="span" sx={{ color: DIM, textDecoration: 'line-through' }}>{priceText(r.was.c)}</Box>{' → '}</>}
-                      {o.op === 'name' && r.was && <><Box component="span" sx={{ color: DIM, textDecoration: 'line-through' }}>“{r.was.n}”</Box>{' → '}</>}
-                      <b>{nowText(o)}</b>
-                    </Typography>
-                  ))}
-                  <Typography sx={{ fontSize: 13, mt: 1 }}>Reason given: {r.why || '–'}</Typography>
-                  <Typography sx={{ fontSize: 13, color: DIM }}>By {r.by || (r.guest ? 'a guest' : 'someone')} · votes +{r.up} / −{r.down}{r.gup + r.gdown > 0 ? ` · guests +${r.gup} / −${r.gdown}` : ''}</Typography>
-                  {r.notes?.map((n, k) => <Typography key={k} sx={{ fontSize: 13 }}><b>{n.by}</b>: {n.text}</Typography>)}
-                  {r.risk?.length ? <Tag color={WARN}>{r.risk.join(', ')}</Tag> : null}
-                  {(r.more?.length ?? 0) > 0 && <Typography sx={{ fontSize: 12, color: WARN, mt: 1 }}>One action of {all.length} changes: the decision covers all of them.</Typography>}
-                </Box>
-              </Box>
-            );
-          }} />
-      )}
-      {errs.map((e, k) => <Typography key={k} sx={{ fontSize: 12, color: BAD }}>{e}</Typography>)}
-    </Box>
-  );
-}
 
 // ---------------------------------------------------------------- review queue
 
@@ -309,7 +215,7 @@ export default function AgentDesk() {
       </Typography>
       <Seg value={q} onChange={reset} options={[['markup', 'Markup edits'], ['review', 'Review queue'], ['tr', 'Translation edits']]} />
       <Box sx={{ mt: 2 }}>
-        {q === 'markup' && <MarkupQueue />}
+        {q === 'markup' && <MarkupSheet />}
         {q === 'review' && <ReviewQueue />}
         {q === 'tr' && <TrQueue />}
       </Box>

@@ -25,8 +25,9 @@ export const PageTiles = memo(function PageTiles({ m, page }: { m: BundleManifes
 });
 
 // the page cut to a box (plus a margin), scaled to fit maxW × maxH; `mark` outlines a box inside the cut
-export function PageCut({ m, page, b, maxW, maxH, pad = 12, mark, color = '#ffa726' }: {
+export function PageCut({ m, page, b, maxW, maxH, pad = 12, mark, color = '#ffa726', ghost }: {
   m: BundleManifest; page: number; b: Px; maxW: number; maxH: number; pad?: number; mark?: Px | null; color?: string;
+  ghost?: Px | null; // a second box, dashed (a frame before an edit moved it)
 }) {
   const p = m.pages[page];
   if (!p) return null;
@@ -40,6 +41,12 @@ export function PageCut({ m, page, b, maxW, maxH, pad = 12, mark, color = '#ffa7
       <div style={{ position: 'absolute', left: -x0 * s, top: -y0 * s, width: p.w * s }}>
         <PageTiles m={m} page={page} />
       </div>
+      {ghost && (
+        <div style={{
+          position: 'absolute', left: (ghost[0] - x0) * s, top: (ghost[1] - y0) * s, width: (ghost[2] - ghost[0]) * s, height: (ghost[3] - ghost[1]) * s,
+          outline: '2px dashed rgba(255,255,255,.75)', outlineOffset: -2, borderRadius: 4, pointerEvents: 'none',
+        }} />
+      )}
       {mark && (
         <div style={{
           position: 'absolute', left: (mark[0] - x0) * s, top: (mark[1] - y0) * s, width: (mark[2] - mark[0]) * s, height: (mark[3] - mark[1]) * s,

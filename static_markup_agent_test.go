@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
@@ -153,4 +154,53 @@ func TestMarkupAgentRoutes(t *testing.T) {
 		Body:           strings.NewReader(`{"game":"gm1","text":"#1 price 3; top -20","hold":true}`),
 		ExpectedStatus: 200, ExpectedContent: []string{`"state":"proposed"`},
 	})
+}
+
+func TestMarkupAgentListsAndUnits(t *testing.T) {
+	env := newMkEnv(t)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	if !strings.Contains(numberState(st).text(nil), "units: CP ×2 (#1 #2)") {
+		t.Fatalf("units line:\n%s", numberState(st).text(nil))
+	}
+	lines, ops, bad := agentCommands(st, "#1-2,#3 takes 0\nunit cp => Points\np0 unit nope => X", "")
+	if !bad || !strings.Contains(lines[2].Error, `no card has a price in "nope"`) {
+		t.Fatalf("an empty swap is refused: %+v", lines)
+	}
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	lines, ops, bad = agentCommands(st, "#1-2,#3 takes 0\nunit cp => Points", "")
+	if bad || len(lines[0].Ops) != 3 || len(lines[1].Ops) != 2 || lines[1].Card != "2 cards: #1 #2" {
+		t.Fatalf("%+v", lines)
+	}
+	if _, _, err := env.s.create(mkGameKey, env.user("Moder", true), mkOps(t, ops...)); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	txt := numberState(st).text(nil)
+	if !strings.Contains(txt, "units: Points ×2") || !strings.Contains(txt, "#1 Sword p0 [100 300 400 500] – 2 Points · takes any") {
+		t.Fatalf("after:\n%s", txt)
+	}
+}
+
+func TestMarkupSpamRollbackBlocks(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	g := guest(7)
+	res := env.send(g, mkOp("name", "0:sword", "n", "BUY CHEAP"), mkOp("name", "0:bow", "n", "visit spam", "batch", "x2"))
+	n, err := env.s.rollback(mkGameKey, mod, "", res[0].SID, "Spam", false)
+	if err != nil || n != 2 {
+		t.Fatalf("rollback: %d %v", n, err)
+	}
+	if _, err := env.s.blockAuthor(mod, "", res[0].SID, "Spam", 7); err != nil {
+		t.Fatal(err)
+	}
+	if !env.s.blocked(g) {
+		t.Fatal("the guest is blocked")
+	}
+	if _, _, err := env.s.create(mkGameKey, mkActor{Guest: "other-key", IP: g.IP}, mkOps(t, mkOp("name", "0:sword", "n", "again"))); errCode(err) != 403 {
+		t.Fatalf("a new key from the same address is blocked too: %v", err)
+	}
+	env.now = env.now.Add(8 * 24 * time.Hour)
+	if env.s.blocked(g) {
+		t.Fatal("the block ends")
+	}
 }

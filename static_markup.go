@@ -9,7 +9,7 @@
 //	POST /api/static/{key}/markup/edits/{id}/vote               {v, text?, guest?}
 //	POST /api/static/{key}/markup/edits/{id}/withdraw           {guest?} the author takes it back
 //	POST /api/static/{key}/markup/edits/{id}/decide             {accept, why} trusted / moderator
-//	POST /api/static/{key}/markup/rollback                      {user | edit, why, site?} moderator
+//	POST /api/static/{key}/markup/rollback                      {user | edit, why, site?, block_days?} moderator
 //	POST /api/static/{key}/markup/protect                       {level, until?, why} moderator
 //	POST /api/static/{key}/markup/freeze                        {card, field, on, why} moderator
 //	GET  /api/static/{key}/markup/credits                       who marked the game up (cacheable)
@@ -1257,6 +1257,39 @@ func (s *markupSvc) rollback(game string, a mkActor, user, edit, why string, sit
 	return n, nil
 }
 
+// blockAuthor: the author of an edit (or a user) may not edit markup for `days` (blocked() reads the flag). A guest
+// is blocked by its browser key and by its address, as a guest can make a new key at will.
+func (s *markupSvc) blockAuthor(a mkActor, user, edit, why string, days int) (string, error) {
+	var keys []string
+	switch {
+	case user != "":
+		keys = []string{user}
+	case edit != "":
+		r, err := s.app.FindRecordById(mkEdits, edit)
+		if err != nil {
+			return "", mkFail(http.StatusNotFound, "no such edit")
+		}
+		if u := r.GetString("user"); u != "" {
+			keys = []string{u}
+		} else {
+			keys = []string{r.GetString("guest"), r.GetString("ip_hash")}
+		}
+	}
+	until := s.now().Add(time.Duration(days) * 24 * time.Hour)
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		if err := s.setFlag("block", k, "block", a.User, strings.TrimSpace(markupClean(why)), until); err != nil {
+			return "", mkFail(http.StatusInternalServerError, "cannot block")
+		}
+		if !strings.Contains(k, ":") {
+			s.forget(k)
+		}
+	}
+	return until.UTC().Format(time.RFC3339), nil
+}
+
 var mkNotifyTitle = map[string]string{
 	"accepted": "Your markup edit is out",
 	"rejected": "Your markup edit was turned down",
@@ -1868,9 +1901,14 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 			Edit string `json:"edit"`
 			Why  string `json:"why"`
 			Site bool   `json:"site"`
+			// spam / ads / vandalism: the author also loses markup edits for this many days (1–30, 0 = no block)
+			BlockDays int `json:"block_days"`
 		}
 		if err := mkBody(e, &req); err != nil {
 			return mkReply(e, err)
+		}
+		if req.BlockDays < 0 || req.BlockDays > 30 {
+			return mkReply(e, mkFail(http.StatusBadRequest, "a block is 1–30 days"))
 		}
 		a, err := s.actorOf(e, "")
 		if err != nil {
@@ -1880,8 +1918,16 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 		if err != nil {
 			return mkReply(e, err)
 		}
-		logModAction(app, e, modAction{Action: "markup.rollback", Target: key + ":" + req.User + req.Edit, After: n, Note: req.Why})
-		return e.JSON(http.StatusOK, map[string]any{"changed": n})
+		out := map[string]any{"changed": n}
+		if req.BlockDays > 0 {
+			until, err := s.blockAuthor(a, req.User, req.Edit, req.Why, req.BlockDays)
+			if err != nil {
+				return mkReply(e, err)
+			}
+			out["blocked_until"] = until
+		}
+		logModAction(app, e, modAction{Action: "markup.rollback", Target: key + ":" + req.User + req.Edit, After: out, Note: req.Why})
+		return e.JSON(http.StatusOK, out)
 	})))
 
 	se.Router.POST("/api/static/{key}/markup/protect", guard(modOnly(func(e *core.RequestEvent) error {

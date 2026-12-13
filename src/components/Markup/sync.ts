@@ -166,9 +166,10 @@ export const voteEdit = (game: string, sid: string, v: number, text = '') => pos
 export const withdrawEdit = (game: string, sid: string) => post(`${bundleBase(game)}/markup/edits/${sid}/withdraw`, {});
 export const decideEdit = (game: string, sid: string, accept: boolean, why: string) => post(`${bundleBase(game)}/markup/edits/${sid}/decide`, { accept, why });
 // moderators: every live or waiting edit of the author of `sid` – in this game, or on the whole site
-export async function rollbackAuthor(game: string, sid: string, why: string, site: boolean): Promise<{ changed?: number; error?: string }> {
+// blockDays > 0: spam / ads / vandalism – the author also may not edit markup for that many days (1–30)
+export async function rollbackAuthor(game: string, sid: string, why: string, site: boolean, blockDays = 0): Promise<{ changed?: number; error?: string }> {
   try {
-    const res = await authedFetch(`${bundleBase(game)}/markup/rollback`, { method: 'POST', body: JSON.stringify({ edit: sid, why, site }) });
+    const res = await authedFetch(`${bundleBase(game)}/markup/rollback`, { method: 'POST', body: JSON.stringify({ edit: sid, why, site, ...(blockDays > 0 ? { block_days: blockDays } : {}) }) });
     const j = await res.json().catch(() => ({})) as { changed?: number; error?: string };
     return res.ok ? j : { error: j.error ?? `error ${res.status}` };
   } catch { return { error: 'no connection' }; }

@@ -11,7 +11,8 @@ package main
 // Commands: price 3 CP, 1 Drawback | price +2 CP (a gain) | price free; name <text>; takes <n> (0 = any);
 // top|bottom|left|right -20 / +20 / up 20 / down 20 / =250; move <dx> <dy>; grow <n>; box x0 y0 x1 y1;
 // del | undel; join g3 | leave g3; ups none | ups Better: 2 CP; Best: 4 CP.
-// A new card: add p<page> x0 y0 x1 y1 [name] [| price]. Lines starting with // are skipped.
+// A new card: add p<page> x0 y0 x1 y1 [name] [| price]. Several cards at once: #12,#14-#18 <commands>.
+// One currency read several ways: unit p => Points (all pages) or p2 unit p => Points. Lines starting with // are skipped.
 
 import (
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -152,6 +154,9 @@ func (n *mkNumbered) groupLine(id string) string {
 // text: the whole game, page by page: its groups, then its cards (open = proposals waiting on the card)
 func (n *mkNumbered) text(open map[string]int) string {
 	var b strings.Builder
+	if u := n.units(); u != "" {
+		b.WriteString("units: " + u + "\n")
+	}
 	for pi, p := range n.st.Pages {
 		fmt.Fprintf(&b, "== page p%d %s×%s ==\n", pi, mkFmt(p[0]), mkFmt(p[1]))
 		for _, id := range n.st.gOrder {
@@ -170,6 +175,50 @@ func (n *mkNumbered) text(open map[string]int) string {
 		}
 	}
 	return b.String()
+}
+
+// units: the currencies the game's prices use and how many cards use each, so one currency read several ways
+// ("p", "pts", "Points") shows at once; a rare one lists its cards
+func (n *mkNumbered) units() string {
+	cnt, cards := map[string]int{}, map[string][]string{}
+	var order []string
+	for _, id := range n.st.cOrder {
+		c := n.st.Cards[id]
+		if c.Gone {
+			continue
+		}
+		seen := map[string]bool{}
+		a, _ := c.C.([]any)
+		for _, p := range a {
+			pa, _ := p.([]any)
+			if len(pa) != 2 {
+				continue
+			}
+			u, _ := pa[1].(string)
+			if u == "" {
+				u = "(none)"
+			}
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			if cnt[u] == 0 {
+				order = append(order, u)
+			}
+			cnt[u]++
+			cards[u] = append(cards[u], fmt.Sprintf("#%d", n.cardNo[id]))
+		}
+	}
+	sort.SliceStable(order, func(i, j int) bool { return cnt[order[i]] > cnt[order[j]] })
+	var out []string
+	for _, u := range order {
+		s := fmt.Sprintf("%s ×%d", u, cnt[u])
+		if cnt[u] <= 5 {
+			s += " (" + strings.Join(cards[u], " ") + ")"
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, " · ")
 }
 
 // openByCard: proposals waiting, counted by action, per card
@@ -248,6 +297,40 @@ func (n *mkNumbered) findCard(ref string) (string, error) {
 		return "", fmt.Errorf("%d cards are named %s (%s) – use the number", len(hits), ref, strings.Join(nos, ", "))
 	}
 	return "", fmt.Errorf("a line starts with the card: #12, @id or \"Name\" (got %q)", ref)
+}
+
+var reAgList = regexp.MustCompile(`^#\d+(?:-#?\d+)?(?:,#?\d+(?:-#?\d+)?)*$`)
+
+// findCards: one card, or a list "#12,#14-#18" (one action for all of them)
+func (n *mkNumbered) findCards(ref string) ([]string, error) {
+	if !reAgList.MatchString(ref) || !strings.ContainsAny(ref, ",-") {
+		id, err := n.findCard(ref)
+		return []string{id}, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(strings.ReplaceAll(ref, "#", ""), ",") {
+		lo, hi, _ := strings.Cut(part, "-")
+		a, _ := strconv.Atoi(lo)
+		b := a
+		if hi != "" {
+			b, _ = strconv.Atoi(hi)
+		}
+		if b < a || b-a > 300 {
+			return nil, fmt.Errorf("a range goes up: #%d-#%d", a, b)
+		}
+		for i := a; i <= b; i++ {
+			id, err := n.findCard(fmt.Sprintf("#%d", i))
+			if err != nil {
+				return nil, err
+			}
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
 }
 
 func (n *mkNumbered) findGroup(ref string) (string, error) {
@@ -412,7 +495,6 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	if why == "" {
 		why = "Fix"
 	}
-	st := n.st
 	op := func(kind, card string, page int, kv ...any) markupOp {
 		o := markupOp{"op": kind, "card": card, "page": float64(page), "why": why, "share": true, "batch": batch,
 			"id": fmt.Sprintf("ag%x", markupSeq())}
@@ -425,18 +507,41 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	if len(f) > 0 && strings.EqualFold(f[0], "add") {
 		return n.addLine(l, line, op)
 	}
+	if u := reAgUnit.FindStringSubmatch(line); u != nil {
+		return n.unitLine(l, u, op)
+	}
 	ref, rest, err := splitRef(line)
 	if err != nil {
 		return nil, err
 	}
-	id, err := n.findCard(ref)
+	ids, err := n.findCards(ref)
 	if err != nil {
 		return nil, err
 	}
 	if rest == "" {
-		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", n.cardLabel(id))
+		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", n.cardLabel(ids[0]))
 	}
-	l.Card, l.Before = n.cardLabel(id), n.cardLine(id)
+	var before, after, names []string
+	var all []markupOp
+	for _, id := range ids {
+		names, before = append(names, n.cardLabel(id)), append(before, n.cardLine(id))
+		o, err := n.cardOps(id, rest, op)
+		if err != nil {
+			if len(ids) > 1 {
+				return nil, fmt.Errorf("%s: %v", n.cardLabel(id), err)
+			}
+			return nil, err
+		}
+		all = append(all, o...)
+		after = append(after, n.cardLine(id))
+	}
+	l.Card, l.Before, l.After = strings.Join(names, ", "), strings.Join(before, "\n"), strings.Join(after, "\n")
+	return all, nil
+}
+
+// cardOps: the commands of a line ("price 3; top -20") on one card, applied to the working state as they go
+func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	st := n.st
 	var ops []markupOp
 	boxAt := -1 // the frame edits of one line become one box op
 	// "ups A: 2 CP; B: 4 CP" holds its own semicolons: it takes the rest of the line
@@ -544,7 +649,73 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 		st.apply(o)
 		ops = append(ops, o)
 	}
-	l.After = n.cardLine(id)
+	return ops, nil
+}
+
+var reAgUnit = regexp.MustCompile(`(?i)^(?:(p\d+)\s+)?unit\s+(.+?)\s*=>\s*(.+)$`)
+
+// unitLine: "unit p => Points" (all pages) or "p2 unit p => Points": every price part and upgrade price in that
+// currency, written the other way – the auto layer read one currency several ways. One action, a cost op per card.
+func (n *mkNumbered) unitLine(l *agLine, m []string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	page := -1
+	if m[1] != "" {
+		page, _ = strconv.Atoi(m[1][1:])
+		if page >= len(n.st.Pages) {
+			return nil, fmt.Errorf("the game has pages p0–p%d", len(n.st.Pages)-1)
+		}
+	}
+	from, to := strings.TrimSpace(m[2]), strings.TrimSpace(m[3])
+	swap := func(c any) (any, bool) {
+		a, _ := c.([]any)
+		out, hit := make([]any, len(a)), false
+		for i, p := range a {
+			out[i] = p
+			if pa, _ := p.([]any); len(pa) == 2 {
+				if u, _ := pa[1].(string); strings.EqualFold(strings.TrimSpace(u), from) {
+					out[i], hit = []any{pa[0], to}, true
+				}
+			}
+		}
+		return out, hit
+	}
+	var ops []markupOp
+	var names []string
+	for _, id := range n.st.cOrder {
+		c := n.st.Cards[id]
+		if c.Gone || (page >= 0 && c.Page != page) {
+			continue
+		}
+		var mine []markupOp
+		if nc, hit := swap(c.C); hit {
+			mine = append(mine, op("cost", id, c.Page, "c", nc))
+		}
+		if len(c.Ups) > 0 {
+			ups, changed := make([]any, len(c.Ups)), false
+			for i, x := range c.Ups {
+				u, _ := x.(map[string]any)
+				nc, hit := swap(u["c"])
+				ups[i], changed = map[string]any{"n": u["n"], "c": nc}, changed || hit
+			}
+			if changed {
+				mine = append(mine, op("ups", id, c.Page, "ups", ups))
+			}
+		}
+		if len(mine) > 0 {
+			names = append(names, fmt.Sprintf("#%d", n.cardNo[id]))
+			for _, o := range mine {
+				n.st.apply(o)
+			}
+			ops = append(ops, mine...)
+		}
+	}
+	if len(ops) == 0 {
+		return nil, fmt.Errorf("no card has a price in %q%s", from, map[bool]string{true: fmt.Sprintf(" on p%d", page)}[page >= 0])
+	}
+	if len(ops) > markupLim.BatchOps {
+		return nil, fmt.Errorf("%d changes – more than one action holds (%d); do it page by page", len(ops), markupLim.BatchOps)
+	}
+	l.Card = fmt.Sprintf("%d cards: %s", len(names), strings.Join(names, " "))
+	l.After = fmt.Sprintf("price unit %q → %q", from, to)
 	return ops, nil
 }
 

@@ -60,6 +60,7 @@ export interface MkState {
   checked: boolean;               // the game's shared markup is all checked by people (the patch says so)
   look: string;                   // the game's frame colour: shared patch, then my own edits
   gstyle: GameStyle;              // the game's look of picked / unavailable cards: shared patch, then my own edits
+  budget: Budget;                 // the game's starting points by currency (op budget): shared patch, then my own edits
   wait: SendWait | null;          // why my queued edits are not going out right now (null = they are, or none)
 }
 
@@ -105,9 +106,19 @@ let auto: MkCard[] = [];
 let autoGroups: MkGroup[] = [];
 let autoLook = '';
 let autoStyle: GameStyle = {};
+let autoBudget: Budget = {};
+// lower-case currency ('' = none named) → the game's starting points in it; a later op replaces, 0 = none again
+export type Budget = Record<string, { n: number; unit: string | null }>;
+const budgetOf = (ops: { op: string; n?: unknown; unit?: unknown }[], was: Budget): Budget => ops.reduce<Budget>((b, o) => {
+  if (o.op !== 'budget' || typeof o.n !== 'number') return b;
+  const unit = typeof o.unit === 'string' && o.unit.trim() ? o.unit.trim() : null;
+  const out = { ...b };
+  if (o.n) out[(unit ?? '').toLowerCase()] = { n: o.n, unit }; else delete out[(unit ?? '').toLowerCase()];
+  return out;
+}, was);
 export const LOOK_DEF = '#ffffff';
 const lookOf = (ops: { op: string; col?: string }[], was: string) => ops.reduce((c, o) => (o.op === 'look' && o.col ? o.col : c), was);
-const NONE = { gstyle: {} as GameStyle, look: LOOK_DEF, ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
+const NONE = { gstyle: {} as GameStyle, budget: {} as Budget, look: LOOK_DEF, ops: [] as MkOp[], cards: [] as MkCard[], byId: new Map<string, MkCard>(), byPage: [] as MkCard[][], groups: [] as MkGroup[], ctx: mkCtx([], [], new Map(), new Map()) };
 let state: MkState = {
   sync: {}, lent: {}, checked: false, wait: null,
   game: null, manifest: null, ready: false, ...NONE, prefs: loadPrefs(), ui: UI_DEF,
@@ -129,14 +140,14 @@ const layered = (ops: MkOp[], lent: Lent): MkOp[] => {
   return borrowed.length ? [...borrowed, ...ops].sort((a, b) => a.at - b.at) : ops;
 };
 
-function rebuild(ops: MkOp[], lent = state.lent): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx' | 'look' | 'gstyle'> {
+function rebuild(ops: MkOp[], lent = state.lent): Pick<MkState, 'ops' | 'cards' | 'byId' | 'byPage' | 'groups' | 'ctx' | 'look' | 'gstyle' | 'budget'> {
   const all = layered(ops, lent);
   const { cards, groups } = applyOps(auto, autoGroups, all);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const n = state.manifest?.pages.length ?? 0;
   const byPage: MkCard[][] = Array.from({ length: n }, () => []);
   for (const c of cards) byPage[c.page]?.push(c);
-  return { ops, cards, byId, byPage, groups, look: lookOf(all, autoLook || LOOK_DEF), gstyle: styleOf(all, autoStyle), ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
+  return { ops, cards, byId, byPage, groups, look: lookOf(all, autoLook || LOOK_DEF), gstyle: styleOf(all, autoStyle), budget: budgetOf(all, autoBudget), ctx: mkCtx(cards, groups, timesOf(state.taken), state.cur) };
 }
 
 // same as the notebook's suggestions: a card's key is its page + its name without punctuation
@@ -153,7 +164,7 @@ const NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, fou
 const PICK = /\b(?:pick|choose|select|take)\s+(?:only\s+|just\s+|exactly\s+|up\s+to\s+)?(an?|one|two|three|four|five|six|\d+)\b/i;
 const pickOf = (name: string): number => { const m = PICK.exec(name); return m ? (NUM[m[1].toLowerCase()] ?? Number(m[1])) || 0 : 0; };
 
-async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: MkGroup[]; checked: boolean; look?: string; style?: GameStyle }> {
+async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: MkGroup[]; checked: boolean; look?: string; style?: GameStyle; budget?: Budget }> {
   const cards: MkCard[] = [];
   const groups: MkGroup[] = [];
   const pages = await Promise.all(m.pages.map((p) => (p.markup ? fetchBundleJson<RawPage>(m.key, p.markup).catch(() => null) : null)));
@@ -212,7 +223,7 @@ async function loadAuto(m: BundleManifest): Promise<{ cards: MkCard[]; groups: M
   const r = applyOps(cards, groups, ops);
   for (const c of r.cards) if (c.from === 'mine' || c.edited.length || c.gone) { c.shared = true; c.from = 'auto'; c.edited = []; }
   for (const g of r.groups) if (g.from === 'mine' || g.edited || g.gone) { g.shared = true; g.from = 'auto'; g.edited = false; }
-  return { ...r, checked, look: lookOf(patch.ops, ''), style: styleOf(patch.ops as StyleOp[], {}) };
+  return { ...r, checked, look: lookOf(patch.ops, ''), style: styleOf(patch.ops as StyleOp[], {}), budget: budgetOf(patch.ops, {}) };
 }
 
 // Edits saved by an earlier build of this demo, where a card had one group ("its group is g") and a group's limit
@@ -235,7 +246,7 @@ function upgrade(ops: MkOp[]): MkOp[] {
 
 export function mkOpen(game: string, manifest: BundleManifest) {
   if (state.game === game && state.manifest === manifest) return;
-  auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
+  auto = []; autoGroups = []; autoLook = ''; autoStyle = {}; autoBudget = {};
   let ops: MkOp[] = [];
   try { ops = JSON.parse(lsGet(opsKey(game)) ?? '[]') as MkOp[]; } catch { /* a broken save: start clean */ }
   // accepted ones are in the shared patch this open loads
@@ -245,7 +256,7 @@ export function mkOpen(game: string, manifest: BundleManifest) {
   set({ game, manifest, ready: false, ui: UI_DEF, ...NONE, ops, taken: new Map(), takenSet: new Set(), cur: new Map(), sync: loadSync(game), lent, checked: false, wait: null });
   loadAuto(manifest).then((a) => {
     if (state.game !== game || state.manifest !== manifest) return;
-    auto = a.cards; autoGroups = a.groups; autoLook = a.look ?? ''; autoStyle = a.style ?? {};
+    auto = a.cards; autoGroups = a.groups; autoLook = a.look ?? ''; autoStyle = a.style ?? {}; autoBudget = a.budget ?? {};
     const ops = upgrade(state.ops);
     if (ops !== state.ops) lsSet(opsKey(game), JSON.stringify(ops));
     set({ ready: true, checked: a.checked, ...rebuild(ops) });
@@ -259,7 +270,7 @@ export function mkOpen(game: string, manifest: BundleManifest) {
   }).catch(() => {});
 }
 export function mkClose() {
-  auto = []; autoGroups = []; autoLook = ''; autoStyle = {};
+  auto = []; autoGroups = []; autoLook = ''; autoStyle = {}; autoBudget = {};
   stopRetry();
   set({ game: null, manifest: null, ready: false, ...NONE, ui: UI_DEF, sync: {}, lent: {}, checked: false, wait: null });
 }

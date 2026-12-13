@@ -35,6 +35,8 @@ const HELP = `One line = one action. Start with the card: #12, @id or "Name".
 #12 join g3             #12 leave g3   #12 group g3 (its only group; group none)
 #12 requires #10,#11    any one of them; requires all #10,#11; requires 2 of #10-#14; requires g3
 #12 excludes #11 | g3   #12 note <words>   #12 unrule a0 (rule ids are in the card's line)
+#12 needs 5 Points     at least; needs ..10 Points (at most); needs 1..10 Points (a range); #12 rule none
+budget 100 Points       the game's starting points (0 = none)
 group new p0 Spells | max 1, min 0      a new group (gets the next number gN)
 g3 name Spells; max 2; min 1; free 1; cards #12,#14-#18; del   (max 0 = any number)
 unit p => Points        one currency written several ways, the whole game (p2 unit p => Points: one page)

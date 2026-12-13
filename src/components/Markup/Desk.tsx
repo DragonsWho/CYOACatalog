@@ -66,7 +66,7 @@ function DeskRow({ r, m, level, guest, onChanged, filter }: { r: SrvRow; m: Bund
   const swap = isSwap(all); // a currency renamed on many cards: the reason says which
   const box: Px | undefined = op.op === 'box' || op.op === 'add' ? op.b : isG ? r.wasG?.b ?? undefined : r.was?.b;
   const old = op.op === 'box' ? r.was?.b : null;
-  const name = swap ? `${new Set(all.map((o) => o.card)).size} cards` : op.op === 'look' ? 'Game’s colour' : op.op === 'style' ? 'Game’s card look' : isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
+  const name = swap ? `${new Set(all.map((o) => o.card)).size} cards` : op.op === 'look' ? 'Game’s colour' : op.op === 'budget' ? 'Game’s starting budget' : op.op === 'style' ? 'Game’s card look' : isG ? (op.op === 'sec' ? `Group “${op.n}”` : `Group ${groupName(op.g)}`) : r.was?.n ?? (op.op === 'add' ? op.n : 'Card');
   const wasText = swap ? null : op.op === 'sec' ? (r.wasG ? pickText(r.wasG) : null)
     : !r.was ? null : op.op === 'name' ? `“${r.was.n}”` : op.op === 'cost' ? priceText(r.was.c) : op.op === 'takes' ? takesText(r.was.takes) : op.op === 'ups' ? upsText(r.was.ups) : null;
   const nowText = swap ? 'currency renamed' : op.op === 'name' ? `“${op.n}”` : op.op === 'cost' ? priceText(op.c) : op.op === 'takes' ? takesText(op.takes) : op.op === 'ups' ? upsText(op.ups)

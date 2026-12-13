@@ -102,27 +102,36 @@ export function Change({ r, o }: { r: SrvRow; o: MkOp }) {
   if (o.op === 'takes') return <Box>takes <b>{o.takes === 0 ? 'any number' : o.takes}</b></Box>;
   if (o.op === 'add') return <Box><b>new card</b> “{o.n}” {priceText(o.c)}</Box>;
   if (o.op === 'del') return <Box><b style={{ color: BAD }}>not a card</b></Box>;
-  return <Box><b>{opText(o)}</b></Box>;
+  return <Box><b>{changeText(r, o)}</b></Box>;
 }
 
 // a card / group id in words: "0:mighty morphing~2" → "mighty morphing", "0:§perks" → "perks"
 const idName = (id: string) => (id.includes('§') ? id.split('§')[1] : /^\d+:new-/.test(id) ? 'a new card' : id.replace(/^\d+:/, '').replace(/~\d+$/, '')) || id;
-// a rule in words: what it is about, not only its kind ("requires appearance | glamor “Requires the upgrade…”")
-function ruleWords(x: MkRule): string {
-  const cards = x.cards?.length ? ` ${x.cards.map(idName).join(x.need === 0 ? ' & ' : ' | ')}` : '';
+// a card the action names: its desk number and name when the feed sent them ("#12 Fireball"), else its id in words
+const nameOf = (r: SrvRow, id: string) => { const x = r.refs?.[id]; return x ? `#${x.no} ${x.n || '(no name)'}` : idName(id); };
+// a rule in words: what it is about, not only its kind ("requires #3 Appearance | #9 Glamor “Requires the upgrade…”")
+function ruleWords(x: MkRule, nm: (id: string) => string = idName): string {
+  const cards = x.cards?.length ? ` ${x.cards.map(nm).join(x.need === 0 ? ' & ' : ' | ')}` : '';
   const need = x.need && x.need > 1 ? ` ${x.need} of` : '';
   const grp = x.g ? ` group ${idName(x.g)}` : '';
-  const num = x.n != null ? ` ${x.n}${x.unit ? ` ${x.unit}` : ''}` : '';
+  // requires points: a threshold, at least n or at most n
+  const sign = x.k === 'requires' && !x.cards?.length && !x.g && x.n != null ? (x.most ? ' ≤' : ' ≥') : '';
+  const num = x.n != null ? `${sign} ${x.n}${x.unit ? ` ${x.unit}` : ''}` : '';
   return `${x.k}${need}${cards}${grp}${num}${x.t ? ` “${x.t}”` : ''}`;
 }
 
 // one change in words, for a one-line version
 function changeText(r: SrvRow, o: MkOp): string {
   const was = r.was;
+  const nm = (id: string) => nameOf(r, id);
   switch (o.op) {
-    case 'rule': return `rule ${ruleWords(o.rule)}`;
-    case 'unrule': { const old = was?.rules?.find((x) => x.id === o.rid); return `rule removed${old ? `: ${ruleWords(old)}` : ''}`; }
-    case 'group': return `${o.on ? 'joins' : 'leaves'} group ${idName(o.g)}`;
+    case 'rule': { const old = was?.rules?.find((x) => x.id === o.rule.id); return old ? `rule ${ruleWords(old, nm)} → ${ruleWords(o.rule, nm)}` : `rule + ${ruleWords(o.rule, nm)}`; }
+    case 'unrule': { const old = was?.rules?.find((x) => x.id === o.rid); return `rule removed${old ? `: ${ruleWords(old, nm)}` : ''}`; }
+    case 'group': return `${nameOf(r, o.card)} ${o.on ? 'joins' : 'leaves'} group “${r.wasG?.n || (r.op.op === 'sec' && r.op.g === o.g ? r.op.n : '') || idName(o.g)}”`;
+    case 'sec': return `group “${o.n || r.wasG?.n || idName(o.g)}”: ${opText(o)}${r.wasG ? ` (was: ${opText({ ...o, ...r.wasG, op: 'sec' } as MkOp)})` : ''}`;
+    case 'unsec': return `NOT A GROUP: “${r.wasG?.n || idName(o.g)}”`;
+    case 'grule': return `group rule + ${ruleWords(o.rule, nm)}`;
+    case 'gunrule': { const old = r.wasG?.rules?.find((x) => x.id === o.rid); return `group rule removed${old ? `: ${ruleWords(old, nm)}` : ''}`; }
     case 'cost': return `price ${was ? `${priceText(was.c)} → ` : ''}${priceText(o.c)}`;
     case 'name': return `name ${was ? `“${was.n}” → ` : ''}“${o.n}”`;
     case 'takes': return `takes ${o.takes === 0 ? 'any number' : o.takes}`;
@@ -134,16 +143,47 @@ function changeText(r: SrvRow, o: MkOp): string {
 }
 
 interface Ver { no: number; r: SrvRow }
+
+// the group a row is about when it edits a group itself (made, renamed, limit, its rule, removed): its name
+function groupOf(r: SrvRow): string | null {
+  const o = r.op;
+  if (o.op !== 'sec' && o.op !== 'unsec' && o.op !== 'grule' && o.op !== 'gunrule') return null;
+  return (o.op === 'sec' ? o.n : '') || r.wasG?.n || idName(o.g);
+}
+
+// a group block's cards: in it now (wasG.members), and what each version adds or takes out – in words, with the
+// desk's numbers, and the place of its first card for the picture
+function groupMembers(b: { vers: Ver[] }): { text: string; box: Px | null } {
+  const r0 = b.vers[0].r;
+  const now = (r0.wasG?.members ?? []).map((c) => `#${c.no} ${c.n || '(no name)'}`);
+  const lines = [now.length ? `In the group now (${now.length}): ${now.join(', ')}` : 'A new group – no cards in it yet.'];
+  let box: Px | null = null;
+  for (const { no, r } of b.vers) {
+    const ops = [r.op, ...(r.more ?? [])].filter((o): o is Extract<MkOp, { op: 'group' }> => o.op === 'group');
+    const add = ops.filter((o) => o.on).map((o) => nameOf(r, o.card));
+    const out = ops.filter((o) => !o.on).map((o) => nameOf(r, o.card));
+    if (add.length) lines.push(`${no}: puts in ${add.length}: ${add.join(', ')}`);
+    if (out.length) lines.push(`${no}: takes out ${out.length}: ${out.join(', ')}`);
+    for (const o of ops) { const ref = r.refs?.[o.card]; if (!box && ref?.b) box = ref.b; }
+  }
+  if (!box) { const c = r0.wasG?.members?.find((x) => x.b && x.page === r0.op.page); if (c?.b) box = c.b; }
+  return { text: lines.join('\n'), box };
+}
 interface Block { key: string; vers: Ver[] }
 
 function CardBlock({ b, m, text, big, focus, rows, onMore }: {
   b: Block; m: BundleManifest | null; text: string; big: boolean; focus: boolean; rows: SrvRow[]; onMore: () => void;
 }) {
   const first = b.vers[0].r;
-  const before = first.was?.b ?? null;
-  const after = b.vers.map((v) => [v.r.op, ...(v.r.more ?? [])].map(boxOf).find(Boolean)).find(Boolean) ?? null;
+  // a group edit (made, changed, its rule) stands on no card: its heading, else its first card, gives the place
+  const grp = groupOf(first);
+  const members = grp ? groupMembers(b) : null;
+  const before = first.was?.b ?? (grp && first.wasG?.b ? first.wasG.b : null);
+  const after = b.vers.map((v) => [v.r.op, ...(v.r.more ?? [])].map(boxOf).find(Boolean)).find(Boolean) ?? members?.box ?? null;
   const base = before ?? after;
-  const name = first.was?.n || b.vers.map((v) => (v.r.op.op === 'add' ? v.r.op.n : '')).find(Boolean) || (isNewCard(first.op.card) ? 'a new card' : first.op.card || 'group');
+  const whole = !first.op.card && !grp && (first.op.op === 'budget' || first.op.op === 'look' || first.op.op === 'style');
+  const name = whole ? 'The whole game' : grp ? `Group “${grp}”` : first.was?.n || b.vers.map((v) => (v.r.op.op === 'add' ? v.r.op.n : '')).find(Boolean) || (isNewCard(first.op.card) ? 'a new card' : first.op.card || 'group');
+  const rulesNow = !grp && first.was?.rules?.length ? first.was.rules.map((x) => ruleWords(x, (id) => nameOf(first, id))).join('; ') : '';
   const kinds = new Set(b.vers.map((v) => v.r.op.op));
   const fight = b.vers.length > 1 && kinds.size === 1;
   const picW = focus ? 190 : big ? 420 : 260;
@@ -160,16 +200,22 @@ function CardBlock({ b, m, text, big, focus, rows, onMore }: {
         {m && base ? (
           <PageCut m={m} page={first.op.page} b={union(base, after === base ? null : after)} maxW={picW} maxH={picH} pad={24}
             mark={after ?? before} ghost={after && before ? before : null} color={WARN} />
-        ) : <Typography sx={{ fontSize: 12, color: DIM, width: picW, flexShrink: 0 }}>No place on the page (a group or game-wide edit).</Typography>}
-        <Typography component="div" title="The card's text as recognised from the page" sx={{ fontSize: 12.5, lineHeight: 1.35, whiteSpace: 'pre-wrap', minWidth: 0, flex: 1, wordBreak: 'break-word' }}>
-          {text || <Box component="span" sx={{ color: DIM }}>(no recognised text for this card)</Box>}
+        ) : whole ? null : <Typography sx={{ fontSize: 12, color: DIM, width: picW, flexShrink: 0 }}>No place on the page.</Typography>}
+        <Typography component="div" title={grp ? 'The group\'s cards' : 'The card\'s text as recognised from the page'} sx={{ fontSize: 12.5, lineHeight: 1.35, whiteSpace: 'pre-wrap', minWidth: 0, flex: 1, wordBreak: 'break-word' }}>
+          {whole ? 'An edit for every player of the game (no card): its starting points, its frame colour or its cards\' look. Check the starting points against the game\'s introduction (“Page”).'
+            : members ? members.text : text || <Box component="span" sx={{ color: DIM }}>(no recognised text for this card)</Box>}
+          {rulesNow && <Box sx={{ mt: 0.5, color: DIM }}>Rules now: {rulesNow}</Box>}
         </Typography>
       </Box>
       <Box sx={{ mt: 0.5 }}>
         {b.vers.map(({ no, r }) => {
           const ops = [r.op, ...(r.more ?? [])];
           const under = addUnder(r, rows);
-          const what = ops.map((o) => changeText(r, o)).join('; ');
+          // a group's joins and leaves in one action: counted here, named in the block's text
+          const joins = ops.filter((o) => o.op === 'group');
+          const what = (joins.length > 1
+            ? [...ops.filter((o) => o.op !== 'group').map((o) => changeText(r, o)), `${joins.filter((o) => o.op === 'group' && o.on).length ? `puts in ${joins.filter((o) => o.op === 'group' && o.on).length} cards` : ''}${joins.some((o) => o.op === 'group' && !o.on) ? ` takes out ${joins.filter((o) => o.op === 'group' && !o.on).length}` : ''}`.trim()]
+            : ops.map((o) => changeText(r, o))).join('; ');
           const meta = [`by ${r.by || (r.guest ? 'a guest' : 'someone')}`, `+${r.up}/−${r.down}`, r.why ? `“${r.why}”` : '', under ? 'ok takes the new card too' : '', r.risk?.length ? r.risk.join(', ') : ''].filter(Boolean).join(' · ');
           return (
             <Box key={r.id} data-version={no} title={`${what} · ${meta}`} sx={{ display: 'flex', gap: 0.75, alignItems: 'baseline', fontSize: 13, py: 0.15, borderTop: '1px solid rgba(255,255,255,.06)', minWidth: 0 }}>
@@ -391,8 +437,10 @@ export default function MarkupSheet() {
             <Btn small onClick={() => setMore(null)}>Close</Btn>
           </Box>
           {(() => {
-            const b = boxOf(more.op) ?? more.was?.b;
             const pg = m.pages[more.op.page];
+            // a group: its heading or first card; a game-wide edit (a starting budget): the top of the page, the intro
+            const b = boxOf(more.op) ?? more.was?.b ?? more.wasG?.b ?? more.wasG?.members?.find((x) => x.b)?.b ?? Object.values(more.refs ?? {}).find((x) => x.b)?.b
+              ?? (!more.op.card && pg ? [0, 0, pg.w, 1] as Px : null);
             if (!b || !pg) return <Typography sx={{ color: DIM }}>No place on the page.</Typography>;
             const col: Px = [0, Math.max(0, b[1] - 1200), pg.w, Math.min(pg.h, b[3] + 1200)];
             return <Box sx={{ maxHeight: '75vh', overflowY: 'auto' }}><PageCut m={m} page={more.op.page} b={col} maxW={focus ? 580 : 1000} maxH={4000} pad={0} mark={boxOf(more.op) ?? more.was?.b} ghost={boxOf(more.op) && more.was ? more.was.b : null} color={WARN} /></Box>;

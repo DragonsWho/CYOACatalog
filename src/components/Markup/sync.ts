@@ -4,7 +4,7 @@
 
 import { authedFetch, pb } from '../../pocketbase/pocketbase';
 import { bundleBase } from '../StaticViewer/bundle';
-import type { GroupRule, MkCard, MkGroup, MkOp } from './model';
+import type { GroupRule, MkCard, MkGroup, MkOp, Px } from './model';
 
 export type SrvState = 'queued' | 'refused' | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'reverted';
 // what the server says about one of my operations; checked = accepted and looked at by a person
@@ -16,13 +16,15 @@ export interface SrvNote { by: string; guest?: boolean; v: number; text: string;
 // the card / group before an edit as the server keeps them (static_markup_state.go mkCard, the feed's wasG):
 // only these fields – the client's derived ones (hints, edited, a group's cards and colour) are not there
 export type SrvCard = Pick<MkCard, 'id' | 'page' | 'b' | 'n' | 'c' | 'takes' | 'rules' | 'gs' | 'gone' | 'sh' | 'ups'>;
-export type SrvGroup = Pick<MkGroup, 'id' | 'page' | 'b' | 'gone' | 'rules'> & GroupRule;
+// members: the group's cards before the edit, with the agent desk's numbers (#no) – the feed sends them since 2026-12-14
+export type SrvGroup = Pick<MkGroup, 'id' | 'page' | 'b' | 'gone' | 'rules'> & GroupRule & { members?: { id: string; n: string; no: number; page?: number; b?: Px }[] };
 // one action of the feed (TZ §8.3); id = the action's first row: vote / decide / withdraw use it
 export interface SrvRow {
   id: string; game: string; op: MkOp; more?: MkOp[] | null; was: SrvCard | null; wasG?: SrvGroup | null;
   state: SrvState; checked: boolean; mine: boolean; by: string; byId?: string; guest?: boolean;
   up: number; down: number; gup: number; gdown: number; my: number | null; notes?: SrvNote[];
   why: string; at: string; decided?: string; decidedWhy?: string; risk?: string[];
+  refs?: Record<string, { n: string; no: number; page: number; b: Px }>; // the cards the action names, with the agent desk's #numbers
 }
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };

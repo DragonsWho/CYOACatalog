@@ -43,6 +43,8 @@ var markupOpFields = map[string][]string{
 	// the game's look of picked ("pick") or unavailable ("off") cards for every player: numbers, colours and a
 	// few named patterns only – the client builds the CSS itself, nothing of it is passed through
 	"style": {"st", "s"},
+	// the game's starting points in one currency, for every player (card ""): the counter starts there, not at 0
+	"budget": {"n", "unit"},
 }
 var markupCommon = map[string]bool{"id": true, "at": true, "card": true, "page": true, "why": true, "ref": true, "share": true, "batch": true, "op": true}
 var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "most": true, "ref": true}
@@ -234,7 +236,7 @@ func (g *markupGame) opWhat(o markupOp) string {
 		"box": "Frame", "shape": "Shape", "name": "Name", "cost": "Price", "takes": "Times it can be taken", "ups": "Upgrades",
 		"rule": "Rule", "unrule": "Removing a rule", "group": "Group change", "del": "Removing the card",
 		"undel": "Bringing the card back", "add": "New card", "sec": "Group", "unsec": "Removing the group",
-		"ask": "Request", "mech": "Request", "look": "Frame colour", "style": "Card look",
+		"ask": "Request", "mech": "Request", "look": "Frame colour", "style": "Card look", "budget": "Starting budget",
 		"grule": "Group rule", "gunrule": "Removing a group rule",
 	}[o.str("op")]
 	if what == "" {
@@ -249,7 +251,7 @@ func (g *markupGame) opWhat(o markupOp) string {
 			return fmt.Sprintf("%s “%s”", what, n)
 		}
 		return what
-	case "add", "look", "style":
+	case "add", "look", "style", "budget":
 		return what
 	}
 	if c := o.str("card"); c != "" {
@@ -279,7 +281,7 @@ var errNoGroup = errors.New("that group is not on the site – it was removed, o
 // the group it joins). A request (ask / mech) is words, game-wide ops point at nothing.
 func markupRefs(o markupOp) (cards, groups []string) {
 	switch op := o.str("op"); op {
-	case "add", "sec", "look", "style", "ask", "mech":
+	case "add", "sec", "look", "style", "budget", "ask", "mech":
 		return nil, nil
 	case "unsec", "gunrule":
 		return nil, []string{o.str("g")}
@@ -391,7 +393,7 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 	hasCard := func(id string) bool { return g.Cards[id] || newCards[id] }
 	hasGroup := func(id string) bool { return g.Groups[id] || newGroups[id] }
 	switch op {
-	case "sec", "unsec", "look", "style", "grule", "gunrule":
+	case "sec", "unsec", "look", "style", "budget", "grule", "gunrule":
 		if card != "" {
 			return fmt.Errorf("a group or game-wide edit can't point at a card (no card expected)")
 		}
@@ -536,6 +538,17 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 		return g.checkRule(r, "", hasCard, hasGroup)
 	case "ask", "mech":
 		return mkText(o, "text", 1, markupLim.Words, "the text")
+	case "budget":
+		if n, ok := mkNum(o["n"]); !ok || math.Abs(n) > markupLim.Delta {
+			return fmt.Errorf("a starting budget is a number within ±%g", markupLim.Delta)
+		}
+		if u := o["unit"]; u != nil {
+			s, ok := u.(string)
+			if !ok || len([]rune(s)) > markupLim.Unit {
+				return fmt.Errorf("a currency name is up to %d characters", markupLim.Unit)
+			}
+			o["unit"] = strings.TrimSpace(markupClean(s))
+		}
 	case "look":
 		if c, _ := o["col"].(string); !reCol.MatchString(c) {
 			return fmt.Errorf("the colour must be #rrggbb")

@@ -4,6 +4,8 @@ package main
 // The client lays the patch over the auto layer with the same applyOps (Markup/model.ts),
 // so the fold must give the same cards and groups, in the same order, as replaying every op.
 
+import "strings"
+
 // markupOp is one operation as the client sends it (MkOp); kept generic, validated elsewhere.
 type markupOp map[string]any
 
@@ -65,6 +67,8 @@ func foldMarkupOps(ops []markupOp) []markupOp {
 			field["|look"] = i
 		case "style":
 			field["|style|"+o.str("st")] = i
+		case "budget":
+			field["|budget|"+strings.ToLower(o.str("unit"))] = i
 		case "shape":
 			field[card+"|shape"] = i
 		case "group":

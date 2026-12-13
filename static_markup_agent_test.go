@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -311,5 +312,61 @@ func TestMarkupResolveGame(t *testing.T) {
 	}
 	if c := markupCards(env.app, []string{"gm1aaaaaaaaaaaa", "gm1"})["gm1aaaaaaaaaaaa"]; c.Likes != 7 || c.Slug != "weapons-game" {
 		t.Fatalf("cards: %+v", c)
+	}
+}
+
+func TestMarkupAgentNeedsBudgetGroupFeed(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	lines, ops, bad := agentCommands(st, "#2 needs 1..10 Perfection\n#3 needs 5\n#1 rule none\nbudget 100 Points", "")
+	if bad {
+		t.Fatalf("%+v", lines)
+	}
+	if len(lines[0].Ops) != 2 || !strings.Contains(lines[0].After, `requires ≥ 1 Perfection "Requires 1 Perfection"`) || !strings.Contains(lines[0].After, `requires ≤ 10 Perfection "Requires at most 10 Perfection"`) {
+		t.Fatalf("a range = two rules: %+v", lines[0])
+	}
+	if !strings.Contains(lines[1].After, "requires ≥ 5") {
+		t.Fatalf("needs without a unit: %+v", lines[1])
+	}
+	if strings.Contains(lines[2].After, "rules:") || len(lines[2].Ops) != 1 {
+		t.Fatalf("rule none: %+v", lines[2])
+	}
+	if lines[3].After != "budget: 100 Points" {
+		t.Fatalf("budget: %+v", lines[3])
+	}
+	if _, _, err := env.s.create(mkGameKey, mod, mkOps(t, ops...)); err != nil {
+		t.Fatalf("the server takes them: %v", err)
+	}
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	if txt := numberState(st).text(nil, -1); !strings.Contains(txt, "budget: 100 Points\n") {
+		t.Fatalf("state text:\n%s", txt)
+	}
+	// the budget reaches the shared patch, one op per currency (a later one replaces it)
+	env.send(mod, mkOp("budget", "", "n", 120, "unit", "points"))
+	n := 0
+	for _, o := range env.patchOps() {
+		if o["op"] == "budget" {
+			n++
+			if o["n"] != float64(120) {
+				t.Fatalf("the last budget wins: %v", o)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("budget ops in the patch: %d", n)
+	}
+	if _, _, err := env.s.create(mkGameKey, mod, mkOps(t, mkOp("budget", "0:sword", "n", 5, "unit", "x"))); errCode(err) != 400 {
+		t.Fatalf("a budget is game-wide: %v", err)
+	}
+	// a group edit in the feed shows the group with its cards (#numbers)
+	env.send(guest(3), mkOp("group", "0:bow", "g", "0:§weapons pick one", "on", false))
+	rows, _ := env.s.feed(mkGameKey, mkFeedQ{State: "proposed"}, mkActor{})
+	if len(rows) != 1 || rows[0].WasG == nil {
+		t.Fatalf("feed: %+v", rows)
+	}
+	b, _ := json.Marshal(rows[0].WasG["members"])
+	if !strings.Contains(string(b), `"n":"Shield","no":2`) || !strings.Contains(string(b), `"no":3`) {
+		t.Fatalf("group cards: %s", b)
 	}
 }

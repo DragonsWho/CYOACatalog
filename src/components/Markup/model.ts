@@ -105,6 +105,7 @@ export type MkOp = OpBase & (
   | { op: 'ask'; text: string }           // in words, for a moderator or an agent to turn into a rule
   | { op: 'mech'; text: string }          // "the game needs a mechanic the list lacks" – goes to the site's author
   | { op: 'look'; col: string }           // the game's frame colour for everyone (#rrggbb, card '')
+  | { op: 'budget'; n: number; unit: string | null } // the game's starting points in a currency (card ''; 0 = none)
   | { op: 'shape'; sh: [number, number][] } // the card's outline as a polygon in % of its frame; [] = the frame again
   | { op: 'style'; st: 'pick' | 'off'; s: CardStyle } // the game's look of picked / unavailable cards (card '')
 );
@@ -550,6 +551,7 @@ export function opText(o: MkOp): string {
     case 'ask': return `in words: ${o.text}`;
     case 'mech': return `new mechanic asked: ${o.text}`;
     case 'look': return `frame colour ${o.col}`;
+    case 'budget': return o.n ? `starting budget ${o.n}${o.unit ? ` ${o.unit}` : ' points'}` : `no starting budget${o.unit ? ` in ${o.unit}` : ''}`;
     case 'shape': return o.sh.length >= 3 ? `shape: ${o.sh.length} corners` : 'shape: plain frame';
     case 'style': return o.st === 'pick' ? 'look of picked cards' : 'look of cards that do not fit';
     default: return '';

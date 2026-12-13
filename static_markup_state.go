@@ -65,6 +65,7 @@ type markupState struct {
 	Groups map[string]*mkGroup
 	cOrder []string
 	gOrder []string
+	Budget map[string]markupOp // lower-case currency → the last budget op (n, unit): the game's starting points
 }
 
 type mkRawPage struct {
@@ -209,6 +210,12 @@ func (s *markupState) apply(o markupOp) {
 	op, card := o.str("op"), o.str("card")
 	page, _ := mkNum(o["page"])
 	switch op {
+	case "budget":
+		if s.Budget == nil {
+			s.Budget = map[string]markupOp{}
+		}
+		s.Budget[strings.ToLower(o.str("unit"))] = markupOp{"n": o["n"], "unit": o["unit"]}
+		return
 	case "sec":
 		g := s.Groups[o.str("g")]
 		rule := markupOp{}

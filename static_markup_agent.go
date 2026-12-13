@@ -15,7 +15,7 @@ package main
 // A new card: add p<page> x0 y0 x1 y1 [name] [| price]. Several cards at once: #12,#14-#18 <commands>.
 // One currency read several ways: unit p => Points (all pages) or p2 unit p => Points. Lines starting with // are skipped.
 // Card rules: requires #10,#11 | requires all #10,#11 | requires 2 of #10-#14 | requires g3 | excludes … | note <words> |
-// unrule <id>; group g3 (its only group; group none). Groups: group new p0 Name [| max 1 min 0 free 0];
+// needs 5 Points | needs ..10 Points | needs 1..10 Points | unrule <id> | rule none. The game: budget 100 Points. group g3 (its only group; group none). Groups: group new p0 Name [| max 1 min 0 free 0];
 // g3 name …; max 2; min 1; free 1; cards #12,#14-#18; del | undel. game= takes the key, the game's slug or a link.
 
 import (
@@ -170,6 +170,14 @@ func (n *mkNumbered) rulesText(rules []any) string {
 			x += fmt.Sprintf(" g%d", n.grpNo[g])
 		}
 		if v, ok := mkNum(m["n"]); ok {
+			// requires points: a threshold – at least n, or at most n (most)
+			if k == "requires" && len(m) > 0 && m["cards"] == nil && m["g"] == nil {
+				if most, _ := m["most"].(bool); most {
+					x += " ≤"
+				} else {
+					x += " ≥"
+				}
+			}
 			x += " " + mkFmt(v)
 			if u, _ := m["unit"].(string); u != "" {
 				x += " " + u
@@ -212,6 +220,9 @@ func (n *mkNumbered) groupLine(id string) string {
 func (n *mkNumbered) text(open map[string]int, page int) string {
 	var b strings.Builder
 	b.WriteString(n.unitsText())
+	if bt := n.budgetText(); bt != "" {
+		b.WriteString("budget: " + bt + "\n")
+	}
 	for pi, p := range n.st.Pages {
 		if page >= 0 && pi != page {
 			continue
@@ -323,6 +334,71 @@ func (n *mkNumbered) unitsText() string {
 	if len(rare) > 0 {
 		out += fmt.Sprintf("rare units: %d (5 cards or fewer – often a misread; fix the cards, or unit X => Y):\n", len(rare)) +
 			strings.Join(rare, "\n") + "\n"
+	}
+	return out
+}
+
+// groupBefore: a group as the feed shows it before an edit ("wasG", shaped as MkGroup), with its cards now – their
+// ids, names and the numbers the agent desk gives them (#N) – so a group edit can be judged without the page
+func (st *markupState) groupBefore(gid string) markupOp {
+	x := st.Groups[gid]
+	if x == nil {
+		return nil
+	}
+	g := markupOp{"id": x.ID, "page": x.Page, "b": x.B, "gone": x.Gone, "rules": append([]any{}, x.Rules...)}
+	for k, v := range x.Rule {
+		g[k] = v
+	}
+	cards := []any{}
+	for i, id := range st.cOrder {
+		c := st.card(id)
+		if c.Gone || !contains(c.Gs, gid) {
+			continue
+		}
+		cards = append(cards, map[string]any{"id": id, "n": c.N, "no": i + 1, "page": c.Page, "b": c.B})
+	}
+	g["members"] = cards // not "cards": a group's cards on the client are ids
+	return g
+}
+
+// budgetText: the game's starting points ("100 Points · 3 Perks"), as the budget ops set them
+func (n *mkNumbered) budgetText() string {
+	var out []string
+	for _, o := range n.st.Budget {
+		v, _ := mkNum(o["n"])
+		u, _ := o["unit"].(string)
+		out = append(out, strings.TrimSpace(mkFmt(v)+" "+u))
+	}
+	sort.Strings(out)
+	return strings.Join(out, " · ")
+}
+
+// refsOf: the cards the ops name – the card each edits, the cards its rule points at – with their number (#N)
+func (st *markupState) refsOf(ops []markupOp) map[string]mkRef {
+	ids := map[string]bool{}
+	for _, o := range ops {
+		if c := o.str("card"); c != "" {
+			ids[c] = true
+		}
+		if r := asMap(o["rule"]); r != nil {
+			if cs, _ := r["cards"].([]any); cs != nil {
+				for _, c := range cs {
+					if s, _ := c.(string); s != "" {
+						ids[s] = true
+					}
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	out := map[string]mkRef{}
+	for i, id := range st.cOrder {
+		if ids[id] {
+			c := st.Cards[id]
+			out[id] = mkRef{N: c.N, No: i + 1, Page: c.Page, B: c.B}
+		}
 	}
 	return out
 }
@@ -651,6 +727,9 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	if u := reAgUnit.FindStringSubmatch(line); u != nil {
 		return n.unitLine(l, u, op)
 	}
+	if len(f) > 0 && strings.EqualFold(f[0], "budget") {
+		return n.budgetLine(l, strings.TrimSpace(line[len(f[0]):]), op)
+	}
 	if len(f) > 0 && (strings.EqualFold(f[0], "group") || reAgGrpNo.MatchString(strings.ToLower(f[0]))) {
 		return n.groupLineOps(l, line, op)
 	}
@@ -813,6 +892,33 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 				return nil, err
 			}
 			o = op("rule", id, c.Page, "rule", r)
+		case "needs":
+			rs, err := needsRules(arg, firstUnit(c.C))
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range rs {
+				x := op("rule", id, c.Page, "rule", r)
+				st.apply(x)
+				ops = append(ops, x)
+			}
+			continue
+		case "rule":
+			if strings.ToLower(arg) != "none" {
+				return nil, fmt.Errorf("rule none removes all the card's rules (one rule: unrule <id>)")
+			}
+			if len(c.Rules) == 0 {
+				return nil, fmt.Errorf("%s has no rules", n.cardLabel(id))
+			}
+			for _, r := range append([]any{}, c.Rules...) {
+				if m, _ := r.(map[string]any); m != nil {
+					rid, _ := m["id"].(string)
+					x := op("unrule", id, c.Page, "rid", rid)
+					st.apply(x)
+					ops = append(ops, x)
+				}
+			}
+			continue
 		case "unrule":
 			if arg == "" {
 				return nil, fmt.Errorf("unrule <rule id> (the ids are in the card's line: rules: a0 …)")
@@ -844,7 +950,7 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 			}
 			o = op("ups", id, c.Page, "ups", ups)
 		default:
-			return nil, fmt.Errorf("unknown command %q: price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / note / unrule / ups", verb)
+			return nil, fmt.Errorf("unknown command %q: price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / needs / note / unrule / rule none / ups", verb)
 		}
 		st.apply(o)
 		ops = append(ops, o)
@@ -981,6 +1087,78 @@ func (n *mkNumbered) ruleOf(card, kind, arg string) (map[string]any, error) {
 		r["t"] = string(t[:markupLim.RuleText-1]) + "…"
 	}
 	return r, nil
+}
+
+var reAgNeeds = regexp.MustCompile(`^(\d+(?:\.\d+)?)?\s*(\.\.|–|-)?\s*(\d+(?:\.\d+)?)?\s*(.*)$`)
+
+// needsRules: "5 Perfection" (at least 5), "..10 Perfection" (at most 10), "1..10 Perfection" / "0..0 Perfection" (a
+// range: two rules, at least and at most) – a "requires points" rule as the rule sheet makes it. No unit: the card's.
+func needsRules(arg string, unit any) ([]map[string]any, error) {
+	m := reAgNeeds.FindStringSubmatch(strings.TrimSpace(arg))
+	if m == nil || (m[1] == "" && m[3] == "") {
+		return nil, fmt.Errorf("needs 5 Points | needs ..10 Points (at most) | needs 1..10 Points (a range)")
+	}
+	u := unit
+	if t := strings.TrimSpace(m[4]); t != "" {
+		u = t
+	}
+	us, _ := u.(string)
+	words := us
+	if words == "" {
+		words = "points"
+	}
+	mk := func(v string, most bool) map[string]any {
+		f, _ := strconv.ParseFloat(v, 64)
+		r := map[string]any{"id": fmt.Sprintf("ag%x", markupSeq()), "k": "requires", "n": f, "unit": u}
+		if most {
+			r["most"] = true
+			r["t"] = fmt.Sprintf("Requires at most %s %s", v, words)
+		} else {
+			r["t"] = fmt.Sprintf("Requires %s %s", v, words)
+		}
+		return r
+	}
+	switch {
+	case m[2] == "" && m[1] != "" && m[3] == "": // "5 Points"
+		return []map[string]any{mk(m[1], false)}, nil
+	case m[2] != "" && m[1] == "": // "..10 Points"
+		return []map[string]any{mk(m[3], true)}, nil
+	case m[2] != "" && m[1] != "" && m[3] != "":
+		lo, _ := strconv.ParseFloat(m[1], 64)
+		hi, _ := strconv.ParseFloat(m[3], 64)
+		if hi < lo {
+			return nil, fmt.Errorf("a range goes up: %s..%s", m[1], m[3])
+		}
+		return []map[string]any{mk(m[1], false), mk(m[3], true)}, nil
+	case m[2] != "" && m[1] != "" && m[3] == "": // "5.. Points" = at least 5
+		return []map[string]any{mk(m[1], false)}, nil
+	}
+	return nil, fmt.Errorf("needs 5 Points | needs ..10 Points | needs 1..10 Points")
+}
+
+var reAgBudget = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*(.*)$`)
+
+// budgetLine: "budget 100 Points" – the game's starting points in that currency for every player (0 = none again)
+func (n *mkNumbered) budgetLine(l *agLine, arg string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	m := reAgBudget.FindStringSubmatch(arg)
+	if m == nil {
+		return nil, fmt.Errorf("budget 100 Points (the game's starting points in that currency; 0 = no budget)")
+	}
+	v, _ := strconv.ParseFloat(m[1], 64)
+	var unit any
+	if u := strings.TrimSpace(m[2]); u != "" {
+		unit = u
+	} else if us := n.units(); len(us) > 0 && us[0].U != "(none)" {
+		unit = us[0].U // the game's main currency
+	}
+	o := op("budget", "", 0, "n", v, "unit", unit)
+	if o["why"] == "Fix" {
+		o["why"] = "Starting budget"
+	}
+	l.Card, l.Before = "the game", "budget: "+n.budgetText()
+	n.st.apply(o)
+	l.After = "budget: " + n.budgetText()
+	return []markupOp{o}, nil
 }
 
 var reAgNewGroup = regexp.MustCompile(`(?i)^group\s+new\s+p(\d+)\s+(.+)$`)

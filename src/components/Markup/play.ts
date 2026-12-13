@@ -56,6 +56,14 @@ export function cursOf(st: State | null): Map<string, number> {
   return out;
 }
 
+// the game's starting points in a new currency (markup op budget): by the price's unit, its full name, or – a price
+// with no unit – the game's only budget; none = 0
+function startOf(unit: string | null, name: string): number {
+  const b = mkState().budget;
+  const hit = b[(unit ?? '').toLowerCase()] ?? b[name.toLowerCase()] ?? (!unit && Object.keys(b).length === 1 ? Object.values(b)[0] : undefined);
+  return hit?.n ?? 0;
+}
+
 // a price as the game writes it → the build's currencies; a unit the build lacks becomes a currency (start 0) –
 // or, with make off, there is no answer (null)
 function costsFor(run: string, price: Price[], make = true): Cost[] | null {
@@ -69,7 +77,7 @@ function costsFor(run: string, price: Price[], make = true): Cost[] | null {
       if (!make) return null;
       const name = unit ? nameForUnit(unit) : 'Points';
       const short = unit && unit.length <= 3 ? unit.toLowerCase() : autoShort(name, curs);
-      ids = [curs.find((c) => c.name.toLowerCase() === name.toLowerCase())?.id ?? addCurrency(run, st, name, short, 0)];
+      ids = [curs.find((c) => c.name.toLowerCase() === name.toLowerCase())?.id ?? addCurrency(run, st, name, short, startOf(unit, name))];
     }
     const same = out.find((c) => c.cur === ids[0]);
     if (same) same.delta += delta; else out.push({ cur: ids[0], delta });

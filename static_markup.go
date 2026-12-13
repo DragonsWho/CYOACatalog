@@ -444,6 +444,8 @@ func mkFieldKey(o markupOp) (fine, coarse string) {
 		return "§look", ""
 	case "style":
 		return "§style|" + o.str("st"), ""
+	case "budget":
+		return "§budget|" + strings.ToLower(o.str("unit")), ""
 	case "shape":
 		return c + "|shape", c + ":box"
 	case "add":
@@ -1537,6 +1539,16 @@ type mkRow struct {
 	Decided  string     `json:"decided,omitempty"`
 	DecidedW string     `json:"decidedWhy,omitempty"`
 	Risk     []string   `json:"risk,omitempty"`
+	// the cards the action names (its cards, the cards its rules point at) as they were: name, the agent desk's
+	// number, page and frame – a group of 36 cards or a rule's target can be judged without the page
+	Refs map[string]mkRef `json:"refs,omitempty"`
+}
+
+type mkRef struct {
+	N    string `json:"n"`
+	No   int    `json:"no"`
+	Page int    `json:"page"`
+	B    []any  `json:"b"`
 }
 
 func (s *markupSvc) username(cache map[string]string, uid string) string {
@@ -1725,17 +1737,19 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 			}
 			switch p.head.str("op") {
 			case "sec", "unsec", "grule", "gunrule":
-				if x := st.Groups[p.head.str("g")]; x != nil {
-					g := markupOp{"id": x.ID, "page": x.Page, "b": x.B, "gone": x.Gone, "rules": append([]any{}, x.Rules...)}
-					for k, v := range x.Rule {
-						g[k] = v
-					}
+				if g := st.groupBefore(p.head.str("g")); g != nil {
 					out[p.row].WasG = g
 				}
-			case "add", "look", "style":
+			case "add", "look", "style", "budget":
+			case "group": // a card joins / leaves a group: the card, and the group with its cards
+				out[p.row].Was = st.card(p.head.str("card"))
+				if g := st.groupBefore(p.head.str("g")); g != nil {
+					out[p.row].WasG = g
+				}
 			default:
 				out[p.row].Was = st.card(p.head.str("card"))
 			}
+			out[p.row].Refs = st.refsOf(append([]markupOp{out[p.row].Op}, out[p.row].More...))
 		}
 	}
 	next := ""

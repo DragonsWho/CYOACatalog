@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useContext } from 'react';
+import { Suspense, lazy, useState, useEffect, useCallback, useContext } from 'react';
 import { Box, Typography, CircularProgress, Tooltip, IconButton, Menu, MenuItem, ListItemText, Snackbar, Button } from '@mui/material';
 import LikeHeart from './LikeHeart';
 import { useTheme } from '@mui/material/styles';
@@ -21,6 +21,11 @@ import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { BUMP_COOLDOWN_MS } from './bumpCooldown';
 import BumpVoteWidget from './BumpVoteWidget';
+import { useLibrary } from '../Library/LibraryStore';
+
+// Favorites: the private bookmark next to the heart and the "My shelf" row (tier, folders, note) – lazy chunks.
+const WantButton = lazy(() => import('../Library/GameShelf').then((m) => ({ default: m.WantButton })));
+const ShelfRow = lazy(() => import('../Library/GameShelf'));
 
 const LOGIN_TOOLTIP = 'Log in to like';
 
@@ -116,6 +121,7 @@ export default function GameAdditionalInfo({
 }: GameAdditionalInfoProps) {
   const theme = useTheme();
   const navigate = useNavigate();
+  const library = useLibrary();
   const [isUpvoted, setIsUpvoted] = useState(false);
   // The pop plays only on the user's own click, not when a saved like loads.
   const [likeClicked, setLikeClicked] = useState(false);
@@ -187,6 +193,8 @@ export default function GameAdditionalInfo({
       if (resJSON.count !== undefined) setLocalUpvoteCount(resJSON.count);
       if (onUpvoteChange) onUpvoteChange();
       // the heart is a like that also keeps the game in Favorites – say where it went
+      // the date goes to the private shelf ("Date added" order); the vote itself is the endpoint above
+      library?.setLiked(gameId, newIsUpvoted);
       if (newIsUpvoted) setSnack({ open: true, msg: 'Added to your Favorites', undo: null, go: () => navigate('/?liked=1') });
 
     } catch(error) {
@@ -198,7 +206,7 @@ export default function GameAdditionalInfo({
       setShowLoader(false);
       setIsLoading(false);
     }
-  }, [gameId, isUpvoted, localUpvoteCount, onUpvoteChange, userID, isLoading, navigate]);
+  }, [gameId, isUpvoted, localUpvoteCount, onUpvoteChange, userID, isLoading, navigate, library]);
 
   // Hide/show in the personal blocklist via relation modifiers `+`/`-` (no full-array races);
   // authRefresh then recomputes blockedGameIds in App via authStore.onChange.
@@ -278,6 +286,7 @@ export default function GameAdditionalInfo({
             <Typography variant="body2" sx={{ color: 'white', fontWeight: 'bold', minWidth: 10, textAlign: 'left' }}>
                 {localUpvoteCount}
             </Typography>
+            <Suspense fallback={null}><WantButton id={gameId} /></Suspense>
         </Box>
 
         <BumpVoteWidget gameId={gameId} />
@@ -517,6 +526,8 @@ export default function GameAdditionalInfo({
         </Menu>
 
       </Box>
+
+      <Suspense fallback={null}><ShelfRow id={gameId} /></Suspense>
 
       <RelatedGamesList relationships={relatedGames} currentGameId={gameId} />
 

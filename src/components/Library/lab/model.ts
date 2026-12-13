@@ -55,8 +55,10 @@ export function saveState(key: string, st: LibState) {
   try { localStorage.setItem(key, JSON.stringify(st)); } catch { /* storage off */ }
 }
 
+// 15 chars of [a-z0-9]: valid as a PocketBase record id, so a folder keeps its id on the server.
 export function newId(): string {
-  return Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(15)), (b) => abc[b % 36]).join('');
 }
 
 // FNV-1a: stable pseudo-random per game id for the demo seed.

@@ -33,6 +33,8 @@ interface GameCardProps {
   hideBuildBadge?: boolean;
   // Favorites lab: the viewer's marks in the byline row, before the counters.
   bylineExtra?: React.ReactNode;
+  // The same as a component (stable identity, so the memo below keeps holding): the viewer's marks on catalog cards.
+  BylineExtra?: React.ComponentType<{ game: Game }>;
   relevanceScore?: number;
   // First row (real LCP candidate): load the cover immediately + fetchpriority=high.
   priority?: boolean;
@@ -49,7 +51,7 @@ interface GameCardProps {
   preview?: boolean;
 }
 
-function GameCard({ game, variant = 'standard', compactTitle, compactByline, hideBuildBadge, bylineExtra, relevanceScore, priority = false, eager = false, releaseLabel, releaseTip, imageSrc, preview = false }: GameCardProps) {
+function GameCard({ game, variant = 'standard', compactTitle, compactByline, hideBuildBadge, bylineExtra, BylineExtra, relevanceScore, priority = false, eager = false, releaseLabel, releaseTip, imageSrc, preview = false }: GameCardProps) {
   const theme = useTheme();
   const cardRef = useRef<HTMLDivElement>(null);
   // Global tagId → categoryName map (replaces the per-game tags.tag_categories_via_tags expand
@@ -536,6 +538,7 @@ function GameCard({ game, variant = 'standard', compactTitle, compactByline, hid
 
                <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                  {bylineExtra}
+                 {BylineExtra && <BylineExtra game={game} />}
                  <CommentIcon sx={{ color: theme.palette.secondary.main, fontSize: metaIcon, mr: compactByline ? 0.25 : 0.5 }} />
                  <Typography variant="body2" sx={{ fontSize: metaFont, color: 'white', fontWeight: 'bold', textShadow: '1px 1px 2px rgba(3,3,3,1)', mr: compactByline ? 0.75 : 1 }} >
                    {gameCommentCount}
@@ -560,6 +563,7 @@ export default React.memo(GameCard, (prevProps, nextProps) => {
            prevProps.compactByline === nextProps.compactByline &&
            prevProps.hideBuildBadge === nextProps.hideBuildBadge &&
            prevProps.bylineExtra === nextProps.bylineExtra &&
+           prevProps.BylineExtra === nextProps.BylineExtra &&
            // title/description may change under the same id (catalog localization).
            prevProps.game.title === nextProps.game.title &&
            prevProps.game.description === nextProps.game.description &&

@@ -288,9 +288,9 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
         </ToggleButton>
       </ToggleButtonGroup>
 
-      {user && personalFilters && divider}
+      {personalFilters && divider}
       </>}
-      {user && (personalFilters ?? (
+      {(user || personalFilters) && (personalFilters ?? (
         <Tooltip title={likedTip ?? 'Only what I liked'}>
           {/*
             A standalone ToggleButton outside a group depends on MUI onChange subtleties — use

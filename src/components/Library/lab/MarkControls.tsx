@@ -20,11 +20,12 @@ interface Props {
   want: boolean;
   built: boolean;
   all: boolean;
+  liked?: boolean;   // false for guests: a like needs an account
   compact: boolean;
   onChange: (key: Mark | 'all') => void;
 }
 
-export function MarkControls({ filters, want, built, all, compact, onChange }: Props) {
+export function MarkControls({ filters, want, built, all, liked = true, compact, onChange }: Props) {
   const theme = useTheme();
   const sx = barButtonSx(theme, compact);
   const colors = { liked: PINK, want: WANT, built: theme.palette.success.light };
@@ -36,7 +37,7 @@ export function MarkControls({ filters, want, built, all, compact, onChange }: P
         </ToggleButton>
       </Tooltip>
       {marks.map((key) => {
-        if ((key === 'want' && !want) || (key === 'built' && !built)) return null;
+        if ((key === 'want' && !want) || (key === 'built' && !built) || (key === 'liked' && !liked)) return null;
         const Icon = icons[key];
         const state = filters[key];
         const excluded = state === '-1';

@@ -91,6 +91,7 @@ import { BUILD_POSTED_EVENT } from './utils/cheat';
 import { analytics } from './utils/analytics';
 import { fetchMyModPerms } from './utils/modPerms';
 import type { FilterMode } from './types';
+import { LibraryProvider } from './components/Library/LibraryStore';
 
 const sameIds = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((id, i) => id === b[i]);
@@ -531,6 +532,7 @@ export default function App() {
     >
       <TagCategoryContext.Provider value={tagCategoryMap}>
       <MyBuiltGamesContext.Provider value={myBuiltGameIds}>
+      <LibraryProvider>
       <GlobalStyles styles={{ html: { overflowY: 'scroll' } }} />
       {/*
         Backend load-shedding 503 → one plain notice instead of a hung spinner
@@ -884,6 +886,7 @@ export default function App() {
           </DialogActions>
         </Dialog>
       </Box>
+      </LibraryProvider>
       </MyBuiltGamesContext.Provider>
       </TagCategoryContext.Provider>
     </AuthContext.Provider>

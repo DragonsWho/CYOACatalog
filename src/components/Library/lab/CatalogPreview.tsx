@@ -21,7 +21,7 @@ const badge = {
 } as const;
 
 // inline (marksBottom): smaller, in the byline row next to the counters instead of over the title.
-function Overlay({ g, inline = false }: { g: Game; inline?: boolean }) {
+export function Overlay({ g, inline = false }: { g: Game; inline?: boolean }) {
   const S = useLibStore();
   const A = useLibActions();
   const { on } = useLib();

@@ -57,11 +57,13 @@ import { getUsedTagIds } from '../../utils/tagUsage';
 import { inlineRatingTagIds, loadTagDictionary, peekTagDictionary, tagMapOf } from '../../utils/tagDictionary';
 import { SEARCH_HOME_EVENT, requestSearchOpen } from '../../utils/searchTagBus';
 import FeedModeControls from './FeedModeControls';
-import { FavoritesMarks, isFavoritesMode } from '../Library/favoritesBar';
+import { FavoritesMarks, MarksSlot, isFavoritesMode } from '../Library/favoritesBar';
 import { FavBridge, type MarkHandler } from '../Library/lab/bridge';
 
 // The Favorites shelf is a lazy chunk: the home page loads it only when Favorites is opened.
 const Favorites = lazy(() => import('../Library/Favorites'));
+// Folders & notes over the plain catalog (also lazy).
+const NotesFloat = lazy(() => import('../Library/NotesFloat'));
 import { pickFeedSeed } from '../../prepaint/feedSeed';
 import AnnouncementBanner from '../Announcements/AnnouncementBanner';
 import { RELEASE_SORT, readPeriod, readSeed, readYear, yearRange } from './feedParams';
@@ -210,8 +212,9 @@ export default function HomePage({
   const period = readPeriod(searchParams);
   const format = (searchParams.get('format') as FormatKey) || 'all';
   const liked = searchParams.get('liked') === '1';
-  // Favorites 2.0: a signed-in viewer's ♥ / ☑ / All saved turn the page into their shelf (no feed requests then).
-  const favMode = !!userId && isFavoritesMode(searchParams);
+  // Favorites 2.0: ♥ / 🔖 / ☑ / All saved turn the page into the viewer's shelf (no feed requests then). Guests have a
+  // shelf too (bookmarks, folders, notes in this browser) – but no likes, so ?liked=1 keeps asking them to sign in.
+  const favMode = isFavoritesMode(searchParams) && (!!userId || !liked);
   const favBridge = useRef<MarkHandler | null>(null);
   // Seed mode is driven by content: text in the "by meaning" field = semantic mode. No separate
   // toggle.
@@ -1129,7 +1132,7 @@ export default function HomePage({
           </Box>
 
           <FeedModeControls randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)}
-            likedTip="Favorites" allTime={favMode} personalFilters={userId ? <FavoritesMarks compact={false} /> : undefined} />
+            likedTip="Favorites" allTime={favMode} personalFilters={<FavoritesMarks compact={false} guest={!userId} />} />
 
         </Box>
       </Collapse>
@@ -1165,7 +1168,7 @@ export default function HomePage({
           </ButtonBase>
 
           <FeedModeControls variant="panel" randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)}
-            likedTip="Favorites" allTime={favMode} personalFilters={userId ? <FavoritesMarks compact /> : undefined} />
+            likedTip="Favorites" allTime={favMode} personalFilters={<FavoritesMarks compact guest={!userId} />} />
         </Box>
       )}
 
@@ -1173,6 +1176,10 @@ export default function HomePage({
         <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress size={28} /></Box>}>
           <Favorites />
         </Suspense>
+      )}
+
+      {!favMode && cardsLive && (
+        <Suspense fallback={null}><NotesFloat pool={feedGames} /></Suspense>
       )}
 
       {!favMode && <>
@@ -1189,7 +1196,7 @@ export default function HomePage({
       )}
 
       {cardsLive || !prepaintGrid
-        ? <GameGrid games={feedGames} scores={scores.size ? scores : undefined} lastElementRef={lastItemRef} releaseLabels={releaseLabels} />
+        ? <GameGrid games={feedGames} scores={scores.size ? scores : undefined} lastElementRef={lastItemRef} releaseLabels={releaseLabels} Extra={MarksSlot} />
         : <div aria-hidden="true" dangerouslySetInnerHTML={{ __html: prepaintGrid }} />}
 
       {loading && (

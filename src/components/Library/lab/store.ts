@@ -26,7 +26,7 @@ export interface LibStore {
   // false on the live site: hides the lab's own hints
   lab: boolean;
   // the live site: changes that must reach the server at once (a like is a public vote)
-  remote?: { toggleLike: (id: string) => Promise<void> };
+  remote?: { toggleLike: (id: string, on: boolean) => Promise<void> };
 }
 
 export const LibStoreContext = createContext<LibStore | null>(null);
@@ -120,10 +120,10 @@ export function actions(S: LibStore, { choices, flags }: LabState) {
       }
       // live site: the vote goes to the server; Undo votes again (a local restore would leave the server behind)
       S.set(flip);
-      S.remote.toggleLike(id).then(() => {
+      S.remote.toggleLike(id, !liked).then(() => {
         if (liked) S.notify('Like removed', flags.has('undoChanges') ? { label: 'Undo', run: () => {
           S.set((s) => patch(s, id, (e) => ({ ...e, liked: was })));
-          S.remote?.toggleLike(id).catch(() => S.notify('Could not update the like. Try again.'));
+          S.remote?.toggleLike(id, liked).catch(() => S.notify('Could not update the like. Try again.'));
         } } : undefined);
       }, () => {
         S.set((s) => patch(s, id, (e) => ({ ...e, liked: was })));

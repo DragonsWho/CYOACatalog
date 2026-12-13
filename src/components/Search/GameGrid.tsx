@@ -10,9 +10,11 @@ interface GameGridProps {
   lastElementRef?: (node: HTMLElement | null) => void;
   // "By release date" order: year chip per card (id → [label, tooltip]).
   releaseLabels?: Map<string, [string, string]>;
+  // the viewer's Favorites marks in each card's byline (home page)
+  Extra?: React.ComponentType<{ game: Game }>;
 }
 
-const GameGrid: React.FC<GameGridProps> = ({ games, scores, lastElementRef, releaseLabels }) => {
+const GameGrid: React.FC<GameGridProps> = ({ games, scores, lastElementRef, releaseLabels, Extra }) => {
   // Swap title/description for the user's language (if game_variants{pref} exists).
   const localizedGames = useLocalizedGames(games);
   // Dedupe by id, not index in the key: pagination could return a game twice (sort shift between
@@ -59,6 +61,7 @@ const GameGrid: React.FC<GameGridProps> = ({ games, scores, lastElementRef, rele
               eager={index < eagerCount}
               releaseLabel={releaseLabels?.get(game.id)?.[0]}
               releaseTip={releaseLabels?.get(game.id)?.[1]}
+              BylineExtra={Extra}
             />
           </Grid2>
         );

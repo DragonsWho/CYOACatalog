@@ -16,7 +16,7 @@ import { BAD, Btn, DIM, Fld, OK, WARN } from '../Markup/ui';
 interface StCard { no: number; id: string; page: number; b: Px; n: string; price: string; gs: string[]; rules: number; gone: boolean; open: number; line: string }
 interface StGroup { no: string; id: string; page: number; b: Px | null; n: string; gone: boolean; line: string }
 interface GameState { game: string; pages: [number, number][]; cards: StCard[]; groups: StGroup[]; text: string }
-interface CmdLine { line: number; text: string; card?: string; before?: string; after?: string; error?: string }
+interface CmdLine { line: number; text: string; card?: string; before?: string; after?: string; warn?: string; error?: string }
 interface CmdReply { error?: string; dry?: boolean; lines?: CmdLine[]; items?: { state: string }[] }
 
 const PAGE_W = 760;
@@ -24,6 +24,7 @@ const GROUP = '#64b5f6';
 
 const HELP = `One line = one action. Start with the card: #12, @id or "Name".
 #12 price 3 CP          a spend; +2 CP = a gain; price 3 CP, 1 Drawback; price free
+                        (turning a gain into a spend or back is done, with a "check" note)
 #12 name Fireball       #12 takes 2 (0 = any number of times)
 #12 top -20             the top edge 20 px up (y grows down); also bottom / left / right
 #12 top up 20           the same; down / left / right; top =250 puts the edge at 250
@@ -235,8 +236,10 @@ export default function MarkupBench() {
                 <Box key={l.line} sx={{ fontSize: 12.5, fontFamily: 'monospace', py: 0.4, borderTop: '1px solid rgba(255,255,255,.08)' }}>
                   <Box sx={{ color: DIM }}>line {l.line}: {l.text}</Box>
                   {l.error ? <Box sx={{ color: BAD }}>{l.error}</Box> : <>
+                    {l.card && !l.before && <Box>cards: {l.card}</Box>}
                     {l.before && <Box>was: {l.before}</Box>}
                     {l.after && <Box sx={{ color: OK }}>now: {l.after}</Box>}
+                    {l.warn && <Box sx={{ color: WARN, whiteSpace: 'pre-wrap' }}>check: {l.warn}</Box>}
                   </>}
                 </Box>
               ))}

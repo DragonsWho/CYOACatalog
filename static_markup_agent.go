@@ -4,7 +4,7 @@ package main
 // lines instead of clicks. Every line becomes the same ops the player's editor sends and goes through create():
 // the same checks, limits, trust and log. Nothing here touches the viewer or the bake.
 //
-//	GET  /api/custom/markup/agent/state?game=   the game as it is out now: cards #1…, groups g1…, one text line each
+//	GET  /api/custom/markup/agent/state?game=[&page=p3]   the game as it is out now: cards #1…, groups g1…, one text line each
 //	POST /api/custom/markup/agent/cmd           {game, text, why?, dry?, hold?} → ops per line (dry: shown, not saved)
 //
 // A line: <card> <command>[; <command>…] [-- reason]. Card: #12 (number from state), @<id>, or "Name".
@@ -151,13 +151,15 @@ func (n *mkNumbered) groupLine(id string) string {
 	return s
 }
 
-// text: the whole game, page by page: its groups, then its cards (open = proposals waiting on the card)
-func (n *mkNumbered) text(open map[string]int) string {
+// text: the game page by page (page < 0: every page): its groups, then its cards (open = proposals waiting on the
+// card). The currencies head it, always over the whole game: a rare one is often a misread to fix.
+func (n *mkNumbered) text(open map[string]int, page int) string {
 	var b strings.Builder
-	if u := n.units(); u != "" {
-		b.WriteString("units: " + u + "\n")
-	}
+	b.WriteString(n.unitsText())
 	for pi, p := range n.st.Pages {
+		if page >= 0 && pi != page {
+			continue
+		}
 		fmt.Fprintf(&b, "== page p%d %s×%s ==\n", pi, mkFmt(p[0]), mkFmt(p[1]))
 		for _, id := range n.st.gOrder {
 			if n.st.Groups[id].Page == pi {
@@ -177,11 +179,22 @@ func (n *mkNumbered) text(open map[string]int) string {
 	return b.String()
 }
 
-// units: the currencies the game's prices use and how many cards use each, so one currency read several ways
-// ("p", "pts", "Points") shows at once; a rare one lists its cards
-func (n *mkNumbered) units() string {
-	cnt, cards := map[string]int{}, map[string][]string{}
-	var order []string
+type mkUnit struct {
+	U     string   `json:"u"`
+	N     int      `json:"n"`
+	Cards []string `json:"cards"`
+	Rare  bool     `json:"rare,omitempty"`
+	Like  string   `json:"like,omitempty"` // a common unit this one may be a spelling of
+}
+
+const mkRareUnit = 5
+
+// units: the currencies the game's prices use and the cards that use each, most used first. The top one and any
+// on more than five cards are the game's own; the rest are rare – often the auto layer's misread of a word near
+// the price – and each names its cards, so the agent fixes them (and sees "power" next to "Power" at once).
+func (n *mkNumbered) units() []mkUnit {
+	idx := map[string]int{}
+	var out []mkUnit
 	for _, id := range n.st.cOrder {
 		c := n.st.Cards[id]
 		if c.Gone {
@@ -202,23 +215,60 @@ func (n *mkNumbered) units() string {
 				continue
 			}
 			seen[u] = true
-			if cnt[u] == 0 {
-				order = append(order, u)
+			i, ok := idx[u]
+			if !ok {
+				i = len(out)
+				idx[u] = i
+				out = append(out, mkUnit{U: u})
 			}
-			cnt[u]++
-			cards[u] = append(cards[u], fmt.Sprintf("#%d", n.cardNo[id]))
+			out[i].N++
+			out[i].Cards = append(out[i].Cards, fmt.Sprintf("#%d", n.cardNo[id]))
 		}
 	}
-	sort.SliceStable(order, func(i, j int) bool { return cnt[order[i]] > cnt[order[j]] })
-	var out []string
-	for _, u := range order {
-		s := fmt.Sprintf("%s ×%d", u, cnt[u])
-		if cnt[u] <= 5 {
-			s += " (" + strings.Join(cards[u], " ") + ")"
+	sort.SliceStable(out, func(i, j int) bool { return out[i].N > out[j].N })
+	key := func(u string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u)), "s") }
+	for i := range out {
+		out[i].Rare = i > 0 && out[i].N <= mkRareUnit
+		if !out[i].Rare {
+			continue
 		}
-		out = append(out, s)
+		for _, c := range out[:i] {
+			if !c.Rare && key(c.U) == key(out[i].U) {
+				out[i].Like = c.U
+				break
+			}
+		}
 	}
-	return strings.Join(out, " · ")
+	return out
+}
+
+func (n *mkNumbered) unitsText() string {
+	us := n.units()
+	if len(us) == 0 {
+		return ""
+	}
+	var common, rare []string
+	for _, u := range us {
+		if u.Rare {
+			s := fmt.Sprintf("  %s ×%d: %s", u.U, u.N, strings.Join(u.Cards, " "))
+			if u.Like != "" {
+				s += fmt.Sprintf("  – same as %s?", u.Like)
+			}
+			rare = append(rare, s)
+			continue
+		}
+		s := fmt.Sprintf("%s ×%d", u.U, u.N)
+		if u.N <= mkRareUnit {
+			s += " (" + strings.Join(u.Cards, " ") + ")"
+		}
+		common = append(common, s)
+	}
+	out := "units: " + strings.Join(common, " · ") + "\n"
+	if len(rare) > 0 {
+		out += fmt.Sprintf("rare units: %d (5 cards or fewer – often a misread; fix the cards, or unit X => Y):\n", len(rare)) +
+			strings.Join(rare, "\n") + "\n"
+	}
+	return out
 }
 
 // openByCard: proposals waiting, counted by action, per card
@@ -373,6 +423,40 @@ func parsePrice(s string, unit any) ([]any, error) {
 	return out, nil
 }
 
+// signFlip: a price whose part turned from a gain to a spend or back (matched by currency, or the only part to the
+// only part) – said once, on that line only, since "price 20" is a spend and the card may have read "+20"
+func signFlip(old, nw any) string {
+	oa, _ := old.([]any)
+	na, _ := nw.([]any)
+	part := func(p any) (float64, string, bool) {
+		pa, _ := p.([]any)
+		if len(pa) != 2 {
+			return 0, "", false
+		}
+		d, _ := mkNum(pa[0])
+		u, _ := pa[1].(string)
+		return d, strings.ToLower(strings.TrimSpace(u)), true
+	}
+	for _, np := range na {
+		nd, nu, ok := part(np)
+		if !ok || nd == 0 {
+			continue
+		}
+		for _, op := range oa {
+			od, ou, ok := part(op)
+			if !ok || od == 0 || (ou != nu && !(len(oa) == 1 && len(na) == 1)) {
+				continue
+			}
+			if (od > 0) != (nd > 0) {
+				kind := map[bool]string{true: "a gain", false: "a spend"}
+				return fmt.Sprintf("the sign flipped: was %s (%s), now %s (%s); a gain is written +%s",
+					priceText(old), kind[od > 0], priceText(nw), kind[nd > 0], mkFmt(math.Abs(nd)))
+			}
+		}
+	}
+	return ""
+}
+
 // firstUnit: the currency of the card's first price part (a bare "price 3" keeps it)
 func firstUnit(c any) any {
 	a, _ := c.([]any)
@@ -454,6 +538,7 @@ type agLine struct {
 	Before string     `json:"before,omitempty"`
 	After  string     `json:"after,omitempty"`
 	Ops    []markupOp `json:"ops,omitempty"`
+	Warn   string     `json:"warn,omitempty"` // done as written, but worth a second look
 	Error  string     `json:"error,omitempty"`
 }
 
@@ -521,11 +606,16 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	if rest == "" {
 		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", n.cardLabel(ids[0]))
 	}
-	var before, after, names []string
+	var before, after, names, warns []string
 	var all []markupOp
 	for _, id := range ids {
 		names, before = append(names, n.cardLabel(id)), append(before, n.cardLine(id))
-		o, err := n.cardOps(id, rest, op)
+		o, err := n.cardOps(id, rest, op, func(w string) {
+			if len(ids) > 1 {
+				w = n.cardLabel(id) + ": " + w
+			}
+			warns = append(warns, w)
+		})
 		if err != nil {
 			if len(ids) > 1 {
 				return nil, fmt.Errorf("%s: %v", n.cardLabel(id), err)
@@ -536,11 +626,12 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 		after = append(after, n.cardLine(id))
 	}
 	l.Card, l.Before, l.After = strings.Join(names, ", "), strings.Join(before, "\n"), strings.Join(after, "\n")
+	l.Warn = strings.Join(warns, "\n")
 	return all, nil
 }
 
 // cardOps: the commands of a line ("price 3; top -20") on one card, applied to the working state as they go
-func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page int, kv ...any) markupOp, warn func(string)) ([]markupOp, error) {
 	st := n.st
 	var ops []markupOp
 	boxAt := -1 // the frame edits of one line become one box op
@@ -568,6 +659,9 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 			p, err := parsePrice(arg, firstUnit(c.C))
 			if err != nil {
 				return nil, err
+			}
+			if w := signFlip(c.C, p); w != "" {
+				warn(w)
 			}
 			o = op("cost", id, c.Page, "c", p)
 		case "name":
@@ -776,11 +870,20 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 			if err != nil {
 				return e.JSON(http.StatusNotFound, map[string]string{"error": "no bundle"})
 			}
+			page := -1 // ?page=3 or p3: that page only (the units stay the whole game's)
+			if q := strings.TrimPrefix(e.Request.URL.Query().Get("page"), "p"); q != "" {
+				if page, err = strconv.Atoi(q); err != nil || page < 0 || page >= len(st.Pages) {
+					return e.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("the game has pages p0–p%d", len(st.Pages)-1)})
+				}
+			}
 			n := numberState(st)
 			open := s.openByCard(game)
 			cards := make([]map[string]any, 0, len(st.cOrder))
 			for _, id := range st.cOrder {
 				c := st.card(id)
+				if page >= 0 && c.Page != page {
+					continue
+				}
 				gs := []string{}
 				for _, g := range c.Gs {
 					gs = append(gs, fmt.Sprintf("g%d", n.grpNo[g]))
@@ -792,11 +895,14 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 			groups := make([]map[string]any, 0, len(st.gOrder))
 			for _, id := range st.gOrder {
 				g := st.Groups[id]
+				if page >= 0 && g.Page != page {
+					continue
+				}
 				groups = append(groups, map[string]any{"no": fmt.Sprintf("g%d", n.grpNo[id]), "id": id, "page": g.Page, "b": g.B,
 					"n": g.Rule.str("n"), "max": g.Rule["max"], "min": g.Rule["min"], "gone": g.Gone, "line": n.groupLine(id)})
 			}
 			return e.JSON(http.StatusOK, map[string]any{"game": game, "pages": st.Pages, "cards": cards, "groups": groups,
-				"text": n.text(open)})
+				"units": n.units(), "text": n.text(open, page)})
 		})(e)
 	}))
 

@@ -18,7 +18,7 @@ func TestMarkupAgentCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := numberState(st)
-	txt := n.text(nil)
+	txt := n.text(nil, -1)
 	for _, want := range []string{"== page p0 1000×2000 ==", "g1 Weapons (pick one) · max 1", "#1 Sword p0 [100 300 400 500] – 2 CP · g1 · rules 1", "#3 Bow"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("state text lacks %q:\n%s", want, txt)
@@ -75,7 +75,7 @@ func TestMarkupAgentCommands(t *testing.T) {
 	}
 	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
 	n = numberState(st)
-	got := n.text(nil)
+	got := n.text(nil, -1)
 	for _, want := range []string{
 		"#1 Sword p0 [100 280 400 500] – 3 CP",
 		"#2 Shield p0 [490 250 800 505] – free",
@@ -135,6 +135,14 @@ func TestMarkupAgentRoutes(t *testing.T) {
 		ExpectedStatus: 200, ExpectedContent: []string{`"no":1`, `"price":"2 CP"`, `#3 Bow p0`, `"no":"g1"`},
 	})
 	withUser("Moder", true, &tests.ApiScenario{
+		Name: "state of one page", Method: "GET", URL: "/api/custom/markup/agent/state?game=gm1&page=p0",
+		ExpectedStatus: 200, ExpectedContent: []string{`== page p0`, `"units":[{"u":"CP","n":2`},
+	})
+	withUser("Moder", true, &tests.ApiScenario{
+		Name: "a page the game lacks", Method: "GET", URL: "/api/custom/markup/agent/state?game=gm1&page=p9",
+		ExpectedStatus: 400, ExpectedContent: []string{`the game has pages p0`},
+	})
+	withUser("Moder", true, &tests.ApiScenario{
 		Name: "dry run saves nothing", Method: "POST", URL: "/api/custom/markup/agent/cmd",
 		Body:           strings.NewReader(`{"game":"gm1","text":"#1 price 3","dry":true}`),
 		ExpectedStatus: 200, ExpectedContent: []string{`"dry":true`, `"after":"#1 Sword p0 [100 300 400 500] – 3 CP`},
@@ -159,8 +167,8 @@ func TestMarkupAgentRoutes(t *testing.T) {
 func TestMarkupAgentListsAndUnits(t *testing.T) {
 	env := newMkEnv(t)
 	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
-	if !strings.Contains(numberState(st).text(nil), "units: CP ×2 (#1 #2)") {
-		t.Fatalf("units line:\n%s", numberState(st).text(nil))
+	if !strings.Contains(numberState(st).text(nil, -1), "units: CP ×2 (#1 #2)") {
+		t.Fatalf("units line:\n%s", numberState(st).text(nil, -1))
 	}
 	lines, ops, bad := agentCommands(st, "#1-2,#3 takes 0\nunit cp => Points\np0 unit nope => X", "")
 	if !bad || !strings.Contains(lines[2].Error, `no card has a price in "nope"`) {
@@ -175,9 +183,29 @@ func TestMarkupAgentListsAndUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
-	txt := numberState(st).text(nil)
+	txt := numberState(st).text(nil, -1)
 	if !strings.Contains(txt, "units: Points ×2") || !strings.Contains(txt, "#1 Sword p0 [100 300 400 500] – 2 Points · takes any") {
 		t.Fatalf("after:\n%s", txt)
+	}
+}
+
+func TestMarkupAgentSignFlipAndRareUnits(t *testing.T) {
+	env := newMkEnv(t)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	lines, ops, bad := agentCommands(st, "#1 price +2 CP\n#2 price 5 CP\n#3 price 1 cp", "")
+	if bad {
+		t.Fatalf("%+v", lines)
+	}
+	if !strings.Contains(lines[0].Warn, "the sign flipped: was 2 CP (a spend), now +2 CP (a gain)") || lines[1].Warn != "" || lines[2].Warn != "" {
+		t.Fatalf("a warning only where the sign flips: %q / %q / %q", lines[0].Warn, lines[1].Warn, lines[2].Warn)
+	}
+	if _, _, err := env.s.create(mkGameKey, env.user("Moder", true), mkOps(t, ops...)); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	txt := numberState(st).text(nil, -1)
+	if !strings.Contains(txt, "units: CP ×2 (#1 #2)\nrare units: 1") || !strings.Contains(txt, "  cp ×1: #3  – same as CP?") {
+		t.Fatalf("rare units:\n%s", txt)
 	}
 }
 

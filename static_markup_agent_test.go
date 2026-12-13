@@ -19,7 +19,7 @@ func TestMarkupAgentCommands(t *testing.T) {
 	}
 	n := numberState(st)
 	txt := n.text(nil, -1)
-	for _, want := range []string{"== page p0 1000×2000 ==", "g1 Weapons (pick one) · max 1", "#1 Sword p0 [100 300 400 500] – 2 CP · g1 · rules 1", "#3 Bow"} {
+	for _, want := range []string{"== page p0 1000×2000 ==", "g1 Weapons (pick one) · max 1", "#1 Sword p0 [100 300 400 500] – 2 CP · g1 · rules: a0 note \"sharp\"", "#3 Bow"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("state text lacks %q:\n%s", want, txt)
 		}
@@ -230,5 +230,86 @@ func TestMarkupSpamRollbackBlocks(t *testing.T) {
 	env.now = env.now.Add(8 * 24 * time.Hour)
 	if env.s.blocked(g) {
 		t.Fatal("the block ends")
+	}
+}
+
+func TestMarkupAgentGroupsAndRules(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	text := strings.Join([]string{
+		"group new p0 Ranged | max 1, min 1",
+		"#3 group g2",
+		"g2 cards #2; free 1",
+		"#1 requires #2,#3",
+		"#2 excludes g2",
+		"#3 requires 2 of #1-#2",
+		"#1 unrule a0",
+		"g1 name Melee; max 2",
+	}, "\n")
+	lines, ops, bad := agentCommands(st, text, "")
+	if bad {
+		t.Fatalf("%+v", lines)
+	}
+	if lines[0].After != "g2 Ranged · max 1 · min 1" || len(lines[0].Ops) != 1 {
+		t.Fatalf("new group: %+v", lines[0])
+	}
+	if len(lines[1].Ops) != 2 || !strings.Contains(lines[1].After, "· g2") || strings.Contains(lines[1].After, "g1") {
+		t.Fatalf("group g2 = out of g1, into g2: %+v", lines[1])
+	}
+	if !strings.Contains(lines[2].After, "first 1 free") {
+		t.Fatalf("group edit: %+v", lines[2])
+	}
+	if !strings.Contains(lines[3].After, `requires #2|#3 "Requires Shield or Bow"`) {
+		t.Fatalf("requires: %+v", lines[3])
+	}
+	if !strings.Contains(lines[5].After, `requires 2 of #1|#2`) {
+		t.Fatalf("requires N of: %+v", lines[5])
+	}
+	if strings.Contains(lines[6].After, "a0 note") {
+		t.Fatalf("unrule: %+v", lines[6])
+	}
+	if _, _, bad := agentCommands(st, "#1 unrule zz", ""); !bad {
+		t.Fatal("an unknown rule id is refused")
+	}
+	if _, _, err := env.s.create(mkGameKey, mod, mkOps(t, ops...)); err != nil {
+		t.Fatalf("the server takes them as the editor's ops: %v", err)
+	}
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	got := numberState(st).text(nil, -1)
+	for _, want := range []string{"g1 Melee · max 2", "g2 Ranged · max 1 · min 1 · first 1 free", "#2 Shield", "#3 Bow p0 [100 700 400 900] – free · g2 · rules:"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("after: lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestMarkupResolveGame(t *testing.T) {
+	env := newMkEnv(t)
+	games := core.NewBaseCollection("games")
+	games.Fields.Add(&core.TextField{Name: "title"}, &core.TextField{Name: "slug"}, &core.NumberField{Name: "upvotes_count"})
+	if err := env.app.Save(games); err != nil {
+		t.Fatal(err)
+	}
+	// the bundle key is the game's id
+	r := core.NewRecord(games)
+	r.Id = "gm1aaaaaaaaaaaa"
+	r.Set("title", "Weapons Game")
+	r.Set("slug", "weapons-game")
+	r.Set("upvotes_count", 7)
+	if err := env.app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	env.store.data["gm1aaaaaaaaaaaa/manifest.json"] = env.store.data["gm1/manifest.json"]
+	for _, in := range []string{"gm1aaaaaaaaaaaa", "weapons-game", "https://cyoa.cafe/game/weapons-game", "/moderator/agent/markup?game=weapons-game"} {
+		if k, err := env.s.resolveGame(in); err != nil || k != "gm1aaaaaaaaaaaa" {
+			t.Fatalf("%s → %q %v", in, k, err)
+		}
+	}
+	if _, err := env.s.resolveGame("no-such-game"); err == nil {
+		t.Fatal("unknown slug")
+	}
+	if c := markupCards(env.app, []string{"gm1aaaaaaaaaaaa", "gm1"})["gm1aaaaaaaaaaaa"]; c.Likes != 7 || c.Slug != "weapons-game" {
+		t.Fatalf("cards: %+v", c)
 	}
 }

@@ -5,6 +5,7 @@ package main
 // the same checks, limits, trust and log. Nothing here touches the viewer or the bake.
 //
 //	GET  /api/custom/markup/agent/state?game=[&page=p3]   the game as it is out now: cards #1…, groups g1…, one text line each
+//	GET  /api/custom/markup/agent/resolve?game=  a slug or a link → the bundle key, title, slug, likes
 //	POST /api/custom/markup/agent/cmd           {game, text, why?, dry?, hold?} → ops per line (dry: shown, not saved)
 //
 // A line: <card> <command>[; <command>…] [-- reason]. Card: #12 (number from state), @<id>, or "Name".
@@ -13,6 +14,9 @@ package main
 // del | undel; join g3 | leave g3; ups none | ups Better: 2 CP; Best: 4 CP.
 // A new card: add p<page> x0 y0 x1 y1 [name] [| price]. Several cards at once: #12,#14-#18 <commands>.
 // One currency read several ways: unit p => Points (all pages) or p2 unit p => Points. Lines starting with // are skipped.
+// Card rules: requires #10,#11 | requires all #10,#11 | requires 2 of #10-#14 | requires g3 | excludes … | note <words> |
+// unrule <id>; group g3 (its only group; group none). Groups: group new p0 Name [| max 1 min 0 free 0];
+// g3 name …; max 2; min 1; free 1; cards #12,#14-#18; del | undel. game= takes the key, the game's slug or a link.
 
 import (
 	"errors"
@@ -116,7 +120,7 @@ func (n *mkNumbered) cardLine(id string) string {
 		s += fmt.Sprintf(" · g%d", n.grpNo[g])
 	}
 	if len(c.Rules) > 0 {
-		s += fmt.Sprintf(" · rules %d", len(c.Rules))
+		s += " · rules: " + n.rulesText(c.Rules)
 	}
 	if len(c.Ups) > 0 {
 		var u []string
@@ -133,6 +137,55 @@ func (n *mkNumbered) cardLine(id string) string {
 	return s
 }
 
+// rulesText: a card's or group's rules in a few words, with the ids "unrule" takes: a0 requires #10|#11; a1 note "…"
+func (n *mkNumbered) rulesText(rules []any) string {
+	var out []string
+	for _, r := range rules {
+		m, _ := r.(map[string]any)
+		if m == nil {
+			continue
+		}
+		id, _ := m["id"].(string)
+		k, _ := m["k"].(string)
+		x := id + " " + k
+		if cs, _ := m["cards"].([]any); len(cs) > 0 {
+			var nos []string
+			for _, c := range cs {
+				cid, _ := c.(string)
+				if no := n.cardNo[cid]; no > 0 {
+					nos = append(nos, fmt.Sprintf("#%d", no))
+				} else {
+					nos = append(nos, cid)
+				}
+			}
+			sep := "|"
+			if need, ok := mkNum(m["need"]); ok && need == 0 {
+				sep = "&"
+			} else if ok && need > 1 {
+				x += " " + mkFmt(need) + " of"
+			}
+			x += " " + strings.Join(nos, sep)
+		}
+		if g, _ := m["g"].(string); g != "" {
+			x += fmt.Sprintf(" g%d", n.grpNo[g])
+		}
+		if v, ok := mkNum(m["n"]); ok {
+			x += " " + mkFmt(v)
+			if u, _ := m["unit"].(string); u != "" {
+				x += " " + u
+			}
+		}
+		if t, _ := m["t"].(string); t != "" {
+			if r := []rune(t); len(r) > 40 {
+				t = string(r[:39]) + "…"
+			}
+			x += fmt.Sprintf(" %q", t)
+		}
+		out = append(out, x)
+	}
+	return strings.Join(out, "; ")
+}
+
 func (n *mkNumbered) groupLine(id string) string {
 	g := n.st.Groups[id]
 	s := fmt.Sprintf("g%d %s", n.grpNo[id], g.Rule.str("n"))
@@ -142,8 +195,11 @@ func (n *mkNumbered) groupLine(id string) string {
 	if mn, _ := mkNum(g.Rule["min"]); mn > 0 {
 		s += " · min " + mkFmt(mn)
 	}
+	if fr, _ := mkNum(g.Rule["free"]); fr > 0 {
+		s += " · first " + mkFmt(fr) + " free"
+	}
 	if len(g.Rules) > 0 {
-		s += fmt.Sprintf(" · rules %d", len(g.Rules))
+		s += " · rules: " + n.rulesText(g.Rules)
 	}
 	if g.Gone {
 		s += " · NOT A GROUP"
@@ -595,6 +651,9 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	if u := reAgUnit.FindStringSubmatch(line); u != nil {
 		return n.unitLine(l, u, op)
 	}
+	if len(f) > 0 && (strings.EqualFold(f[0], "group") || reAgGrpNo.MatchString(strings.ToLower(f[0]))) {
+		return n.groupLineOps(l, line, op)
+	}
 	ref, rest, err := splitRef(line)
 	if err != nil {
 		return nil, err
@@ -604,7 +663,7 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 		return nil, err
 	}
 	if rest == "" {
-		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", n.cardLabel(ids[0]))
+		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / note / unrule / ups", n.cardLabel(ids[0]))
 	}
 	var before, after, names, warns []string
 	var all []markupOp
@@ -721,6 +780,53 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 				return nil, err
 			}
 			o = op("group", id, c.Page, "g", gid, "on", verb == "join")
+		case "group": // its only group: out of the others ("group none": out of every group)
+			c := st.card(id)
+			target := ""
+			if strings.ToLower(arg) != "none" {
+				gid, err := n.findGroup(arg)
+				if err != nil {
+					return nil, err
+				}
+				target = gid
+			}
+			var gops []markupOp
+			for _, g := range c.Gs {
+				if g != target {
+					gops = append(gops, op("group", id, c.Page, "g", g, "on", false))
+				}
+			}
+			if target != "" && !contains(c.Gs, target) {
+				gops = append(gops, op("group", id, c.Page, "g", target, "on", true))
+			}
+			if len(gops) == 0 {
+				return nil, fmt.Errorf("%s is in that group already", n.cardLabel(id))
+			}
+			for _, x := range gops {
+				st.apply(x)
+			}
+			ops = append(ops, gops...)
+			continue
+		case "requires", "excludes", "note":
+			r, err := n.ruleOf(id, verb, arg)
+			if err != nil {
+				return nil, err
+			}
+			o = op("rule", id, c.Page, "rule", r)
+		case "unrule":
+			if arg == "" {
+				return nil, fmt.Errorf("unrule <rule id> (the ids are in the card's line: rules: a0 …)")
+			}
+			found := false
+			for _, r := range c.Rules {
+				if m, _ := r.(map[string]any); m != nil && m["id"] == arg {
+					found = true
+				}
+			}
+			if !found {
+				return nil, fmt.Errorf("%s has no rule %q", n.cardLabel(id), arg)
+			}
+			o = op("unrule", id, c.Page, "rid", arg)
 		case "ups":
 			ups := []any{}
 			if a := strings.ToLower(arg); a != "none" && a != "" {
@@ -738,7 +844,7 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 			}
 			o = op("ups", id, c.Page, "ups", ups)
 		default:
-			return nil, fmt.Errorf("unknown command %q: price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / ups", verb)
+			return nil, fmt.Errorf("unknown command %q: price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / note / unrule / ups", verb)
 		}
 		st.apply(o)
 		ops = append(ops, o)
@@ -813,6 +919,222 @@ func (n *mkNumbered) unitLine(l *agLine, m []string, op func(kind, card string, 
 	return ops, nil
 }
 
+// ruleOf: "requires #10,#11" (any one), "requires all #10,#11", "requires 2 of #10-#14", "requires g3",
+// "excludes #11,#13" / "excludes g3", "note <words>" → a rule as the player's rule sheet makes it
+func (n *mkNumbered) ruleOf(card, kind, arg string) (map[string]any, error) {
+	r := map[string]any{"id": fmt.Sprintf("ag%x", markupSeq()), "k": kind}
+	if kind == "note" {
+		if arg == "" {
+			return nil, fmt.Errorf("note needs the words")
+		}
+		r["t"] = arg
+		return r, nil
+	}
+	f := strings.Fields(arg)
+	need := -1 // any one
+	switch {
+	case len(f) >= 2 && kind == "requires" && strings.EqualFold(f[0], "all"):
+		need, f = 0, f[1:]
+	case len(f) >= 3 && kind == "requires" && strings.EqualFold(f[1], "of"):
+		k, err := strconv.Atoi(f[0])
+		if err != nil || k < 1 || k > 99 {
+			return nil, fmt.Errorf("requires <N> of #…: N is 1–99")
+		}
+		need, f = k, f[2:]
+	}
+	if len(f) != 1 {
+		return nil, fmt.Errorf("%s #10,#11 | %s g3%s", kind, kind, map[bool]string{true: " | requires all #10,#11 | requires 2 of #10-#14"}[kind == "requires"])
+	}
+	words := map[string]string{"requires": "Requires", "excludes": "Not with"}[kind]
+	if gid, err := n.findGroup(f[0]); err == nil {
+		r["g"] = gid
+		r["t"] = words + " " + n.st.Groups[gid].Rule.str("n")
+		return r, nil
+	}
+	ids, err := n.findCards(f[0])
+	if err != nil {
+		return nil, err
+	}
+	var cards []any
+	var names []string
+	for _, id := range ids {
+		if id == card {
+			return nil, fmt.Errorf("a card's rule can't point at the card itself")
+		}
+		cards = append(cards, id)
+		names = append(names, n.st.Cards[id].N)
+	}
+	r["cards"] = cards
+	join := " or "
+	if need == 0 {
+		join = " and "
+	}
+	if need >= 0 {
+		r["need"] = float64(need)
+	}
+	if need > 1 {
+		r["t"] = fmt.Sprintf("%s %d of: %s", words, need, strings.Join(names, ", "))
+	} else {
+		r["t"] = words + " " + strings.Join(names, join)
+	}
+	if t := []rune(r["t"].(string)); len(t) > markupLim.RuleText {
+		r["t"] = string(t[:markupLim.RuleText-1]) + "…"
+	}
+	return r, nil
+}
+
+var reAgNewGroup = regexp.MustCompile(`(?i)^group\s+new\s+p(\d+)\s+(.+)$`)
+
+// groupLineOps: "group new p0 Spells [| max 1 min 0 free 0]" makes a group (the next number gN), and
+// "g3 name Spells; max 2; min 1; free 1; cards #12,#14-#18; del" edits one – the group sheet's ops (sec, unsec, group).
+func (n *mkNumbered) groupLineOps(l *agLine, line string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	var gid, rest string
+	if m := reAgNewGroup.FindStringSubmatch(line); m != nil {
+		page, _ := strconv.Atoi(m[1])
+		if page >= len(n.st.Pages) {
+			return nil, fmt.Errorf("the game has pages p0–p%d", len(n.st.Pages)-1)
+		}
+		name, opts, _ := strings.Cut(m[2], "|")
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, fmt.Errorf("group new p<page> <name> [| max 1 min 0 free 0]")
+		}
+		gid = fmt.Sprintf("g-ag%x", markupSeq())
+		o := op("sec", "", page, "g", gid, "n", name, "max", float64(0), "min", float64(0), "free", float64(0), "pool", nil, "by", "takes", "t", "")
+		n.st.apply(o)
+		n.grpNo[gid] = len(n.st.gOrder)
+		l.Card = fmt.Sprintf("new group g%d", n.grpNo[gid])
+		ops := []markupOp{o}
+		if strings.TrimSpace(opts) != "" {
+			more, err := n.groupCmds(gid, strings.ReplaceAll(strings.TrimSpace(opts), ",", ";"), op)
+			if err != nil {
+				return nil, err
+			}
+			ops = mergeSec(ops, more)
+		}
+		l.After = n.groupLine(gid)
+		return ops, nil
+	}
+	f := strings.Fields(line)
+	if strings.EqualFold(f[0], "group") {
+		return nil, fmt.Errorf("group new p<page> <name> [| max 1 min 0], or a line starting with the group: g3 name …; max 2; cards #12,#14")
+	}
+	gid, err := n.findGroup(strings.ToLower(f[0]))
+	if err != nil {
+		return nil, err
+	}
+	rest = strings.TrimSpace(line[len(f[0]):])
+	if rest == "" {
+		return nil, fmt.Errorf("what to do with g%d? name / max / min / free / cards / del / undel", n.grpNo[gid])
+	}
+	l.Card, l.Before = fmt.Sprintf("g%d", n.grpNo[gid]), n.groupLine(gid)
+	ops, err := n.groupCmds(gid, rest, op)
+	if err != nil {
+		return nil, err
+	}
+	l.After = n.groupLine(gid)
+	return ops, nil
+}
+
+// mergeSec: a new group's options go into its one sec op instead of a second one
+func mergeSec(head, more []markupOp) []markupOp {
+	out := head
+	for _, o := range more {
+		if o.str("op") == "sec" && o.str("g") == head[0].str("g") {
+			for _, k := range []string{"n", "max", "min", "free"} {
+				out[0][k] = o[k]
+			}
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func (n *mkNumbered) groupCmds(gid, rest string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	g := n.st.Groups[gid]
+	rule := markupOp{}
+	for _, k := range []string{"n", "max", "min", "free", "pool", "by", "t"} {
+		rule[k] = g.Rule[k]
+	}
+	for _, k := range []string{"max", "min", "free"} {
+		if _, ok := mkNum(rule[k]); !ok {
+			rule[k] = float64(0)
+		}
+	}
+	if rule.str("by") == "" {
+		rule["by"] = "takes"
+	}
+	if _, ok := rule["t"].(string); !ok {
+		rule["t"] = ""
+	}
+	if _, ok := rule["n"].(string); !ok {
+		rule["n"] = ""
+	}
+	var ops []markupOp
+	secChanged := false
+	for _, cmd := range strings.Split(rest, ";") {
+		cmd = strings.TrimSpace(cmd)
+		if cmd == "" {
+			continue
+		}
+		w := strings.Fields(cmd)
+		verb, arg := strings.ToLower(w[0]), strings.TrimSpace(cmd[len(w[0]):])
+		switch verb {
+		case "name":
+			if arg == "" {
+				return nil, fmt.Errorf("name needs the text")
+			}
+			rule["n"], secChanged = arg, true
+		case "max", "min", "free":
+			v, err := strconv.Atoi(arg)
+			if err != nil || v < 0 || v > markupLim.GroupNum {
+				return nil, fmt.Errorf("%s is a whole number 0–%d (max 0 = any number)", verb, markupLim.GroupNum)
+			}
+			rule[verb], secChanged = float64(v), true
+		case "cards":
+			ids, err := n.findCards(arg)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				c := n.st.Cards[id]
+				if contains(n.st.card(id).Gs, gid) {
+					continue
+				}
+				o := op("group", id, c.Page, "g", gid, "on", true)
+				n.st.apply(o)
+				ops = append(ops, o)
+			}
+		case "del", "delete", "notgroup":
+			o := op("unsec", "", g.Page, "g", gid)
+			n.st.apply(o)
+			ops = append(ops, o)
+		case "undel", "restore":
+			secChanged = true
+		default:
+			return nil, fmt.Errorf("unknown group command %q: name / max / min / free / cards / del / undel", verb)
+		}
+	}
+	if secChanged {
+		mx, _ := mkNum(rule["max"])
+		mn, _ := mkNum(rule["min"])
+		if mx > 0 && mn > mx {
+			return nil, fmt.Errorf("min %s is above max %s", mkFmt(mn), mkFmt(mx))
+		}
+		o := op("sec", "", g.Page, "g", gid)
+		for k, v := range rule {
+			o[k] = v
+		}
+		n.st.apply(o)
+		ops = append([]markupOp{o}, ops...)
+	}
+	if len(ops) == 0 {
+		return nil, fmt.Errorf("nothing to change in g%d", n.grpNo[gid])
+	}
+	return ops, nil
+}
+
 // add p<page> x0 y0 x1 y1 [name] [| price]
 func (n *mkNumbered) addLine(l *agLine, line string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
 	head, price, _ := strings.Cut(line, "|")
@@ -850,15 +1172,115 @@ func (n *mkNumbered) addLine(l *agLine, line string, op func(kind, card string, 
 	return []markupOp{o}, nil
 }
 
+// ---------------------------------------------------------------- game lookup
+
+type mkCatalogCard struct {
+	ID    string `db:"id"`
+	Title string `db:"title"`
+	Slug  string `db:"slug"`
+	Likes int    `db:"upvotes_count"`
+}
+
+// markupCards: the catalog card of each bundle key – the key is the game's id, or the id of one of its versions
+func markupCards(app core.App, keys []string) map[string]mkCatalogCard {
+	out := map[string]mkCatalogCard{}
+	if len(keys) == 0 {
+		return out
+	}
+	in := make([]any, len(keys))
+	for i, k := range keys {
+		in[i] = k
+	}
+	var games []mkCatalogCard
+	_ = app.DB().Select("id", "title", "slug", "upvotes_count").From("games").Where(dbx.In("id", in...)).All(&games)
+	for _, g := range games {
+		out[g.ID] = g
+	}
+	var miss []any
+	for _, k := range keys {
+		if _, ok := out[k]; !ok {
+			miss = append(miss, k)
+		}
+	}
+	if len(miss) > 0 {
+		var vs []struct {
+			ID   string `db:"id"`
+			Game string `db:"game"`
+		}
+		_ = app.DB().Select("id", "game").From(variantsColl).Where(dbx.In("id", miss...)).All(&vs)
+		ids := make([]string, len(vs))
+		for i, v := range vs {
+			ids[i] = v.Game
+		}
+		parents := markupCards(app, ids)
+		for _, v := range vs {
+			if c, ok := parents[v.Game]; ok {
+				out[v.ID] = c
+			}
+		}
+	}
+	return out
+}
+
+var reAgGameURL = regexp.MustCompile(`/(?:game|game-lab|g)/([A-Za-z0-9_-]+)|[?&]game=([A-Za-z0-9_-]+)`)
+
+// resolveGame: a bundle key, a game's slug or id, or a link to its page → the key of its markup bundle
+// (the game's own, else one of its versions that has one)
+func (s *markupSvc) resolveGame(in string) (string, error) {
+	in = strings.TrimSpace(in)
+	if m := reAgGameURL.FindStringSubmatch(in); m != nil {
+		in = m[1] + m[2]
+	}
+	has := func(k string) bool {
+		if !staticKeyRe.MatchString(k) {
+			return false
+		}
+		_, err := s.get(k + "/manifest.json")
+		return err == nil
+	}
+	if has(in) {
+		return in, nil
+	}
+	g, err := s.app.FindFirstRecordByData("games", "slug", in)
+	if err != nil {
+		g, err = s.app.FindRecordById("games", in)
+	}
+	if err != nil {
+		return "", fmt.Errorf("no game with the key, slug or link %q", in)
+	}
+	if has(g.Id) {
+		return g.Id, nil
+	}
+	vs, _ := s.app.FindRecordsByFilter(variantsColl, "game = {:g}", "-created", 20, 0, dbx.Params{"g": g.Id})
+	for _, v := range vs {
+		if has(v.Id) {
+			return v.Id, nil
+		}
+	}
+	return "", fmt.Errorf("%q has no clickable static version (no markup bundle)", g.GetString("title"))
+}
+
 // ---------------------------------------------------------------- routes
 
 func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn func(e *core.RequestEvent, key string) error) func(*core.RequestEvent) error) {
-	gameOf := func(e *core.RequestEvent, g string) (string, error) {
-		if !staticKeyRe.MatchString(g) {
-			return "", fmt.Errorf("game is a bundle key")
+	gameOf := func(_ *core.RequestEvent, g string) (string, error) {
+		if g == "" {
+			return "", fmt.Errorf("game is missing: its key, slug or link")
 		}
-		return g, nil
+		return s.resolveGame(g)
 	}
+
+	// a slug or a link → the bundle key (the desks open a game by whatever the moderator has at hand)
+	se.Router.GET("/api/custom/markup/agent/resolve", guard(func(e *core.RequestEvent, _ string) error {
+		return requirePerm(permMarkup, func(e *core.RequestEvent) error {
+			game, err := gameOf(e, e.Request.URL.Query().Get("game"))
+			if err != nil {
+				return e.JSON(http.StatusNotFound, map[string]string{"error": err.Error()})
+			}
+			c := markupCards(s.app, []string{game})[game]
+			return e.JSON(http.StatusOK, map[string]any{"game": game, "title": c.Title, "slug": c.Slug, "likes": c.Likes, "card": c.ID})
+		})(e)
+	}))
 
 	se.Router.GET("/api/custom/markup/agent/state", guard(func(e *core.RequestEvent, _ string) error {
 		return requirePerm(permMarkup, func(e *core.RequestEvent) error {
@@ -889,7 +1311,7 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 					gs = append(gs, fmt.Sprintf("g%d", n.grpNo[g]))
 				}
 				cards = append(cards, map[string]any{"no": n.cardNo[id], "id": id, "page": c.Page, "b": c.B, "n": c.N,
-					"price": priceText(c.C), "c": c.C, "takes": c.Takes, "gs": gs, "rules": len(c.Rules), "ups": c.Ups,
+					"price": priceText(c.C), "c": c.C, "takes": c.Takes, "gs": gs, "rules": len(c.Rules), "ruleText": n.rulesText(c.Rules), "ups": c.Ups,
 					"gone": c.Gone, "open": open[id], "line": n.cardLine(id)})
 			}
 			groups := make([]map[string]any, 0, len(st.gOrder))
@@ -901,8 +1323,9 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 				groups = append(groups, map[string]any{"no": fmt.Sprintf("g%d", n.grpNo[id]), "id": id, "page": g.Page, "b": g.B,
 					"n": g.Rule.str("n"), "max": g.Rule["max"], "min": g.Rule["min"], "gone": g.Gone, "line": n.groupLine(id)})
 			}
-			return e.JSON(http.StatusOK, map[string]any{"game": game, "pages": st.Pages, "cards": cards, "groups": groups,
-				"units": n.units(), "text": n.text(open, page)})
+			cat := markupCards(s.app, []string{game})[game]
+			return e.JSON(http.StatusOK, map[string]any{"game": game, "title": cat.Title, "slug": cat.Slug, "likes": cat.Likes,
+				"pages": st.Pages, "cards": cards, "groups": groups, "units": n.units(), "text": n.text(open, page)})
 		})(e)
 	}))
 

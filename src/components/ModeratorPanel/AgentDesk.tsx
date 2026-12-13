@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Checkbox, Container, FormControlLabel, Link, Typography } from '@mui/material';
 import { authedFetch } from '../../pocketbase/pocketbase';
 import MarkupSheet from './MarkupSheet';
+import { agentFocusOn } from './agentFocus';
+import { useSearchParams } from 'react-router-dom';
 import { BAD, Btn, DIM, Fld, OK, Seg, WARN } from '../Markup/ui';
 
 type Queue = 'markup' | 'review' | 'tr';
@@ -85,7 +87,7 @@ function Pager<T extends { id: string }>({ items, render, actions, empty }: {
 interface ReviewItem {
   id: string; title: string; author?: string; type?: string; hosted_url?: string; source_url?: string; original_url?: string;
   description?: string; publish_mode?: string; review_reasons?: string[]; dedup_note?: string; dedup_candidate?: string;
-  dedup_candidate_title?: string; moderator_note?: string; tags?: string[]; nsfw?: boolean; community?: boolean; created?: string; image?: string;
+  dedup_candidate_title?: string; moderator_note?: string; tags?: ({ id: string; name: string } | string)[]; nsfw?: boolean; community?: boolean; created?: string; image?: string;
 }
 
 function Shot({ id }: { id: string }) {
@@ -136,13 +138,13 @@ function ReviewQueue() {
             <Shot id={it.id} />
             <Box sx={{ flex: 1, minWidth: 260 }}>
               <Typography sx={{ fontSize: 18, fontWeight: 700 }}>{it.title}</Typography>
-              <Typography sx={{ fontSize: 13, color: DIM }}>by {it.author || '–'} · {it.type} · {it.publish_mode || 'create'}{it.nsfw ? ' · NSFW' : ''}{it.community ? ' · sent by a player' : ''} · waiting since {it.created?.slice(0, 10)}</Typography>
+              <Typography sx={{ fontSize: 13, color: DIM }}>by {it.author || '–'} · {it.type} · {it.publish_mode || 'create'}{it.nsfw && it.type !== 'NSFW' ? ' · NSFW' : ''}{it.community ? ' · sent by a player' : ''} · waiting since {it.created?.slice(0, 10)}</Typography>
               {it.hosted_url && <Typography sx={{ fontSize: 14, mt: 1 }}>Our copy: <Link href={it.hosted_url} target="_blank" rel="noopener">{it.hosted_url}</Link></Typography>}
               {(it.source_url || it.original_url) && <Typography sx={{ fontSize: 14 }}>Source: <Link href={it.source_url || it.original_url} target="_blank" rel="noopener">{it.source_url || it.original_url}</Link></Typography>}
               {it.dedup_candidate && <Typography sx={{ fontSize: 14, mt: 1, color: WARN }}>Possible duplicate of: <Link href={`/game/${it.dedup_candidate}`} target="_blank" rel="noopener">{it.dedup_candidate_title || it.dedup_candidate}</Link>{it.dedup_note ? ` – ${it.dedup_note}` : ''}</Typography>}
               {it.review_reasons?.length ? <Typography sx={{ fontSize: 13, mt: 1 }}>Why it waits: {it.review_reasons.join('; ')}</Typography> : null}
               {it.moderator_note && <Typography sx={{ fontSize: 13 }}>Note: {it.moderator_note}</Typography>}
-              {it.tags?.length ? <Typography sx={{ fontSize: 13, color: DIM }}>Tags: {it.tags.join(', ')}</Typography> : null}
+              {it.tags?.length ? <Typography sx={{ fontSize: 13, color: DIM }}>Tags: {it.tags.map((t) => (typeof t === 'string' ? t : t.name)).join(', ')}</Typography> : null}
               <Typography sx={{ fontSize: 13, mt: 1, whiteSpace: 'pre-wrap' }}>{(it.description ?? '').slice(0, 900)}</Typography>
             </Box>
           </Box>
@@ -206,15 +208,21 @@ function TrQueue() {
 export default function AgentDesk() {
   const [q, setQ] = useState<Queue>('markup');
   const reset = useCallback((v: Queue) => setQ(v), []);
+  const [params] = useSearchParams();
+  const focus = agentFocusOn(params);
+  // focus mode (agentFocus.ts): no title or explanations; inside a game the sheet alone, the tabs on the game list
+  const inGame = q === 'markup' && !!params.get('game');
   return (
-    <Container maxWidth="lg" sx={{ py: 2 }}>
-      <Typography variant="h5" sx={{ mb: 0.5 }}>Moderation, one item at a time</Typography>
-      <Typography sx={{ fontSize: 13, color: DIM, mb: 1.5 }}>
-        For the cloud moderator working with the owner. Public summary: <Link href="/api/custom/agent/digest" target="_blank" rel="noopener">/api/custom/agent/digest</Link>
-        {' · '}Fix a game's markup by typed commands: <Link href="/moderator/agent/markup">/moderator/agent/markup</Link>
-      </Typography>
-      <Seg value={q} onChange={reset} options={[['markup', 'Markup edits'], ['review', 'Review queue'], ['tr', 'Translation edits']]} />
-      <Box sx={{ mt: 2 }}>
+    <Container maxWidth="lg" sx={{ py: focus ? 0.5 : 2, px: focus ? 1 : undefined }}>
+      {!focus && <>
+        <Typography variant="h5" sx={{ mb: 0.5 }}>Moderation, one item at a time</Typography>
+        <Typography sx={{ fontSize: 13, color: DIM, mb: 1.5 }}>
+          For the cloud moderator working with the owner. Public summary: <Link href="/api/custom/agent/digest" target="_blank" rel="noopener">/api/custom/agent/digest</Link>
+          {' · '}Fix a game's markup by typed commands: <Link href="/moderator/agent/markup">/moderator/agent/markup</Link>
+        </Typography>
+      </>}
+      {!(focus && inGame) && <Seg small={focus} value={q} onChange={reset} options={[['markup', 'Markup edits'], ['review', 'Review queue'], ['tr', 'Translation edits']]} />}
+      <Box sx={{ mt: focus ? (inGame ? 0 : 1) : 2 }}>
         {q === 'markup' && <MarkupSheet />}
         {q === 'review' && <ReviewQueue />}
         {q === 'tr' && <TrQueue />}

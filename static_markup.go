@@ -2041,7 +2041,20 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"error": "cannot count"})
 		}
-		return e.JSON(http.StatusOK, map[string]any{"items": rows})
+		// the catalog card of each game (a key is the game's id, or a version's id): title, slug, likes – the desks
+		// sort by likes and find a game by its name without a manifest per row
+		keys := make([]string, len(rows))
+		for i, r := range rows {
+			keys[i] = r.Game
+		}
+		cards := markupCards(app, keys)
+		items := make([]map[string]any, len(rows))
+		for i, r := range rows {
+			c := cards[r.Game]
+			items[i] = map[string]any{"game": r.Game, "edits": r.Edits, "actions": r.Actions, "people": r.People,
+				"oldest": r.Oldest, "newest": r.Newest, "title": c.Title, "slug": c.Slug, "likes": c.Likes, "card": c.ID}
+		}
+		return e.JSON(http.StatusOK, map[string]any{"items": items})
 	}))
 
 	registerMarkupAgentRoutes(se, s, guard)

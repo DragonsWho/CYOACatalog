@@ -73,6 +73,7 @@ const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/Release
 // Library lab (favorites 2.0): dev server only.
 const LibraryLab = import.meta.env.DEV ? lazy(() => import('./components/Library/lab/LibraryLab')) : null;
 const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup (old /markup-lab): the crowd's card edits
+import { agentFocusOn, isAgentDesk } from './components/ModeratorPanel/agentFocus';
 const AgentDesk = lazy(() => import('./components/ModeratorPanel/AgentDesk')); // /moderator/agent: one item per screen for the cloud moderator
 const MarkupBench = lazy(() => import('./components/ModeratorPanel/MarkupBench')); // /moderator/agent/markup: markup by typed commands (#12 price 3 CP)
 
@@ -207,6 +208,8 @@ export default function App() {
   // /chat/threads) the shell becomes exactly viewport height and container padding is zeroed; only
   // the feed scrolls.
   const chatFullBleed = /^\/chat(\/|$)/.test(location.pathname);
+  // the agent desk's focus mode: the sheet alone, no header or footer (agentFocus.ts)
+  const agentFocus = isAgentDesk(location.pathname) && agentFocusOn(new URLSearchParams(location.search));
   // One element for all chat routes (ChatPage reads the URL itself). The adult flag comes from the
   // SITE header toggle, so every chat route gets it.
   const chatScreen = <ChatPage rating={filterMode} />;
@@ -557,19 +560,19 @@ export default function App() {
           } : null),
         }}
       >
-        <Header
+        {!agentFocus && <Header
           filterMode={filterMode}
           onFilterModeChange={handleFilterModeChange}
           onLoginClick={() => setLoginOpen(true)}
-        />
+        />}
 
         <Container
           component="main"
           maxWidth={false}
           disableGutters={chatFullBleed}
           sx={{
-            mt: chatFullBleed ? 0 : 4,
-            mb: chatFullBleed ? 0 : 4,
+            mt: chatFullBleed || agentFocus ? 0 : 4,
+            mb: chatFullBleed || agentFocus ? 0 : 4,
             // '1 0 auto', not 1: with an explicit minHeight a 0%-basis flex item stops growing with its
             // content (the automatic min size is gone), so main stayed one screen tall and the footer
             // was drawn over the feed.
@@ -817,7 +820,7 @@ export default function App() {
             </Suspense>
           </AppErrorBoundary>
         </Container>
-        {!chatFullBleed && <Footer />}
+        {!chatFullBleed && !agentFocus && <Footer />}
 
         <EmailVerificationPrompt
           open={verificationPromptOpen}

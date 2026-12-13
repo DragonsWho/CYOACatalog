@@ -112,7 +112,18 @@ export async function fetchFeed(game: string | null, cursor = '', state = '', ki
 }
 
 // the desk's "By game" view: games with waiting edits, the most waiting first
-export interface GameWait { game: string; edits: number; actions: number; people: number; oldest: string; newest: string }
+export interface GameWait {
+  game: string; edits: number; actions: number; people: number; oldest: string; newest: string;
+  title?: string; slug?: string; likes?: number; card?: string; // the catalog card (since 2026-12-14)
+}
+// moderators: a game's slug or link → its markup bundle key (null: no such game, or it has no clickable version)
+export async function resolveGame(game: string): Promise<{ game: string; title?: string; error?: string }> {
+  try {
+    const res = await authedFetch(`/api/custom/markup/agent/resolve?game=${encodeURIComponent(game)}`);
+    const j = await res.json().catch(() => ({})) as { game?: string; title?: string; error?: string; message?: string };
+    return res.ok && j.game ? { game: j.game, title: j.title } : { game: '', error: j.error || j.message || `error ${res.status}` };
+  } catch { return { game: '', error: 'no connection' }; }
+}
 export async function fetchGames(): Promise<GameWait[] | null> {
   try {
     const res = await authedFetch('/api/custom/markup/games', { headers: guestHeaders() });

@@ -10,7 +10,9 @@ import { authedFetch } from '../../pocketbase/pocketbase';
 import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
 import type { Px } from '../Markup/model';
 import { PageCut, PageTiles } from '../Markup/PageCanvas';
-import { GameWait, fetchGames } from '../Markup/sync';
+import { SrvRow, decideEdit } from '../Markup/sync';
+import MarkupGamePicker from './MarkupGamePicker';
+import { Change } from './MarkupSheet';
 import { BAD, Btn, DIM, Fld, OK, WARN } from '../Markup/ui';
 
 interface StCard { no: number; id: string; page: number; b: Px; n: string; price: string; gs: string[]; rules: number; gone: boolean; open: number; line: string }
@@ -30,7 +32,13 @@ const HELP = `One line = one action. Start with the card: #12, @id or "Name".
 #12 top up 20           the same; down / left / right; top =250 puts the edge at 250
 #12 move 10 -5          #12 grow 6 (minus shrinks)   #12 box x0 y0 x1 y1
 #12 del                 not a card; undel brings it back
-#12 join g3             #12 leave g3
+#12 join g3             #12 leave g3   #12 group g3 (its only group; group none)
+#12 requires #10,#11    any one of them; requires all #10,#11; requires 2 of #10-#14; requires g3
+#12 excludes #11 | g3   #12 note <words>   #12 unrule a0 (rule ids are in the card's line)
+group new p0 Spells | max 1, min 0      a new group (gets the next number gN)
+g3 name Spells; max 2; min 1; free 1; cards #12,#14-#18; del   (max 0 = any number)
+unit p => Points        one currency written several ways, the whole game (p2 unit p => Points: one page)
+#12,#14-#18 takes 0     several cards in one line
 #12 ups Better: 2 CP; Best: 4 CP      (ups none = no upgrades)
 add p0 100 200 400 500 Name | 3 CP    a missing card (page, frame, name, price)
 Several on one line: #12 name Fireball; price 3 MP; top -10
@@ -96,29 +104,45 @@ function PageView({ m, st, page, sel, onPick }: { m: BundleManifest; st: GameSta
   );
 }
 
-function GamePicker({ onOpen }: { onOpen: (key: string) => void }) {
-  const [key, setKey] = useState('');
-  const [games, setGames] = useState<GameWait[] | null>(null);
-  const [titles, setTitles] = useState<Record<string, string>>({});
-  useEffect(() => { void fetchGames().then((g) => setGames(g ?? [])); }, []);
-  useEffect(() => {
-    (games ?? []).slice(0, 30).forEach((g) => {
-      void fetchManifest(g.game).then((m) => m && setTitles((x) => ({ ...x, [g.game]: m.title })));
-    });
-  }, [games]);
+// the waiting player edits of one card, decided here: the same decide call as the sheet and the game's Edits panel
+function CardEdits({ game, card, onDone }: { game: string; card: StCard; onDone: () => void }) {
+  const [rows, setRows] = useState<SrvRow[] | null>(null);
+  const [why, setWhy] = useState('');
+  const [msg, setMsg] = useState('');
+  const load = useCallback(async () => {
+    try {
+      const res = await authedFetch(`/api/static/${game}/markup/edits?state=proposed&order=old&card=${encodeURIComponent(card.id)}`);
+      const j = await res.json().catch(() => ({})) as { items?: SrvRow[] };
+      setRows(res.ok ? (j.items ?? []).map((r) => (r.was ? { ...r, was: { ...r.was, c: r.was.c ?? [], rules: r.was.rules ?? [], gs: r.was.gs ?? [] } } : r)) : []);
+    } catch { setRows([]); }
+  }, [game, card.id]);
+  useEffect(() => { setRows(null); setMsg(''); void load(); }, [load]);
+  if (!card.open && !rows?.length) return null;
+  const decide = async (r: SrvRow, accept: boolean) => {
+    if (!accept && !why.trim()) { setMsg('A rejection needs a reason (the player reads it, in English).'); return; }
+    const x = await decideEdit(game, r.id, accept, accept ? '' : why.trim());
+    setMsg(x.error ? `Not done: ${x.error}` : `${accept ? 'Accepted' : 'Rejected'}.`);
+    if (!x.error) { void load(); onDone(); }
+  };
   return (
-    <Box>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 2, maxWidth: 560 }}>
-        <Fld value={key} onChange={setKey} label="Game bundle key" placeholder="Game bundle key" onEnter={() => key.trim() && onOpen(key.trim())} />
-        <Btn kind="primary" onClick={() => key.trim() && onOpen(key.trim())}>Open this game</Btn>
-      </Box>
-      <Typography sx={{ mb: 1 }}>Or a game with markup edits waiting:</Typography>
-      {games === null ? <Typography sx={{ color: DIM }}>Loading…</Typography> : games.slice(0, 30).map((g) => (
-        <Box key={g.game} sx={{ display: 'flex', gap: 1, alignItems: 'center', py: 0.4 }}>
-          <Btn small onClick={() => onOpen(g.game)}>Open</Btn>
-          <Typography sx={{ fontSize: 14 }}>{titles[g.game] ?? g.game} – {g.edits} waiting edits</Typography>
-        </Box>
-      ))}
+    <Box sx={{ border: `1px solid ${WARN}`, borderRadius: 1, p: 1 }}>
+      <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.5 }}>Waiting player edits of this card</Typography>
+      {rows === null ? <Typography sx={{ fontSize: 12.5, color: DIM }}>Loading…</Typography> : !rows.length ? <Typography sx={{ fontSize: 12.5, color: DIM }}>None left.</Typography> : (
+        <>
+          {rows.map((r) => (
+            <Box key={r.id} sx={{ py: 0.5, borderTop: '1px solid rgba(255,255,255,.08)', fontSize: 13 }}>
+              {[r.op, ...(r.more ?? [])].map((o, k) => <Change key={k} r={r} o={o} />)}
+              <Typography sx={{ fontSize: 12, color: DIM }}>by {r.by || (r.guest ? 'a guest' : 'someone')} · votes +{r.up}/−{r.down}{r.why ? ` · reason: ${r.why}` : ''}</Typography>
+              <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
+                <Btn small kind="primary" onClick={() => void decide(r, true)}>Accept – this edit</Btn>
+                <Btn small kind="danger" onClick={() => void decide(r, false)}>Reject – this edit</Btn>
+              </Box>
+            </Box>
+          ))}
+          <Fld value={why} onChange={setWhy} label="Reason for a rejection" placeholder="Reason for a rejection (the player reads it, English)" />
+        </>
+      )}
+      {msg && <Typography sx={{ fontSize: 12.5, mt: 0.5 }}>{msg}</Typography>}
     </Box>
   );
 }
@@ -143,14 +167,17 @@ export default function MarkupBench() {
   const reload = useCallback(async () => {
     if (!game) return;
     const r = await loadState(game);
-    if (typeof r === 'string') { setErr(r); setSt(null); } else { setErr(''); setSt(r); }
-  }, [game]);
+    if (typeof r === 'string') { setErr(r); setSt(null); return; }
+    setErr(''); setSt(r);
+    // a slug or a link in the address: the server found the key – keep that one, so links and commands use it
+    if (r.game !== game) setParams({ game: r.game }, { replace: true });
+  }, [game, setParams]);
   useEffect(() => {
     setSt(null); setM(null); setSel(null); setReply(null); setPage(0);
     if (!game) return;
     void reload();
-    void fetchManifest(game).then(setM);
   }, [game, reload]);
+  useEffect(() => { if (st?.game) void fetchManifest(st.game).then(setM); }, [st?.game]);
 
   const card = useMemo(() => st?.cards.find((c) => c.no === sel) ?? null, [st, sel]);
   const pick = (no: number) => {
@@ -180,7 +207,7 @@ export default function MarkupBench() {
     return (
       <Container maxWidth="lg" sx={{ py: 2 }}>
         <Typography variant="h5" sx={{ mb: 1 }}>Markup by typed commands</Typography>
-        <GamePicker onOpen={(k) => setParams({ game: k })} />
+        <MarkupGamePicker onOpen={(k) => setParams({ game: k })} intro="Pick a game – the most liked first – or open any game by its link, slug or key." />
       </Container>
     );
   }
@@ -193,6 +220,7 @@ export default function MarkupBench() {
         <Typography sx={{ fontSize: 13, color: DIM }}>key {game}</Typography>
         <Link href={`/game/${m?.card ?? m?.game ?? game}`} target="_blank" rel="noopener" sx={{ fontSize: 13 }}>Open the game page</Link>
         <Btn small onClick={() => void reload()}>Reload the markup</Btn>
+        <Link href={`/moderator/agent?game=${encodeURIComponent(game)}`} sx={{ fontSize: 13 }}>Decide the waiting edits on a sheet</Link>
       </Box>
       {err && <Typography sx={{ color: BAD, mb: 1 }}>{err}</Typography>}
       {st && (
@@ -215,6 +243,7 @@ export default function MarkupBench() {
               <Typography sx={{ fontSize: 13, wordBreak: 'break-word' }}>{card.line}{card.open ? ` · ${card.open} waiting` : ''}</Typography>
             </Box>
           )}
+          {card && <CardEdits key={card.id} game={game} card={card} onDone={() => void reload()} />}
           <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Commands (one action per line)</Typography>
           <Box component="textarea" ref={area} value={text} aria-label="Commands" spellCheck={false}
             onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setText(e.target.value)}

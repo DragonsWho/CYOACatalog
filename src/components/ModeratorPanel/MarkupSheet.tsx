@@ -34,7 +34,7 @@ const BIG_AUTO = 450; // page px: cards taller than this are unreadable in a nin
 const SPAM_DAYS = 7;
 
 type Verb = 'ok' | 'no' | 'skip' | 'more' | 'spam';
-interface Step { verb: Verb; items: number[]; why: string }
+interface Step { verb: Verb; items: number[]; why: string; by?: string } // by: every waiting edit of this author
 interface Plan { steps: Step[]; error?: string }
 const VERBS: Record<string, Verb> = { ok: 'ok', accept: 'ok', yes: 'ok', no: 'no', reject: 'no', skip: 'skip', leave: 'skip', more: 'more', spam: 'spam' };
 
@@ -44,7 +44,9 @@ const VERBS: Record<string, Verb> = { ok: 'ok', accept: 'ok', yes: 'ok', no: 'no
 function parseSheet(text: string, n: number): Plan {
   const steps: Step[] = [];
   const used = new Map<number, Verb>();
-  const parts = text.split('\n').flatMap((l) => l.split(new RegExp(`;\\s*(?=(?:${Object.keys(VERBS).join('|')})\\b)`, 'i')));
+  // a ";" starts the next command only before a verb and its numbers ("; ok 3", "; no all", "; no by Ann"), so a
+  // reason may hold "; No one reads it that way"
+  const parts = text.split('\n').flatMap((l) => l.split(new RegExp(`;\\s*(?=(?:${Object.keys(VERBS).join('|')})\\s+(?:\\d|all\\b|rest\\b|by\\b))`, 'i')));
   for (const raw of parts) {
     let part = raw.trim().replace(/;$/, '').trim();
     if (!part) continue;
@@ -56,6 +58,13 @@ function parseSheet(text: string, n: number): Plan {
     if (!verb) return { steps, error: `“${v}” – use ok, no, skip, more or spam` };
     const items: number[] = [];
     const args = rest.join(' ').replace(/,/g, ' ').trim();
+    const byM = /^by\s+(\S.*)$/i.exec(args);
+    if (byM) { // "no by Ann -- reason": every waiting edit of Ann in the game, on the sheet or not
+      if (verb !== 'ok' && verb !== 'no' && verb !== 'skip') return { steps, error: `${v} by …: ok, no or skip` };
+      if (verb === 'no' && !why) return { steps, error: `no by ${byM[1]}: say why after “ -- ” (the player reads it)` };
+      steps.push({ verb, items: [], why, by: byM[1].trim() });
+      continue;
+    }
     if (args.toLowerCase() === 'all' || args.toLowerCase() === 'rest') {
       for (let i = 1; i <= n; i++) if (!used.has(i) || args.toLowerCase() === 'all') items.push(i);
     } else {
@@ -115,7 +124,20 @@ export function Change({ r, o }: { r: SrvRow; o: MkOp }) {
 // a card / group id in words: "0:mighty morphing~2" → "mighty morphing", "0:§perks" → "perks"
 const idName = (id: string) => (id.includes('§') ? id.split('§')[1] : /^\d+:new-/.test(id) ? 'a new card' : id.replace(/^\d+:/, '').replace(/~\d+$/, '')) || id;
 // a card the action names: its desk number and name when the feed sent them ("#12 Fireball"), else its id in words
-const nameOf = (r: SrvRow, id: string) => { const x = r.refs?.[id]; return x ? `#${x.no} ${x.n || '(no name)'}` : idName(id); };
+const nameOf = (r: SrvRow, id: string) => {
+  const x = r.refs?.[id];
+  if (x?.g) return `g${x.no} “${x.n || '(no name)'}”`;
+  return x ? `#${x.no} ${x.n || '(no name)'}` : /^g-/.test(id) ? 'a new group' : idName(id);
+};
+// a line of the result: the card (#12 Fireball), the group (g3 “Spells”), or the game
+function rowLabel(r: SrvRow): string {
+  const g = groupOf(r);
+  if (g) { const x = 'g' in r.op ? r.refs?.[String(r.op.g)] : undefined; return `${x ? `g${x.no} ` : ''}group “${g}”`; }
+  if (!r.op.card) return 'the whole game';
+  if (r.op.op === 'add') return `new card “${r.op.n || 'unnamed'}”`;
+  return nameOf(r, r.op.card);
+}
+const boxWords = (b?: Px | null) => (b ? `[${b.map((v) => Math.round(v)).join(' ')}]` : '?');
 // a rule in words: what it is about, not only its kind ("requires #3 Appearance | #9 Glamor “Requires the upgrade…”")
 function ruleWords(x: MkRule, nm: (id: string) => string = idName): string {
   const cards = x.cards?.length ? ` ${x.cards.map(nm).join(x.need === 0 ? ' & ' : ' | ')}` : '';
@@ -147,8 +169,8 @@ function changeText(r: SrvRow, o: MkOp): string {
       }
       return old ? `rule ${ruleWords(old, nm)} → ${ruleWords(o.rule, nm)}${then}` : `rule + ${ruleWords(o.rule, nm)}${then}`;
     }
-    case 'unrule': { const old = was?.rules?.find((x) => x.id === o.rid); return `rule removed${old ? `: ${ruleWords(old, nm)}` : ''}`; }
-    case 'group': return `${nameOf(r, o.card)} ${o.on ? 'joins' : 'leaves'} group “${r.wasG?.n || (r.op.op === 'sec' && r.op.g === o.g ? r.op.n : '') || idName(o.g)}”`;
+    case 'unrule': { const old = was?.rules?.find((x) => x.id === o.rid); return `rule removed: ${old ? ruleWords(old, nm) : `${o.rid} (already gone from the card)`}`; }
+    case 'group': return `${nameOf(r, o.card)} ${o.on ? 'joins' : 'leaves'} ${r.refs?.[o.g] ? nameOf(r, o.g) : `group “${r.wasG?.n || (r.op.op === 'sec' && r.op.g === o.g ? r.op.n : '') || idName(o.g)}”`}`;
     case 'sec': return `group “${o.n || r.wasG?.n || idName(o.g)}”: ${opText(o)}${r.wasG ? ` (was: ${opText({ ...o, ...r.wasG, op: 'sec' } as MkOp)})` : ''}`;
     case 'unsec': return `NOT A GROUP: “${r.wasG?.n || idName(o.g)}”`;
     case 'grule': return `group rule + ${ruleWords(o.rule, nm)}`;
@@ -158,12 +180,24 @@ function changeText(r: SrvRow, o: MkOp): string {
     case 'takes': return `takes ${o.takes === 0 ? 'any number' : o.takes}`;
     case 'add': return `new card “${o.n}”${o.c.length ? ` ${priceText(o.c)}` : ' (empty frame)'}`;
     case 'del': return 'NOT A CARD';
-    case 'box': return 'frame moved';
+    case 'box': return `frame ${boxWords(was?.b)} → ${boxWords(o.b)}`;
+    case 'look': return `the game's frame colour → ${o.col}`;
+    case 'style': return `${o.st === 'pick' ? 'look of picked cards' : 'look of cards that do not fit'} → ${Object.entries(o.s ?? {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'plain'}`;
     default: return opText(o);
   }
 }
 
-interface Ver { no: number; r: SrvRow }
+// twins: the same change sent by others (or again) – one line on the sheet, decided together
+interface Ver { no: number; r: SrvRow; twins?: SrvRow[] }
+
+// an action's change without who / why / ids: the same key = the same change
+const opsKey = (r: SrvRow) => JSON.stringify([r.op, ...(r.more ?? [])].map((o) => {
+  const { id: _i, why: _w, seq: _s, batch: _b, share: _h, ref: _r, ...rest } = o as unknown as Record<string, unknown>;
+  void _i; void _w; void _s; void _b; void _h; void _r;
+  return rest;
+}));
+// the field an op changes: two versions of one field are alternatives; a join and a leave of other groups are not
+const fieldOf = (o: MkOp) => `${o.op === 'undel' ? 'del' : o.op === 'unrule' ? 'rule' : o.op}|${o.card}|${'g' in o ? o.g : ''}|${o.op === 'rule' ? o.rule.id : o.op === 'unrule' ? o.rid : ''}`;
 
 // the group a row is about when it edits a group itself (made, renamed, limit, its rule, removed): its name
 function groupOf(r: SrvRow): string | null {
@@ -196,7 +230,7 @@ interface Block { key: string; vers: Ver[] }
 function buildBlocks(left: SrvRow[], size: number): Block[] {
   const byCard = new Map<string, SrvRow[]>();
   for (const r of left) { const k = cardKey(r); const a = byCard.get(k); if (a) a.push(r); else byCard.set(k, [r]); }
-  const groups: SrvRow[][] = [];
+  const groups: { r: SrvRow; twins: SrvRow[] }[][] = [];
   const took = new Set<string>();
   let n = 0;
   for (const r of left) {
@@ -206,13 +240,20 @@ function buildBlocks(left: SrvRow[], size: number): Block[] {
     took.add(k);
     // whole cards until the sheet has its versions (a card's versions are never split); a new frame first, the
     // edits on it after
-    groups.push([...g].sort((a, b) => Number(b.op.op === 'add') - Number(a.op.op === 'add')).slice(0, BLOCK_MAX));
+    const vers: { r: SrvRow; twins: SrvRow[] }[] = [];
+    const seen = new Map<string, { r: SrvRow; twins: SrvRow[] }>();
+    for (const x of [...g].sort((a, b) => Number(b.op.op === 'add') - Number(a.op.op === 'add'))) {
+      const k = opsKey(x);
+      const had = seen.get(k);
+      if (had) had.twins.push(x); else { const v = { r: x, twins: [] }; seen.set(k, v); vers.push(v); }
+    }
+    groups.push(vers.slice(0, BLOCK_MAX));
     n += groups[groups.length - 1].length;
     if (n >= size) break;
   }
-  groups.sort((a, b) => a[0].op.page - b[0].op.page || yOf(a[0]) - yOf(b[0]));
+  groups.sort((a, b) => a[0].r.op.page - b[0].r.op.page || yOf(a[0].r) - yOf(b[0].r));
   let no = 0;
-  return groups.map((g): Block => ({ key: cardKey(g[0]), vers: g.map((r) => ({ no: ++no, r })) }));
+  return groups.map((g): Block => ({ key: cardKey(g[0].r), vers: g.map((v) => ({ no: ++no, r: v.r, twins: v.twins.length ? v.twins : undefined })) }));
 }
 const flat = (bs: Block[]) => bs.flatMap((b) => b.vers.map((v) => v.r));
 const rowName = (r: SrvRow) => r.was?.n || (r.op.op === 'add' ? r.op.n : '') || idName(r.op.card || ('g' in r.op ? String(r.op.g) : ''));
@@ -242,10 +283,14 @@ function CardBlock({ b, m, text, big, focus, rows, onMore }: {
   const after = b.vers.map((v) => [v.r.op, ...(v.r.more ?? [])].map(boxOf).find(Boolean)).find(Boolean) ?? members?.box ?? null;
   const base = before ?? after;
   const whole = !first.op.card && !grp && (first.op.op === 'budget' || first.op.op === 'look' || first.op.op === 'style');
-  const name = whole ? 'The whole game' : grp ? `Group “${grp}”` : first.was?.n || b.vers.map((v) => (v.r.op.op === 'add' ? v.r.op.n : '')).find(Boolean) || (isNewCard(first.op.card) ? 'a new card' : first.op.card || 'group');
+  const ref = first.op.card ? first.refs?.[first.op.card] : undefined;
+  const gref = grp && 'g' in first.op ? first.refs?.[String(first.op.g)] : undefined;
+  const name = whole ? 'The whole game' : grp ? `${gref ? `g${gref.no} ` : ''}Group “${grp}”` : `${ref && !ref.g ? `#${ref.no} ` : ''}${first.was?.n || b.vers.map((v) => (v.r.op.op === 'add' ? v.r.op.n : '')).find(Boolean) || (isNewCard(first.op.card) ? 'a new card' : first.op.card || 'group')}`;
   const rulesNow = !grp && first.was?.rules?.length ? first.was.rules.map((x) => ruleWords(x, (id) => nameOf(first, id))).join('; ') : '';
-  const kinds = new Set(b.vers.map((v) => v.r.op.op));
-  const fight = b.vers.length > 1 && kinds.size === 1;
+  // alternatives: two versions setting one field to different values (twins are one version already)
+  const fields = new Map<string, number>();
+  for (const v of b.vers) for (const f of new Set([v.r.op, ...(v.r.more ?? [])].map(fieldOf))) fields.set(f, (fields.get(f) ?? 0) + 1);
+  const fight = [...fields.values()].some((k) => k > 1);
   const picW = focus ? 190 : big ? 420 : 260;
   const picH = focus ? 210 : big ? 420 : 240;
   return (
@@ -276,7 +321,9 @@ function CardBlock({ b, m, text, big, focus, rows, onMore }: {
           const what = (joins.length > 1
             ? [...ops.filter((o) => o.op !== 'group').map((o) => changeText(r, o)), `${joins.filter((o) => o.op === 'group' && o.on).length ? `puts in ${joins.filter((o) => o.op === 'group' && o.on).length} cards` : ''}${joins.some((o) => o.op === 'group' && !o.on) ? ` takes out ${joins.filter((o) => o.op === 'group' && !o.on).length}` : ''}`.trim()]
             : ops.map((o) => changeText(r, o))).join('; ');
-          const meta = [`by ${r.by || (r.guest ? 'a guest' : 'someone')}`, `+${r.up}/−${r.down}`, r.why ? `“${r.why}”` : '', under ? 'ok takes the new card too' : '', r.risk?.length ? r.risk.join(', ') : ''].filter(Boolean).join(' · ');
+          const twins = b.vers.find((v) => v.r === r)?.twins ?? [];
+          const by = [r, ...twins].map((x) => x.by || (x.guest ? 'a guest' : 'someone'));
+          const meta = [`by ${[...new Set(by)].join(', ')}${twins.length ? ` (×${twins.length + 1}, decided together)` : ''}`, `+${r.up}/−${r.down}`, r.why ? `“${r.why}”` : '', under ? 'ok takes the new card too' : '', r.risk?.length ? r.risk.join(', ') : ''].filter(Boolean).join(' · ');
           return (
             <Box key={r.id} data-version={no} title={`${what} · ${meta}`} sx={{ display: 'flex', gap: 0.75, alignItems: 'baseline', fontSize: 13, py: 0.15, borderTop: '1px solid rgba(255,255,255,.06)', minWidth: 0 }}>
               <Box component="span" sx={{ fontWeight: 900, color: '#000', bgcolor: WARN, borderRadius: '4px', px: 0.6, flexShrink: 0, minWidth: 18, textAlign: 'center' }}>{no}</Box>
@@ -294,6 +341,8 @@ const HELP = `Type a decision and press Enter. Numbers are the versions (the ora
 ok 1-6 8 · ok all · ok rest (all not named yet)
 no 7 -- The card reads 3 CP   (the reason after " -- " is for the player, in English; it may hold ";")
 skip 9 – leave it to the players' vote · more 5 – the page around it (neighbours, the section's rules)
+no by Ann -- Prices are on the card – every waiting edit of one author (ok by / skip by too)
+The same change sent by several players is one line (×3), decided together. A rejected new frame takes the edits on it along.
 spam 4 -- Ads – undo all this author's edits in the game and block ${SPAM_DAYS} days: only spam, ads, vandalism; a few wrong edits are just "no"
 One block = one card: its text, then its waiting versions. Several versions of one thing: ok the right one, no the others.
 An edit on a player's new frame (a starting budget, often) takes the frame with it on ok.`;
@@ -354,6 +403,9 @@ export default function MarkupSheet() {
   }, [game, load]);
 
   const left = useMemo(() => (rows ?? []).filter((r) => !gone.has(r.id) && !skipped.has(r.id)), [rows, gone, skipped]);
+  // every edit still waiting here, the skipped ones too: an ok on an edit takes along the new card it stands on even
+  // when that card was skipped (the edit was stuck for good)
+  const waiting = useMemo(() => (rows ?? []).filter((r) => !gone.has(r.id)), [rows, gone]);
   const toVote = useMemo(() => (rows ?? []).filter((r) => skipped.has(r.id) && !gone.has(r.id)).length, [rows, gone, skipped]);
   const keepSkipped = (x: Set<string>) => {
     // the newest 500 – the list must not grow forever (a decided id in it does no harm)
@@ -410,7 +462,13 @@ export default function MarkupSheet() {
     if (live.map((r) => r.id).join() !== sheet.map((r) => r.id).join()) { refuse(sheetDiff(sheet, live, new Map()), blocks); return; }
     setBusy(true);
     const used = new Set<string>();
-    for (const st of p.steps) for (const i of st.items) { const r = sheet[i - 1]; used.add(r.id); const a = st.verb === 'ok' ? addUnder(r, left) : undefined; if (a) used.add(a.id); }
+    for (const st of p.steps) for (const i of st.items) {
+      const r = sheet[i - 1];
+      used.add(r.id);
+      for (const t of view.flatMap((b) => b.vers).find((v) => v.r.id === r.id)?.twins ?? []) used.add(t.id);
+      const a = st.verb === 'ok' ? addUnder(r, waiting) : undefined;
+      if (a) used.add(a.id);
+    }
     const fresh = await fetchFeedIds(game, [...used]);
     if (!fresh) { setBusy(false); setPlan({ steps: [], error: 'Could not check the sheet with the site – nothing was done. Press Enter again.' }); return; }
     const now = new Map(fresh.map((r) => [r.id, r]));
@@ -434,13 +492,44 @@ export default function MarkupSheet() {
     const drop = new Set(gone);
     const skip = new Set(skipped);
     let respam = false;
+    // the same change by others is decided with the line; a decision on a whole author's edits ("no by Ann")
+    const twinsOf = (r: SrvRow) => view.flatMap((b) => b.vers).find((v) => v.r.id === r.id)?.twins ?? [];
+    const decideAll = async (r: SrvRow, accept: boolean, why: string, name: string) => {
+      const x = await decideEdit(game, r.id, accept, why);
+      if (x.error) { out.push(`${name}: ${x.error}`); return false; }
+      drop.add(r.id);
+      let k = 0;
+      for (const t of twinsOf(r)) if (!(await decideEdit(game, t.id, accept, why)).error) { drop.add(t.id); k++; }
+      out.push(`${name}: ${x.state ?? (accept ? 'accepted' : 'rejected')}${k ? ` (+${k} the same)` : ''}`);
+      // a new frame turned down: the edits that stand on it can't go out – turned down with it
+      if (!accept && r.op.op === 'add') {
+        for (const d of waiting.filter((y) => y.id !== r.id && y.op.card === r.op.card && !drop.has(y.id))) {
+          if (!(await decideEdit(game, d.id, false, 'The new card it stands on was turned down')).error) { drop.add(d.id); out.push(`  ${rowLabel(d)}: rejected with its card`); }
+        }
+      }
+      return true;
+    };
     for (const s of p.steps) {
       if (s.verb === 'more') { setMore(sheet[s.items[0] - 1]); continue; }
-      for (const i of s.items) {
+      if (s.by) { // every loaded waiting edit of this author
+        const who = s.by.toLowerCase();
+        const mine = (rows ?? []).filter((r) => !drop.has(r.id) && (r.by || '').toLowerCase() === who);
+        if (!mine.length) { out.push(`by ${s.by}: no waiting edits of this author loaded`); continue; }
+        let k = 0;
+        for (const r of mine) {
+          if (s.verb === 'skip') { skip.add(r.id); k++; continue; }
+          if (!(await decideEdit(game, r.id, s.verb === 'ok', s.verb === 'ok' ? '' : s.why)).error) { drop.add(r.id); k++; }
+        }
+        out.push(`by ${s.by}: ${k} of ${mine.length} ${s.verb === 'ok' ? 'accepted' : s.verb === 'no' ? 'rejected' : 'left to the vote'}${next ? ' (the loaded ones – more may come)' : ''}`);
+        continue;
+      }
+      // a new card or group first: the edits that stand on it go out in the same Enter
+      const items = s.verb === 'ok' ? [...s.items].sort((a, b) => Number(!['add', 'sec'].includes(sheet[a - 1].op.op)) - Number(!['add', 'sec'].includes(sheet[b - 1].op.op))) : s.items;
+      for (const i of items) {
         const r = sheet[i - 1];
         if (drop.has(r.id)) continue; // taken along with an earlier one
-        const name = `${i} (${r.was?.n || idName(r.op.card)})`;
-        if (s.verb === 'skip') { skip.add(r.id); out.push(`${name}: left to the players' vote`); continue; }
+        const name = `${i} (${rowLabel(r)})`;
+        if (s.verb === 'skip') { skip.add(r.id); for (const t of twinsOf(r)) skip.add(t.id); out.push(`${name}: left to the players' vote`); continue; }
         if (s.verb === 'spam') {
           const x = await rollbackAuthor(game, r.id, s.why, false, SPAM_DAYS);
           if (x.error) out.push(`${name}: ${x.error}`);
@@ -448,16 +537,14 @@ export default function MarkupSheet() {
           continue;
         }
         if (s.verb === 'ok') {
-          const a = addUnder(r, left);
+          const a = addUnder(r, waiting);
           if (a && !drop.has(a.id)) {
             const x = await decideEdit(game, a.id, true, '');
             if (x.error) { out.push(`${name}: the new card it stands on was not accepted (${x.error}) – the edit waits`); continue; }
             drop.add(a.id); out.push(`${name}: the new card it stands on – ${x.state ?? 'accepted'}`);
           }
         }
-        const x = await decideEdit(game, r.id, s.verb === 'ok', s.verb === 'ok' ? '' : s.why);
-        if (x.error) out.push(`${name}: ${x.error}`);
-        else { drop.add(r.id); out.push(`${name}: ${x.state ?? (s.verb === 'ok' ? 'accepted' : 'rejected')}`); }
+        await decideAll(r, s.verb === 'ok', s.verb === 'ok' ? '' : s.why, name);
       }
     }
     setBusy(false);
@@ -542,7 +629,13 @@ export default function MarkupSheet() {
               ?? (!more.op.card && pg ? [0, 0, pg.w, 1] as Px : null);
             if (!b || !pg) return <Typography sx={{ color: DIM }}>No place on the page.</Typography>;
             const col: Px = [0, Math.max(0, b[1] - 1200), pg.w, Math.min(pg.h, b[3] + 1200)];
-            return <Box sx={{ maxHeight: '75vh', overflowY: 'auto' }}><PageCut m={m} page={more.op.page} b={col} maxW={focus ? 580 : 1000} maxH={4000} pad={0} mark={boxOf(more.op) ?? more.was?.b} ghost={boxOf(more.op) && more.was ? more.was.b : null} color={WARN} /></Box>;
+            // opened at the card, not at the top of the cut (the cut is 1200 px of page above and below it)
+            const at = (el: HTMLDivElement | null) => {
+              if (!el || el.dataset.at === more.id) return;
+              el.dataset.at = more.id;
+              requestAnimationFrame(() => { el.scrollTop = ((b[1] - col[1]) / Math.max(1, col[3] - col[1])) * el.scrollHeight - el.clientHeight / 3; });
+            };
+            return <Box ref={at} sx={{ maxHeight: '75vh', overflowY: 'auto' }}><PageCut m={m} page={more.op.page} b={col} maxW={focus ? 580 : 1000} maxH={4000} pad={0} mark={boxOf(more.op) ?? more.was?.b} ghost={boxOf(more.op) && more.was ? more.was.b : null} color={WARN} /></Box>;
           })()}
         </Box>
       )}

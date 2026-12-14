@@ -410,8 +410,16 @@ func (n *mkNumbered) budgetText() string {
 
 // refsOf: the cards the ops name – the card each edits, the cards its rule points at – with their number (#N)
 func (st *markupState) refsOf(ops []markupOp) map[string]mkRef {
-	ids := map[string]bool{}
+	ids, gs := map[string]bool{}, map[string]bool{}
 	for _, o := range ops {
+		if g := o.str("g"); g != "" {
+			gs[g] = true
+		}
+		if r := asMap(o["rule"]); r != nil {
+			if g, _ := r["g"].(string); g != "" {
+				gs[g] = true
+			}
+		}
 		if c := o.str("card"); c != "" {
 			ids[c] = true
 		}
@@ -425,7 +433,7 @@ func (st *markupState) refsOf(ops []markupOp) map[string]mkRef {
 			}
 		}
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && len(gs) == 0 {
 		return nil
 	}
 	out := map[string]mkRef{}
@@ -433,6 +441,17 @@ func (st *markupState) refsOf(ops []markupOp) map[string]mkRef {
 		if ids[id] {
 			c := st.Cards[id]
 			out[id] = mkRef{N: c.N, No: i + 1, Page: c.Page, B: c.B}
+		}
+	}
+	// the groups it names, by their names and desk numbers (g3) – a player's new group was shown as "g-mxlv…"
+	for i, id := range st.gOrder {
+		if gs[id] {
+			g := st.Groups[id]
+			var b []any
+			for _, v := range g.B {
+				b = append(b, v)
+			}
+			out[id] = mkRef{N: g.Rule.str("n"), No: i + 1, Page: g.Page, B: b, G: true}
 		}
 	}
 	return out

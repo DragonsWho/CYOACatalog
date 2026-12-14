@@ -24,7 +24,8 @@ export interface SrvRow {
   state: SrvState; checked: boolean; mine: boolean; by: string; byId?: string; guest?: boolean;
   up: number; down: number; gup: number; gdown: number; my: number | null; notes?: SrvNote[];
   why: string; at: string; decided?: string; decidedWhy?: string; risk?: string[];
-  refs?: Record<string, { n: string; no: number; page: number; b: Px }>; // the cards the action names, with the agent desk's #numbers
+  // the cards the action names, with the agent desk's #numbers; g: a group (no = its g-number, since 2026-12-15)
+  refs?: Record<string, { n: string; no: number; page: number; b: Px; g?: boolean }>;
 }
 
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };

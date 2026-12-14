@@ -748,6 +748,20 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 	if err := ck.checkMarkupBatch(ops); err != nil {
 		return nil, lvl, mkFail(http.StatusBadRequest, "%s", err.Error())
 	}
+	if lvl != mkMod {
+		// nothing new: refused, so it does not wait on the sheet
+		same := true
+		for _, o := range ops {
+			same = same && !mkIsRequest(o.str("op")) && mkNoChange(st, o)
+		}
+		if same {
+			return nil, lvl, mkFail(http.StatusBadRequest, "this changes nothing – the markup already says so")
+		}
+		// the same change turned down before for this author: refused with the moderator's reason
+		if bad := s.turnedDown(game, a, ops); bad != "" {
+			return nil, lvl, mkFail(http.StatusConflict, "this edit was turned down before: %s", bad)
+		}
+	}
 	state0, checked0 := markupNewState(lvl)
 	if len(hold) > 0 && hold[0] {
 		state0, checked0 = "proposed", false
@@ -854,6 +868,9 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 		if err != nil {
 			log.Printf("markup: save %s: %v", game, err)
 			return res, lvl, mkFail(http.StatusInternalServerError, "save failed")
+		}
+		if state == "proposed" {
+			s.replaceOwn(game, a, head, group)
 		}
 		if state == "accepted" {
 			moved = true
@@ -997,6 +1014,84 @@ func normUnits(ops []markupOp, have map[string]string) []string {
 	return fresh
 }
 
+// mkNoChange: an op that leaves the card as it is ("+3 → +3", a name it has, a group it is in, a twin rule)
+func mkNoChange(st *markupState, o markupOp) bool {
+	c := st.card(o.str("card"))
+	if c == nil {
+		return false
+	}
+	js := func(v any) string {
+		if a, ok := v.([]any); ok && len(a) == 0 || v == nil {
+			return "[]"
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	switch o.str("op") {
+	case "cost":
+		return js(o["c"]) == js(c.C)
+	case "name":
+		return strings.TrimSpace(o.str("n")) == strings.TrimSpace(c.N)
+	case "takes":
+		a, _ := mkNum(o["takes"])
+		b, _ := mkNum(c.Takes)
+		return a == b
+	case "box":
+		return js(o["b"]) == js(c.B)
+	case "ups":
+		return js(o["ups"]) == js(c.Ups)
+	case "group":
+		return contains(c.Gs, o.str("g")) == (o["on"] == true)
+	case "del":
+		return c.Gone
+	case "undel":
+		return !c.Gone
+	case "rule":
+		if r := asMap(o["rule"]); r != nil {
+			for _, x := range c.Rules {
+				if m, _ := x.(map[string]any); m != nil && (m["id"] == r["id"] && js(m) == js(r) || m["id"] != r["id"] && mkRuleKey(m) == mkRuleKey(r)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// sweepNoops: waiting edits that change nothing on the markup as it is out now (it already says so – often after a
+// moderator's markup) close as withdrawn: not the proposer's fault, they only clog the sheet. Run as the desk opens
+// a game's queue.
+func (s *markupSvc) sweepNoops(game string) int {
+	st, err := s.state(game, s.accepted(game), 0)
+	if err != nil {
+		return 0
+	}
+	byBatch := map[string][]*core.Record{}
+	var order []string
+	for _, r := range s.rows(dbx.HashExp{"game": game, "state": "proposed"}) {
+		if mkIsRequest(r.GetString("op")) {
+			continue
+		}
+		b := r.GetString("batch")
+		if byBatch[b] == nil {
+			order = append(order, b)
+		}
+		byBatch[b] = append(byBatch[b], r)
+	}
+	n := 0
+	for _, b := range order {
+		all := true
+		for _, r := range byBatch[b] {
+			all = all && mkNoChange(st, rowOp(r))
+		}
+		if all {
+			s.setBatchState(byBatch[b], "withdrawn", s.agentID(), "Changes nothing – the markup already says so")
+			n++
+		}
+	}
+	return n
+}
+
 // mkCardCol: the card id as the `card` column holds it (text, max 160). An auto id is the card's name and may be
 // longer; the full id stays in `data`. Without the cut such an edit failed to save (500) and, being "try again
 // later" to the client, held the player's whole queue.
@@ -1078,6 +1173,63 @@ func (s *markupSvc) actionsSince(a mkActor, d time.Duration) map[string]bool {
 		}
 	}
 	return out
+}
+
+// turnedDown: the reason a moderator gave when this author's same change (field and value) was rejected in this game
+// ("" = never) – a refusal did not stop the same player sending it again
+func (s *markupSvc) turnedDown(game string, a mkActor, ops []markupOp) string {
+	want := map[string]string{}
+	for _, o := range ops {
+		if k, _ := mkFieldKey(o); k != "" {
+			want[k] = mkValue(o)
+		}
+	}
+	if len(want) == 0 {
+		return ""
+	}
+	for _, r := range s.rows(dbx.HashExp{"game": game, "state": "rejected"}, a.authorExp()) {
+		if !a.owns(r) || strings.HasPrefix(r.GetString("decided_why"), mkCoveredWhy) {
+			continue
+		}
+		o := rowOp(r)
+		if k, _ := mkFieldKey(o); k != "" && want[k] == mkValue(o) {
+			if why := r.GetString("decided_why"); why != "" {
+				return why
+			}
+			return "no reason given"
+		}
+	}
+	return ""
+}
+
+// replaceOwn: an author's new proposal replaces their own older ones on the same fields (a second version of the
+// same price): those are withdrawn, so the sheet shows the latest only
+func (s *markupSvc) replaceOwn(game string, a mkActor, head *core.Record, ops []markupOp) {
+	keys := map[string]bool{}
+	for _, o := range ops {
+		if k, _ := mkFieldKey(o); k != "" {
+			keys[k] = true
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	byBatch := map[string][]*core.Record{}
+	for _, r := range s.ownOpen(game, a) {
+		if r.GetString("batch") != head.GetString("batch") {
+			byBatch[r.GetString("batch")] = append(byBatch[r.GetString("batch")], r)
+		}
+	}
+	for _, rows := range byBatch {
+		all := true
+		for _, r := range rows {
+			k, _ := mkFieldKey(rowOp(r))
+			all = all && k != "" && keys[k]
+		}
+		if all {
+			s.setBatchState(rows, "withdrawn", "", "Replaced by a newer version")
+		}
+	}
 }
 
 // mkCover: a waiting proposal that an action covers – every op of it is on a field the action sets; same = it sets
@@ -1793,6 +1945,7 @@ type mkRef struct {
 	No   int    `json:"no"`
 	Page int    `json:"page"`
 	B    []any  `json:"b"`
+	G    bool   `json:"g,omitempty"` // a group: No is its g-number
 }
 
 func (s *markupSvc) username(cache map[string]string, uid string) string {
@@ -2010,9 +2163,23 @@ func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, strin
 		sort.Slice(list, func(i, j int) bool { return list[i].seq < list[j].seq })
 		acc := s.accepted(g)
 		ai := 0
+		// a waiting edit is judged against the markup as it is out now (later accepted edits and the moderators'
+		// markup included), not as it was when the edit was sent
+		var now *markupState
+		for _, p := range list {
+			if out[p.row].State == "proposed" && now == nil {
+				if x, err := s.state(g, acc, 0); err == nil {
+					now = x
+				}
+			}
+		}
 		for _, p := range list {
 			for ; ai < len(acc) && rowSeq(acc[ai]) < p.seq; ai++ {
 				st.apply(rowOp(acc[ai]))
+			}
+			st := st
+			if out[p.row].State == "proposed" && now != nil {
+				st = now
 			}
 			switch p.head.str("op") {
 			case "sec", "unsec", "grule", "gunrule":
@@ -2096,10 +2263,17 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 			total, done := s.feedCount(key, f, viewer(e))
 			return e.JSON(http.StatusOK, map[string]any{"items": []mkRow{}, "next": "", "total": total, "done": done})
 		}
+		swept := 0
+		if q.Get("count") == "1" && f.State == "proposed" && f.Cursor == "" {
+			swept = s.sweepNoops(key) // the desk opens the queue: edits that change nothing go first
+		}
 		rows, next := s.feed(key, f, viewer(e))
 		out := map[string]any{"items": rows, "next": next}
 		if q.Get("count") == "1" {
 			out["total"], out["done"] = s.feedCount(key, f, viewer(e))
+			if swept > 0 {
+				out["swept"] = swept
+			}
 		}
 		return e.JSON(http.StatusOK, out)
 	}))

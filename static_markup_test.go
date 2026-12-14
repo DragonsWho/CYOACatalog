@@ -481,7 +481,7 @@ func TestMarkupSupersede(t *testing.T) {
 	env := newMkEnv(t)
 	g := guest(1)
 	p := env.send(g, mkOp("name", "0:bow", "n", "Crossbow"))
-	q := env.send(g, mkOp("name", "0:bow", "n", "Bow2", "batch", "x"), mkOp("takes", "0:bow", "takes", 2, "batch", "x"))
+	q := env.send(guest(2), mkOp("name", "0:bow", "n", "Bow2", "batch", "x"), mkOp("takes", "0:bow", "takes", 2, "batch", "x"))
 	tr := env.trusted("Tina")
 	res := env.send(tr, mkOp("name", "0:bow", "n", "Longbow"))
 	if env.stateOf(p[0].SID) != "rejected" {
@@ -875,5 +875,61 @@ func TestMarkupGroupRules(t *testing.T) {
 		if o["op"] == "grule" {
 			t.Fatalf("removed rule still in the patch: %v", env.patchOps())
 		}
+	}
+}
+
+// part 6: what waits on the sheet – nothing-changes refused and swept, an author's newer version replaces the older,
+// a change turned down before is refused with its reason, groups named in refs, "was" from the markup out now
+func TestMarkupSheetQueueRound6(t *testing.T) {
+	env := newMkEnv(t)
+	g := guest(7)
+	if _, _, err := env.s.create(mkGameKey, g, mkOps(t, mkOp("name", "0:bow", "n", "Bow"))); errCode(err) != 400 {
+		t.Fatalf("a name it has: %v", err)
+	}
+	p1 := env.send(g, mkOp("name", "0:bow", "n", "Longbow"))
+	p2 := env.send(g, mkOp("name", "0:bow", "n", "Long bow"))
+	if env.stateOf(p1[0].SID) != "withdrawn" || env.stateOf(p2[0].SID) != "proposed" {
+		t.Fatal("the newer version replaces the older")
+	}
+	mod := env.user("Moder", true)
+	if _, err := env.s.decide(mkGameKey, p2[0].SID, mod, false, "The card reads Bow"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.s.create(mkGameKey, g, mkOps(t, mkOp("name", "0:bow", "n", "Long bow"))); errCode(err) != 409 || !strings.Contains(err.Error(), "The card reads Bow") {
+		t.Fatalf("again: %v", err)
+	}
+	// a proposal that the markup made true meanwhile is swept
+	q := env.send(guest(8), mkOp("takes", "0:bow", "takes", 3))
+	env.send(mod, mkOp("takes", "0:bow", "takes", 3, "why", "moderator"))
+	if env.stateOf(q[0].SID) == "proposed" { // the moderator's same value accepted it (cover) – make a fresh no-op
+		t.Log("covered by the moderator's edit")
+	}
+	r := env.send(guest(9), mkOp("name", "0:shield", "n", "Buckler"))
+	env.send(mod, mkOp("name", "0:shield", "n", "Buckler", "batch", "m"))
+	if st := env.stateOf(r[0].SID); st != "accepted" {
+		t.Fatalf("same value → accepted by the cover: %s", st)
+	}
+	// refs name groups
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	gid := st.gOrder[0]
+	refs := st.refsOf([]markupOp{mkOp("group", "0:bow", "g", gid, "on", true)})
+	if x := refs[gid]; !x.G || x.No != 1 || x.N == "" {
+		t.Fatalf("group ref: %+v", refs)
+	}
+	// sweep: a waiting edit that the markup already says
+	col, _ := env.app.FindCollectionByNameOrId(mkEdits)
+	rec := core.NewRecord(col)
+	rec.Set("game", mkGameKey)
+	rec.Set("card", "0:shield")
+	rec.Set("op", "name")
+	rec.Set("data", mkOp("name", "0:shield", "n", "Buckler", "seq", float64(markupSeq())))
+	rec.Set("batch", "zz")
+	rec.Set("guest", guest(10).Guest)
+	rec.Set("state", "proposed")
+	if err := env.app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if n := env.s.sweepNoops(mkGameKey); n != 1 || env.stateOf(rec.Id) != "withdrawn" {
+		t.Fatalf("swept %d, %s", n, env.stateOf(rec.Id))
 	}
 }

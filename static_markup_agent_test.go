@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -666,5 +667,21 @@ func TestMarkupAgentGroupsRound5(t *testing.T) {
 	st.apply(markupOp{"op": "rule", "card": "0:bow", "page": float64(0), "rule": map[string]any{"id": "x1", "k": "requires", "t": "SHIELD REQUIRED"}})
 	if txt := numberState(st).cardLine("0:bow"); !strings.Contains(txt, "text only – checks nothing; its words name #2 Shield") {
 		t.Fatalf("text-only rule: %s", txt)
+	}
+}
+
+// part 7: a page uploaded twice is named, with the command that takes its cards out
+func TestMarkupAgentRepeatedPage(t *testing.T) {
+	env := newMkEnv(t)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	st.Pages = append(st.Pages, st.Pages[0])
+	for i, nm := range []string{"Sword", "Shield", "Bow", "Axe"} {
+		st.apply(markupOp{"op": "add", "card": fmt.Sprintf("0:x%d", i), "page": float64(0), "b": []any{float64(10), float64(1000 + 50*i), float64(90), float64(1040 + 50*i)}, "n": nm + " extra", "c": []any{}})
+		st.apply(markupOp{"op": "add", "card": fmt.Sprintf("1:y%d", i), "page": float64(1), "b": []any{float64(10), float64(100 + 50*i), float64(90), float64(140 + 50*i)}, "n": nm, "c": []any{}})
+	}
+	st.apply(markupOp{"op": "add", "card": "0:axe", "page": float64(0), "b": []any{float64(500), float64(1500), float64(600), float64(1600)}, "n": "Axe", "c": []any{}})
+	txt := numberState(st).text(nil, -1)
+	if !strings.Contains(txt, "REPEATED PAGE: p1 repeats p0 (4 of 4 card names the same)") || !strings.Contains(txt, "del") {
+		t.Fatalf("repeated page:\n%s", txt)
 	}
 }

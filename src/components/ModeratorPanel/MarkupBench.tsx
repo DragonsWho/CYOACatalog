@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Checkbox, Container, FormControlLabel, Link, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import { authedFetch } from '../../pocketbase/pocketbase';
-import { BundleManifest, fetchManifest } from '../StaticViewer/bundle';
+import { BundleManifest, PageText, fetchBundleJson, fetchManifest } from '../StaticViewer/bundle';
 import type { Px } from '../Markup/model';
 import { PageCut, PageTiles } from '../Markup/PageCanvas';
 import { SrvRow, decideEdit } from '../Markup/sync';
@@ -38,6 +38,14 @@ const coveredText = (c: Covered | undefined, will: boolean) => {
 };
 
 const PAGE_W = 760;
+const PREFS = 'mk.bench'; // blur / compact, kept for the browser
+
+// the recognised text lines inside a box (a little slack), in reading order – the card's words, a heading's words
+function textIn(t: PageText | undefined, b: Px | null): string {
+  if (!t || !b) return '';
+  const k = 8;
+  return t.lines.filter((l) => l.b[0] >= b[0] - k && l.b[1] >= b[1] - k && l.b[2] <= b[2] + k && l.b[3] <= b[3] + k).map((l) => l.t).join(' ');
+}
 const GROUP = '#64b5f6';
 
 const HELP = `One line = one action. Start with the card: #12, @id or "Name".
@@ -98,39 +106,55 @@ async function sendCmd(body: { game: string; text: string; why: string; dry: boo
   }
 }
 
-// the page with every frame numbered; a click picks the card
-function PageView({ m, st, page, sel, onPick }: { m: BundleManifest; st: GameState; page: number; sel: number | null; onPick: (no: number) => void }) {
+// the page with every frame numbered; a click picks the card (or a group's number tag: the group). The labels sit
+// above the frames, see-through, so a price in a card's corner stays readable; room above and below the page lets a
+// first card or a heading scroll into reach. blur: the pictures blurred (an NSFW game under the SFW filter).
+function PageView({ m, st, page, sel, onPick, onGroup, blur, compact }: {
+  m: BundleManifest; st: GameState; page: number; sel: number | null; onPick: (no: number) => void; onGroup: (no: string) => void;
+  blur: boolean; compact: boolean;
+}) {
   const [w, h] = st.pages[page] ?? [1, 1];
   const s = PAGE_W / w;
+  const tiles = m.pages[page]?.tiles.length ?? 0;
+  const [got, setGot] = useState(0);
+  useEffect(() => setGot(0), [m, page]);
+  const onTile = useCallback(() => setGot((x) => x + 1), []);
   return (
-    <Box sx={{ position: 'relative', width: PAGE_W, height: h * s, bgcolor: '#1a1a1a', borderRadius: 1, overflow: 'hidden', flexShrink: 0 }}>
-      <Box sx={{ position: 'absolute', inset: 0 }}><PageTiles m={m} page={page} /></Box>
-      {st.groups.filter((g) => g.page === page && g.b).map((g) => {
-        const b = g.b as Px;
-        return (
-          <Box key={g.id} title={g.line} sx={{
-            position: 'absolute', left: b[0] * s, top: b[1] * s, width: (b[2] - b[0]) * s, height: (b[3] - b[1]) * s,
-            outline: `1.5px dashed ${GROUP}`, outlineOffset: -1, pointerEvents: 'none', opacity: g.gone ? 0.35 : 0.9,
-          }}>
-            <Box component="span" sx={{ position: 'absolute', right: 0, top: 0, px: 0.5, fontSize: 11, fontWeight: 800, bgcolor: GROUP, color: '#000' }}>{g.no}</Box>
-          </Box>
-        );
-      })}
-      {st.cards.filter((c) => c.page === page).map((c) => {
-        const on = c.no === sel;
-        const col = c.gone ? BAD : on ? '#fff' : c.open ? WARN : OK;
-        return (
-          <Box key={c.id} id={`mk-card-${c.no}`} title={c.line} onClick={() => onPick(c.no)} sx={{
-            position: 'absolute', left: c.b[0] * s, top: c.b[1] * s, width: (c.b[2] - c.b[0]) * s, height: (c.b[3] - c.b[1]) * s,
-            outline: `${on ? 3 : 1.5}px ${c.gone ? 'dashed' : 'solid'} ${col}`, outlineOffset: -1, cursor: 'pointer',
-            bgcolor: on ? 'rgba(255,255,255,.08)' : 'transparent',
-          }}>
-            <Box component="span" sx={{ position: 'absolute', left: 0, top: 0, px: 0.5, fontSize: 11.5, fontWeight: 800, bgcolor: col, color: '#000', maxWidth: '100%', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-              #{c.no} {c.n}
+    <Box sx={{ py: 3 }}>
+      <Box sx={{ position: 'relative', width: PAGE_W, height: h * s, bgcolor: '#1a1a1a', borderRadius: 1, flexShrink: 0 }}>
+        <Box sx={{ position: 'absolute', inset: 0, overflow: 'hidden', filter: blur ? 'blur(14px)' : undefined }}><PageTiles m={m} page={page} onTile={onTile} /></Box>
+        {got < tiles && (
+          <Typography sx={{ position: 'sticky', top: 8, zIndex: 3, mx: 'auto', width: 'fit-content', px: 1, borderRadius: 1, bgcolor: 'rgba(0,0,0,.75)', fontSize: 12.5 }}>
+            Loading the page… {got} of {tiles} parts
+          </Typography>
+        )}
+        {st.groups.filter((g) => g.page === page && g.b).map((g) => {
+          const b = g.b as Px;
+          return (
+            <Box key={g.id} title={g.line} sx={{
+              position: 'absolute', left: b[0] * s, top: b[1] * s, width: (b[2] - b[0]) * s, height: (b[3] - b[1]) * s,
+              outline: `1.5px dashed ${GROUP}`, outlineOffset: -1, pointerEvents: 'none', opacity: g.gone ? 0.35 : 0.9,
+            }}>
+              <Box component="button" type="button" onClick={() => onGroup(g.no)} sx={{ all: 'unset', pointerEvents: 'auto', cursor: 'pointer', position: 'absolute', right: 0, top: -17, px: 0.5, fontSize: 11, fontWeight: 800, bgcolor: GROUP, color: '#000', opacity: 0.85 }}>{g.no}</Box>
             </Box>
-          </Box>
-        );
-      })}
+          );
+        })}
+        {st.cards.filter((c) => c.page === page).map((c) => {
+          const on = c.no === sel;
+          const col = c.gone ? BAD : on ? '#fff' : c.open ? WARN : OK;
+          return (
+            <Box key={c.id} id={`mk-card-${c.no}`} title={c.line} onClick={() => onPick(c.no)} sx={{
+              position: 'absolute', left: c.b[0] * s, top: c.b[1] * s, width: (c.b[2] - c.b[0]) * s, height: (c.b[3] - c.b[1]) * s,
+              outline: `${on ? 3 : 1.5}px ${c.gone ? 'dashed' : 'solid'} ${col}`, outlineOffset: -1, cursor: 'pointer',
+              bgcolor: on ? 'rgba(255,255,255,.08)' : 'transparent',
+            }}>
+              <Box component="span" sx={{ position: 'absolute', left: 0, bottom: '100%', px: 0.4, fontSize: 11, fontWeight: 800, lineHeight: 1.35, bgcolor: col, color: '#000', opacity: on ? 1 : 0.72, maxWidth: '100%', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
+                #{c.no}{compact ? '' : ` ${c.n}`}
+              </Box>
+            </Box>
+          );
+        })}
+      </Box>
     </Box>
   );
 }
@@ -195,6 +219,16 @@ export default function MarkupBench() {
   const [allPages, setAllPages] = useState(false);
   const [problems, setProblems] = useState(false); // the reply: only lines with an error or a note
   const [ver, setVer] = useState(0); // bumped by every reload: the card's player edits reload with it
+  const [prefs, setPrefs] = useState<{ blur: boolean; compact: boolean }>(() => {
+    try { return { blur: false, compact: false, ...JSON.parse(localStorage.getItem(PREFS) ?? '{}') }; } catch { return { blur: false, compact: false }; }
+  });
+  const setPref = (p: Partial<{ blur: boolean; compact: boolean }>) => setPrefs((x) => {
+    const n = { ...x, ...p };
+    try { localStorage.setItem(PREFS, JSON.stringify(n)); } catch { /* private mode */ }
+    return n;
+  });
+  const [texts, setTexts] = useState<Record<number, PageText>>({});
+  const [selG, setSelG] = useState<string | null>(null); // a group picked by its number tag
   const [at, setAt] = useState(''); // when the markup was last read
   const asked = useRef(0); // a reply to an older text must not show under a newer one
   const area = useRef<HTMLTextAreaElement>(null);
@@ -213,11 +247,18 @@ export default function MarkupBench() {
     void reload();
   }, [game, reload]);
   useEffect(() => { if (st?.game) void fetchManifest(st.game).then(setM); }, [st?.game]);
+  useEffect(() => setTexts({}), [m]);
+  // the recognised text of the page in view (the card's and headings' words in the side panel)
+  useEffect(() => {
+    const f = m?.pages[page]?.text;
+    if (m && f && !texts[page]) void fetchBundleJson<PageText>(m.key, f).then((t) => setTexts((x) => ({ ...x, [page]: t }))).catch(() => {});
+  }, [m, page, texts]);
 
   const card = useMemo(() => st?.cards.find((c) => c.no === sel) ?? null, [st, sel]);
   // a click picks the card (its frame, line and waiting edits); its number goes into the commands only by "Insert"
   const pick = (no: number) => {
     setSel(no);
+    setSelG(null);
     const c = st?.cards.find((x) => x.no === no);
     if (c && c.page !== page) setPage(c.page);
     setTimeout(() => document.getElementById(`mk-card-${no}`)?.scrollIntoView({ block: 'center' }), 0);
@@ -259,7 +300,10 @@ export default function MarkupBench() {
       </Container>
     );
   }
-  const shown = (st?.cards ?? []).filter((c) => (allPages || c.page === page) && (!filter || c.line.toLowerCase().includes(filter.toLowerCase())));
+  const hit = (c: StCard) => !filter || c.line.toLowerCase().includes(filter.toLowerCase());
+  const shown = (st?.cards ?? []).filter((c) => (allPages || c.page === page) && hit(c));
+  // a search on this page only: how many more the other pages hold
+  const elsewhere = filter && !allPages ? (st?.cards ?? []).filter((c) => c.page !== page && hit(c)) : [];
   return (
     <Box sx={{ px: 2, py: 1.5 }}>
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1, flexWrap: 'wrap' }}>
@@ -269,6 +313,8 @@ export default function MarkupBench() {
         <Link href={`/game/${m?.card ?? m?.game ?? game}`} target="_blank" rel="noopener" sx={{ fontSize: 13 }}>Open the game page</Link>
         <Btn small onClick={() => void reload()}>Reload the markup</Btn>
         {at && <Typography sx={{ fontSize: 12, color: DIM }}>read {at}</Typography>}
+        <Btn small on={prefs.blur} onClick={() => setPref({ blur: !prefs.blur })} label="Blur the game's pictures (frames and numbers stay sharp)">Blur pictures</Btn>
+        <Btn small on={prefs.compact} onClick={() => setPref({ compact: !prefs.compact })} label="Compact: numbers only on the frames, no whole-game text – a much smaller page">Compact</Btn>
         <Link href={`/moderator/agent?game=${encodeURIComponent(game)}`} sx={{ fontSize: 13 }}>Decide the waiting edits on a sheet</Link>
       </Box>
       {err && <Typography sx={{ color: BAD, mb: 1 }}>{err}</Typography>}
@@ -283,7 +329,8 @@ export default function MarkupBench() {
       )}
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
         <Box sx={{ flex: '0 0 auto' }}>
-          {st && m ? <PageView m={m} st={st} page={page} sel={sel} onPick={pick} /> : !err && <Typography sx={{ color: DIM }}>Loading the game…</Typography>}
+          {st && m ? <PageView m={m} st={st} page={page} sel={sel} onPick={pick} onGroup={(no) => { setSelG(no); setSel(null); }} blur={prefs.blur} compact={prefs.compact} />
+            : !err && <Typography sx={{ color: DIM }}>Loading the game…</Typography>}
         </Box>
         <Box sx={{ flex: '1 1 0', minWidth: 380, position: 'sticky', top: 8, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
           {card && m && (
@@ -291,10 +338,30 @@ export default function MarkupBench() {
               <PageCut m={m} page={card.page} b={card.b} maxW={220} maxH={200} pad={24} mark={card.b} color={WARN} />
               <Box sx={{ minWidth: 0 }}>
                 <Typography sx={{ fontSize: 13, wordBreak: 'break-word' }}>{card.line}{card.open ? ` · ${card.open} waiting` : ''}</Typography>
+                <Typography sx={{ fontSize: 12.5, mt: 0.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} title="The card's text as recognised from the page">
+                  {textIn(texts[card.page], card.b) || <Box component="span" sx={{ color: DIM }}>{texts[card.page] ? '(no recognised text in the frame)' : 'Loading the text…'}</Box>}
+                </Typography>
+                {card.gs.map((no) => {
+                  const g = st?.groups.find((x) => x.no === no);
+                  const t = g?.b && g.page === card.page ? textIn(texts[g.page], g.b) : '';
+                  return g ? <Typography key={no} sx={{ fontSize: 12, color: GROUP, mt: 0.25 }}>{g.line}{t ? ` – heading: “${t}”` : ''}</Typography> : null;
+                })}
                 <Btn small onClick={() => insert(card.no)} label={`Start a command line with #${card.no}`} sx={{ mt: 0.5 }}>{`Insert #${card.no}`}</Btn>
               </Box>
             </Box>
           )}
+          {selG && st && (() => {
+            const g = st.groups.find((x) => x.no === selG);
+            if (!g) return null;
+            const cards = st.cards.filter((c) => c.gs.includes(g.no) && !c.gone).map((c) => `#${c.no} ${c.n}`);
+            return (
+              <Box sx={{ border: `1px solid ${GROUP}`, borderRadius: 1, p: 1 }}>
+                <Typography sx={{ fontSize: 13, color: GROUP, fontWeight: 700 }}>{g.line}</Typography>
+                <Typography sx={{ fontSize: 12.5, mt: 0.5, whiteSpace: 'pre-wrap' }}>Heading text: {textIn(texts[g.page], g.b) || '(none recognised)'}</Typography>
+                <Typography sx={{ fontSize: 12.5, mt: 0.5 }}>Cards ({cards.length}): {cards.join(', ') || 'none'}</Typography>
+              </Box>
+            );
+          })()}
           {card && <CardEdits key={`${card.id}:${ver}`} game={game} card={card} onDone={() => void reload()} />}
           <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Commands (one action per line)</Typography>
           <Box component="textarea" ref={area} value={text} aria-label="Commands" spellCheck={false}
@@ -351,6 +418,11 @@ export default function MarkupBench() {
             <Fld value={filter} onChange={setFilter} label="Find a card" placeholder="Find a card by name or price" />
             <FormControlLabel control={<Checkbox checked={allPages} onChange={(e) => setAllPages(e.target.checked)} size="small" />} label={<Typography sx={{ fontSize: 13 }}>All pages</Typography>} />
           </Box>
+          {elsewhere.length > 0 && (
+            <Typography sx={{ fontSize: 12.5, color: WARN }}>
+              {elsewhere.length} more on other pages ({[...new Set(elsewhere.map((c) => `p${c.page}`))].join(', ')}) – <Box component="button" type="button" onClick={() => setAllPages(true)} sx={{ all: 'unset', cursor: 'pointer', textDecoration: 'underline' }}>show all pages</Box>
+            </Typography>
+          )}
           <Box sx={{ fontFamily: 'monospace', fontSize: 12.5 }}>
             {(allPages ? st?.groups ?? [] : (st?.groups ?? []).filter((g) => g.page === page)).map((g) => (
               <Box key={g.id} sx={{ color: GROUP, py: 0.2 }}>{g.line}</Box>
@@ -362,7 +434,7 @@ export default function MarkupBench() {
               </Box>
             ))}
           </Box>
-          {st && (
+          {st && !prefs.compact && (
             <Box component="details" sx={{ fontSize: 12.5 }}>
               <summary>The whole game as text (to copy)</summary>
               <Box component="pre" sx={{ whiteSpace: 'pre-wrap', fontSize: 12, m: 0, userSelect: 'text' }}>{st.text}</Box>

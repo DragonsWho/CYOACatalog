@@ -134,9 +134,10 @@ export async function resolveGame(game: string): Promise<{ game: string; title?:
     return res.ok && j.game ? { game: j.game, title: j.title } : { game: '', error: j.error || j.message || `error ${res.status}` };
   } catch { return { game: '', error: 'no connection' }; }
 }
-export async function fetchGames(): Promise<GameWait[] | null> {
+// by: a username – "mine" counts that account's work (moderators; since 2026-12-15)
+export async function fetchGames(by = ''): Promise<GameWait[] | null> {
   try {
-    const res = await authedFetch('/api/custom/markup/games', { headers: guestHeaders() });
+    const res = await authedFetch(`/api/custom/markup/games${by ? `?by=${encodeURIComponent(by)}` : ''}`, { headers: guestHeaders() });
     if (!res.ok) return null;
     return ((await res.json()) as { items: GameWait[] }).items ?? [];
   } catch { return null; }

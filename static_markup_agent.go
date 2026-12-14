@@ -207,6 +207,49 @@ func (n *mkNumbered) rulesText(rules []any) string {
 	return strings.Join(out, "; ")
 }
 
+// repeatedPages: a game uploaded twice (a PNG and a JPG of the same page) has every card twice – a later page whose
+// cards' names are mostly an earlier page's, said with the command that takes its cards out
+func (n *mkNumbered) repeatedPages() []string {
+	type pg struct {
+		names map[string]bool
+		nos   []int
+	}
+	pages := make([]pg, len(n.st.Pages))
+	for i := range pages {
+		pages[i].names = map[string]bool{}
+	}
+	for _, id := range n.st.cOrder {
+		c := n.st.card(id)
+		if c == nil || c.Gone || c.Page < 0 || c.Page >= len(pages) {
+			continue
+		}
+		if nm := markupNorm(c.N); nm != "" {
+			pages[c.Page].names[nm] = true
+		}
+		pages[c.Page].nos = append(pages[c.Page].nos, n.cardNo[id])
+	}
+	var out []string
+	for j := range pages {
+		for i := 0; i < j; i++ {
+			a, b := pages[i], pages[j]
+			if len(b.names) < 4 || len(a.names) < 4 {
+				continue
+			}
+			same := 0
+			for nm := range b.names {
+				if a.names[nm] {
+					same++
+				}
+			}
+			if same*5 >= len(b.names)*4 { // 80 % of its names
+				out = append(out, fmt.Sprintf("p%d repeats p%d (%d of %d card names the same) – if it is the same picture twice: %s del", j, i, same, len(b.names), strings.ReplaceAll(foldNos(b.nos), ", ", ",")))
+				break
+			}
+		}
+	}
+	return out
+}
+
 // namedIn: the cards a rule's words name (names of 4+ letters, up to 3) – "; link: #12 Fire" – to point the rule at
 func (n *mkNumbered) namedIn(t any) string {
 	s, _ := t.(string)
@@ -257,6 +300,9 @@ func (n *mkNumbered) text(open map[string]int, page int) string {
 	b.WriteString(n.unitsText())
 	if bt := n.budgetText(); bt != "" {
 		b.WriteString("budget: " + bt + "\n")
+	}
+	for _, r := range n.repeatedPages() {
+		b.WriteString("REPEATED PAGE: " + r + "\n")
 	}
 	for pi, p := range n.st.Pages {
 		if page >= 0 && pi != page {

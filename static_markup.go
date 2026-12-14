@@ -2502,7 +2502,16 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 
 	// the desk's "By game" view: games with waiting edits, the most waiting first
 	se.Router.GET("/api/custom/markup/games", guard(func(e *core.RequestEvent, _ string) error {
-		items, err := s.gamesWaiting(viewer(e))
+		// ?by=<username>: a moderator sees that account's work instead of their own (the cloud agent's, say)
+		who := viewer(e)
+		if by := strings.TrimSpace(e.Request.URL.Query().Get("by")); by != "" && who.Mod {
+			u, err := s.app.FindFirstRecordByFilter("users", "username = {:u}", dbx.Params{"u": by})
+			if err != nil {
+				return e.JSON(http.StatusNotFound, map[string]string{"error": "no such user: " + by})
+			}
+			who = mkActor{User: u.Id}
+		}
+		items, err := s.gamesWaiting(who)
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"error": "cannot count"})
 		}

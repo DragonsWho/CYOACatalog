@@ -13,12 +13,13 @@ type Sort = 'edits' | 'likes' | 'people';
 const PAGE = 50;
 const SETTLE_MS = 400; // Open turns on this long after the list is drawn
 const PREFS_KEY = 'mk.picker';
+const Q_KEY = 'mk.picker.q';
 
-interface Prefs { sort: Sort; sfw: boolean; page: number }
+interface Prefs { sort: Sort; sfw: boolean; page: number; by?: string; onlyBy?: boolean } // by: whose work is marked
 const readPrefs = (): Prefs => {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>;
-    return { sort: p.sort === 'edits' || p.sort === 'people' ? p.sort : 'likes', sfw: !!p.sfw, page: Number.isInteger(p.page) && (p.page ?? 0) >= 0 ? p.page! : 0 };
+    return { sort: p.sort === 'edits' || p.sort === 'people' ? p.sort : 'likes', sfw: !!p.sfw, page: Number.isInteger(p.page) && (p.page ?? 0) >= 0 ? p.page! : 0, by: typeof p.by === 'string' ? p.by : '', onlyBy: !!p.onlyBy };
   } catch { return { sort: 'likes', sfw: false, page: 0 }; }
 };
 
@@ -29,14 +30,17 @@ export default function MarkupGamePicker({ onOpen, intro }: { onOpen: (key: stri
   const [games, setGames] = useState<GameWait[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
-  const [q, setQ] = useState('');
+  // the search survives "Back to the games" (this tab only); the sort, the SFW switch and the page – the browser
+  const [q, setQraw] = useState(() => { try { return sessionStorage.getItem(Q_KEY) ?? ''; } catch { return ''; } });
+  const setQ = (v: string) => { setQraw(v); try { sessionStorage.setItem(Q_KEY, v); } catch { /* private mode */ } };
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
   const set = (p: Partial<Prefs>) => setPrefs((x) => {
     const n = { ...x, ...p };
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(n)); } catch { /* private mode */ }
     return n;
   });
-  useEffect(() => { void fetchGames().then((g) => { setFailed(!g); setGames(g ?? []); }); }, []);
+  const [byText, setByText] = useState(prefs.by ?? '');
+  useEffect(() => { setGames(null); setReady(false); void fetchGames(prefs.by ?? '').then((g) => { setFailed(!g); setGames(g ?? []); }); }, [prefs.by]);
   useEffect(() => {
     if (games === null) return;
     const t = window.setTimeout(() => setReady(true), SETTLE_MS);
@@ -46,9 +50,9 @@ export default function MarkupGamePicker({ onOpen, intro }: { onOpen: (key: stri
     const t = q.trim().toLowerCase();
     const by = (g: GameWait) => (prefs.sort === 'likes' ? g.likes ?? 0 : prefs.sort === 'people' ? g.people : waitingOf(g));
     return (games ?? [])
-      .filter((g) => (!prefs.sfw || g.nsfw === false) && (!t || `${g.title ?? ''} ${g.slug ?? ''} ${g.game}`.toLowerCase().includes(t)))
+      .filter((g) => (!prefs.sfw || g.nsfw === false) && (!prefs.onlyBy || !!g.mine) && (!t || `${g.title ?? ''} ${g.slug ?? ''} ${g.game}`.toLowerCase().includes(t)))
       .sort((a, b) => by(b) - by(a) || waitingOf(b) - waitingOf(a) || (a.title ?? '').localeCompare(b.title ?? '') || a.game.localeCompare(b.game));
-  }, [games, q, prefs.sort, prefs.sfw]);
+  }, [games, q, prefs.sort, prefs.sfw, prefs.onlyBy]);
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   const page = Math.min(prefs.page, pages - 1);
   const shown = list.slice(page * PAGE, page * PAGE + PAGE);
@@ -70,6 +74,11 @@ export default function MarkupGamePicker({ onOpen, intro }: { onOpen: (key: stri
         <Seg<Sort> small value={prefs.sort} onChange={(v) => set({ sort: v, page: 0 })} options={[['likes', 'Most liked'], ['edits', 'Most edits'], ['people', 'Most players']]} />
         <Btn small on={prefs.sfw} onClick={() => set({ sfw: !prefs.sfw, page: 0 })} label="Only games rated SFW (a game without tags counts as NSFW)">Only SFW</Btn>
       </Box>
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1, flexWrap: 'wrap', maxWidth: 900 }}>
+        <Fld value={byText} onChange={setByText} onEnter={() => set({ by: byText.trim(), page: 0 })} w={200} label="Work of" placeholder="Work of: a username (empty = yours)" />
+        <Btn small onClick={() => set({ by: byText.trim(), page: 0 })}>Show their work</Btn>
+        <Btn small on={!!prefs.onlyBy} onClick={() => set({ onlyBy: !prefs.onlyBy, page: 0 })} label="Only the games with that account's decisions or edits">Only worked on</Btn>
+      </Box>
       {games === null ? <Typography sx={{ color: DIM }}>Loading…</Typography> : failed ? <Typography sx={{ color: DIM }}>The list did not load – reload the page.</Typography> : (
         <>
           <Typography sx={{ fontSize: 12.5, color: DIM, mb: 0.5 }}>
@@ -85,7 +94,7 @@ export default function MarkupGamePicker({ onOpen, intro }: { onOpen: (key: stri
                 {g.title || g.game} – ♥ {g.likes ?? 0} · {waitingOf(g)} waiting by {g.people} {g.people === 1 ? 'player' : 'players'}
                 {g.nsfw ? ' · NSFW' : ''}
               </Typography>
-              {!!g.mine && <Tag color={OK}>{`worked on by you: ${g.mine}`}</Tag>}
+              {!!g.mine && <Tag color={OK}>{`worked on by ${prefs.by || 'you'}: ${g.mine}`}</Tag>}
             </Box>
           ))}
           {pager}

@@ -6,7 +6,8 @@ import { BundleManifest, fileUrl } from '../StaticViewer/bundle';
 import type { Px } from './model';
 
 // fills its parent's width; the parent gives the page's width
-export const PageTiles = memo(function PageTiles({ m, page }: { m: BundleManifest; page: number }) {
+// onTile: each tile loaded or failed (a page's loading indicator counts them)
+export const PageTiles = memo(function PageTiles({ m, page, onTile }: { m: BundleManifest; page: number; onTile?: () => void }) {
   const p = m.pages[page];
   if (!p) return null;
   return (
@@ -15,7 +16,7 @@ export const PageTiles = memo(function PageTiles({ m, page }: { m: BundleManifes
         const tiers = Object.keys(t.src).map(Number).sort((a, b) => b - a);
         return (
           <img
-            key={i} src={fileUrl(m.key, t.src[String(tiers[0])])} alt="" draggable={false} decoding="async"
+            key={i} src={fileUrl(m.key, t.src[String(tiers[0])])} alt="" draggable={false} decoding="async" onLoad={onTile} onError={onTile}
             style={{ display: 'block', width: '100%', aspectRatio: `${p.w} / ${t.h}`, userSelect: 'none', pointerEvents: 'none' }}
           />
         );

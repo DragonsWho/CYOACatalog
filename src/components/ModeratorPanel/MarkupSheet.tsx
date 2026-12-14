@@ -272,8 +272,8 @@ function sheetDiff(was: SrvRow[], now: SrvRow[], why: Map<string, string>): stri
   return out;
 }
 
-function CardBlock({ b, m, text, big, focus, rows, onMore }: {
-  b: Block; m: BundleManifest | null; text: string; big: boolean; focus: boolean; rows: SrvRow[]; onMore: () => void;
+function CardBlock({ b, m, text, big, focus, rows, onMore, blur }: {
+  b: Block; m: BundleManifest | null; text: string; big: boolean; focus: boolean; rows: SrvRow[]; onMore: () => void; blur: boolean;
 }) {
   const first = b.vers[0].r;
   // a group edit (made, changed, its rule) stands on no card: its heading, else its first card, gives the place
@@ -303,8 +303,10 @@ function CardBlock({ b, m, text, big, focus, rows, onMore }: {
       </Box>
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
         {m && base ? (
-          <PageCut m={m} page={first.op.page} b={union(base, after === base ? null : after)} maxW={picW} maxH={picH} pad={24}
-            mark={after ?? before} ghost={after && before ? before : null} color={WARN} />
+          <Box sx={{ flexShrink: 0, '& img': blur ? { filter: 'blur(10px)' } : {} }}>
+            <PageCut m={m} page={first.op.page} b={union(base, after === base ? null : after)} maxW={picW} maxH={picH} pad={24}
+              mark={after ?? before} ghost={after && before ? before : null} color={WARN} />
+          </Box>
         ) : whole ? null : <Typography sx={{ fontSize: 12, color: DIM, width: picW, flexShrink: 0 }}>No place on the page.</Typography>}
         <Typography component="div" title={grp ? 'The group\'s cards' : 'The card\'s text as recognised from the page'} sx={{ fontSize: 12.5, lineHeight: 1.35, whiteSpace: 'pre-wrap', minWidth: 0, flex: 1, wordBreak: 'break-word' }}>
           {whole ? 'An edit for every player of the game (no card): its starting points, its frame colour or its cards\' look. Check the starting points against the game\'s introduction (“Page”).'
@@ -377,7 +379,14 @@ export default function MarkupSheet() {
   const [done, setDone] = useState(0); // decided by this account in the game (the server's count)
   const [bigSet, setBigSet] = useState<boolean | null>(() => { const v = lsGet(BIG_KEY); return v === null ? null : v === '1'; });
   const [texts, setTexts] = useState<Record<number, PageText>>({});
-  const [help, setHelp] = useState(() => lsGet(HELP_KEY) !== 'seen'); // once, then behind "?"
+  // the help: shown on the first visit only (it counts as seen once shown), then behind "?"
+  const [help, setHelp] = useState(() => { const first = lsGet(HELP_KEY) !== 'seen'; if (first) lsSet(HELP_KEY, 'seen'); return first; });
+  // the game's pictures blurred (an NSFW game under the SFW filter); the same switch as the markup page's
+  const [blur, setBlurOn] = useState(() => { try { return !!(JSON.parse(lsGet('mk.bench') ?? '{}') as { blur?: boolean }).blur; } catch { return false; } });
+  const flipBlur = () => setBlurOn((v) => {
+    try { lsSet('mk.bench', JSON.stringify({ ...(JSON.parse(lsGet('mk.bench') ?? '{}') as object), blur: !v })); } catch { /* bad JSON */ }
+    return !v;
+  });
   const input = useRef<HTMLInputElement>(null);
   const closeHelp = () => { setHelp(false); lsSet(HELP_KEY, 'seen'); };
 
@@ -584,6 +593,7 @@ export default function MarkupSheet() {
           <Typography sx={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>{m?.title ?? game}</Typography>
           <Typography sx={{ fontSize: 12, color: DIM, whiteSpace: 'nowrap' }} title="Shown on the sheet of all waiting to decide · decided by you in this game">{status}</Typography>
           {toVote > 0 && <Btn small off={typing} onClick={() => keepSkipped(new Set())} label={`${toVote} skipped – left to the players' vote. Click: put them back on the sheet`}>{`${toVote} to vote`}</Btn>}
+          <Btn small on={blur} onClick={flipBlur} label="Blur the game's pictures (the text stays)">Blur</Btn>
           <Btn small on={help} onClick={() => (help ? closeHelp() : setHelp(true))} label="How to decide">?</Btn>
           <Btn small on={focus} onClick={() => setParam('focus', focus ? '0' : '1')} label={focus ? 'Leave the focus mode' : 'Focus mode: only the sheet'}>{focus ? 'Full' : 'Focus'}</Btn>
         </Box>
@@ -635,7 +645,7 @@ export default function MarkupSheet() {
               el.dataset.at = more.id;
               requestAnimationFrame(() => { el.scrollTop = ((b[1] - col[1]) / Math.max(1, col[3] - col[1])) * el.scrollHeight - el.clientHeight / 3; });
             };
-            return <Box ref={at} sx={{ maxHeight: '75vh', overflowY: 'auto' }}><PageCut m={m} page={more.op.page} b={col} maxW={focus ? 580 : 1000} maxH={4000} pad={0} mark={boxOf(more.op) ?? more.was?.b} ghost={boxOf(more.op) && more.was ? more.was.b : null} color={WARN} /></Box>;
+            return <Box ref={at} sx={{ maxHeight: '75vh', overflowY: 'auto', '& img': blur ? { filter: 'blur(10px)' } : {} }}><PageCut m={m} page={more.op.page} b={col} maxW={focus ? 580 : 1000} maxH={4000} pad={0} mark={boxOf(more.op) ?? more.was?.b} ghost={boxOf(more.op) && more.was ? more.was.b : null} color={WARN} /></Box>;
           })()}
         </Box>
       )}
@@ -646,7 +656,7 @@ export default function MarkupSheet() {
           {view.map((b) => {
             const r = b.vers[0].r;
             const box = r.was?.b ?? b.vers.map((v) => boxOf(v.r.op)).find(Boolean) ?? null;
-            return <CardBlock key={b.key} b={b} m={m} big={big} focus={focus} rows={left} onMore={() => setMore(r)} text={textIn(texts[r.op.page], box)} />;
+            return <CardBlock key={b.key} b={b} m={m} big={big} focus={focus} rows={left} onMore={() => setMore(r)} text={textIn(texts[r.op.page], box)} blur={blur} />;
           })}
         </Box>
       )}

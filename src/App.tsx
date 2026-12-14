@@ -463,7 +463,8 @@ export default function App() {
   }, [user]);
 
   const handleFilterModeChange = useCallback((newMode: FilterMode) => {
-    if (newMode === 'sfw' || ageVerified) {
+    // the moderator pages: staff, no 18+ question (the cloud moderator could not answer it); not remembered as verified
+    if (newMode === 'sfw' || ageVerified || location.pathname.startsWith('/moderator')) {
       analytics.filterToggle(newMode);
       setFilterMode(newMode);
       Cookies.set(FILTER_MODE_COOKIE, newMode, { expires: 365 });
@@ -471,7 +472,7 @@ export default function App() {
       setPendingFilterMode(newMode);
       setAgeDialogOpen(true);
     }
-  }, [ageVerified]);
+  }, [ageVerified, location.pathname]);
 
   const handleAgeConfirm = useCallback(() => {
     setAgeVerified(true);

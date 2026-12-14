@@ -8,15 +8,21 @@ package main
 //	GET  /api/custom/markup/agent/resolve?game=  a slug or a link → the bundle key, title, slug, likes
 //	POST /api/custom/markup/agent/cmd           {game, text, why?, dry?, hold?} → ops per line (dry: shown, not saved)
 //
-// A line: <card> <command>[; <command>…] [-- reason]. Card: #12 (number from state), @<id>, or "Name".
-// Commands: price 3 CP, 1 Drawback | price +2 CP (a gain) | price free; name <text>; takes <n> (0 = any);
+// A line: <card> <command>[; <command>…] [-- reason]. Card: #12 (number from state), @<id>, or "Name"; the same card
+// may be named again after ";" (another card goes on a new line). A name / note runs on until the next command, or
+// goes in quotes when it holds ";". Commands: price 3 CP, 1 Drawback | price 1 Coin +2 Blood (a signed amount starts
+// a part) | price +2 CP (a gain) | price free; name <text>; takes <n> | takes any (= 0);
 // top|bottom|left|right -20 / +20 / up 20 / down 20 / =250; move <dx> <dy>; grow <n>; box x0 y0 x1 y1;
 // del | undel; join g3 | leave g3; ups none | ups Better: 2 CP; Best: 4 CP.
 // A new card: add p<page> x0 y0 x1 y1 [name] [| price]. Several cards at once: #12,#14-#18 <commands>.
 // One currency read several ways: unit p => Points (all pages) or p2 unit p => Points. Lines starting with // are skipped.
-// Card rules: requires #10,#11 | requires all #10,#11 | requires 2 of #10-#14 | requires g3 | excludes … | note <words> |
-// needs 5 Points | needs ..10 Points | needs 1..10 Points | unrule <id> | rule none. The game: budget 100 Points. group g3 (its only group; group none). Groups: group new p0 Name [| max 1 min 0 free 0];
+// Card rules: requires #10 | #11 (or #10,#11: any one) | requires all #10,#11 (or #10 & #11) | requires 2 of #10-#14 |
+// requires 1 of … (= any one) | requires g3 | requires 2 of g3 | requires g3,g4 (their cards) | excludes #11 | g3 |
+// note <words> | needs 5 Points | needs ..10 Points | needs 1..10 Points | unrule <id> | rule none. The game: budget
+// 100 Points. group g3 (its only group; group none). Groups: group new p0 Name [| max 1 min 0 free 0];
 // g3 name …; max 2; min 1; free 1; cards #12,#14-#18; del | undel. game= takes the key, the game's slug or a link.
+// A line that changes nothing (a unit no price is in, rule none without rules, a card already in the group) is
+// skipped with a note; a line not understood stops the whole text.
 
 import (
 	"encoding/json"
@@ -426,6 +432,7 @@ var (
 	reAgGrpNo  = regexp.MustCompile(`^g(\d+)$`)
 	reAgPage   = regexp.MustCompile(`^p(\d+)$`)
 	reAgAmount = regexp.MustCompile(`^([+-]?)(\d+(?:\.\d+)?)\s*(.*)$`)
+	reAgSigned = regexp.MustCompile(`^[+-]\d`)
 )
 
 // splitRef: the card reference at the start of a line and the rest
@@ -538,10 +545,30 @@ func parsePrice(s string, unit any) ([]any, error) {
 		return []any{}, nil
 	}
 	var out []any
+	var parts []string
 	for _, part := range strings.Split(s, ",") {
+		// "1 Orichalcum coin +2 Blood": a signed amount after a currency starts the next part
+		var cur []string
+		for _, t := range strings.Fields(part) {
+			if len(cur) > 0 && reAgSigned.MatchString(t) {
+				if m := reAgAmount.FindStringSubmatch(strings.Join(cur, " ")); m != nil && m[3] != "" {
+					parts = append(parts, strings.Join(cur, " "))
+					cur = nil
+				}
+			}
+			cur = append(cur, t)
+		}
+		parts = append(parts, strings.Join(cur, " "))
+	}
+	for _, part := range parts {
 		m := reAgAmount.FindStringSubmatch(strings.TrimSpace(part))
 		if m == nil {
-			return nil, fmt.Errorf("a price part is a number and a currency (%q)", strings.TrimSpace(part))
+			return nil, fmt.Errorf("%q: a price part is a number and a currency (3 CP, +2 CP for a gain, free)", strings.TrimSpace(part))
+		}
+		for _, w := range strings.Fields(m[3]) {
+			if _, err := strconv.ParseFloat(w, 64); err == nil {
+				return nil, fmt.Errorf("%q: two amounts in one part – put a comma between the currencies (1 Coin, 2 Blood) or a sign (+2 Blood is a gain)", strings.TrimSpace(part))
+			}
 		}
 		d, _ := strconv.ParseFloat(m[2], 64)
 		if m[1] != "+" {
@@ -694,16 +721,92 @@ func agentCommands(st *markupState, text, why string) ([]agLine, []markupOp, boo
 		}
 		l := agLine{No: i + 1, Text: line}
 		ops, err := n.lineOps(&l, line, why, fmt.Sprintf("ag%x-%d", markupSeq(), i+1))
-		if err != nil {
+		var skip *agNoop
+		switch {
+		case errors.As(err, &skip): // changes nothing: noted, the other lines go on
+			msg := skip.msg
+			if !strings.Contains(msg, "skipped") {
+				msg = "skipped – " + msg
+			}
+			l.Warn = strings.TrimSpace(msg + "\n" + l.Warn)
+		case err != nil:
 			l.Error = err.Error()
 			bad = true
-		} else {
+		default:
 			l.Ops = ops
 			all = append(all, ops...)
 		}
 		lines = append(lines, l)
 	}
 	return lines, all, bad
+}
+
+// agNoop: a line or command that changes nothing (a unit no price is in, "rule none" on a card without rules, a card
+// already in the group, a group already so): skipped with a note – it does not stop the other lines
+type agNoop struct{ msg string }
+
+func (e *agNoop) Error() string { return e.msg }
+
+func agSkip(f string, a ...any) error { return &agNoop{fmt.Sprintf(f, a...)} }
+
+// agCardVerbs: the commands of a card line (a segment after ";" that starts with none of them belongs to the text of
+// the name / note / ups before it)
+var agCardVerbs = map[string]bool{"price": true, "cost": true, "name": true, "takes": true, "top": true, "bottom": true,
+	"left": true, "right": true, "move": true, "grow": true, "box": true, "del": true, "delete": true, "notcard": true,
+	"undel": true, "restore": true, "join": true, "leave": true, "group": true, "requires": true, "excludes": true,
+	"note": true, "needs": true, "rule": true, "unrule": true, "ups": true}
+
+// agGroupVerbs: the commands of a group line
+var agGroupVerbs = map[string]bool{"name": true, "max": true, "min": true, "free": true, "cards": true, "del": true,
+	"delete": true, "notgroup": true, "undel": true, "restore": true}
+
+// agTextVerbs: their text may hold ";" – without quotes it runs on until the next command
+var agTextVerbs = map[string]bool{"name": true, "note": true, "ups": true}
+
+// agSplit: a line's commands. ";" splits them except inside "quotes"; a segment that starts with no command goes on
+// the text of a name / note / ups before it ("note Pick one; the other is lost" is one note).
+func agSplit(rest string, verbs map[string]bool) []string {
+	var parts []string
+	var b strings.Builder
+	q := false
+	for _, r := range rest {
+		switch {
+		case r == '"':
+			q = !q
+			b.WriteRune(r)
+		case r == ';' && !q:
+			parts = append(parts, b.String())
+			b.Reset()
+		default:
+			b.WriteRune(r)
+		}
+	}
+	parts = append(parts, b.String())
+	var out []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if len(out) > 0 {
+			prev := strings.Fields(out[len(out)-1])
+			verb := strings.ToLower(strings.Fields(p)[0])
+			if agTextVerbs[strings.ToLower(prev[0])] && !verbs[verb] && !strings.HasPrefix(verb, "#") && !strings.HasPrefix(verb, "@") {
+				out[len(out)-1] += "; " + p
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// agText: a name / note's text – "quoted" or as written
+func agText(arg string) string {
+	if len(arg) >= 2 && strings.HasPrefix(arg, `"`) && strings.HasSuffix(arg, `"`) {
+		return strings.TrimSpace(arg[1 : len(arg)-1])
+	}
+	return arg
 }
 
 // opsByBatch: the ops of a request as create() splits them into actions (by batch, an op without one alone)
@@ -765,11 +868,26 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	if rest == "" {
 		return nil, fmt.Errorf("what to do with %s? price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / note / unrule / ups", n.cardLabel(ids[0]))
 	}
+	cmds := agSplit(rest, agCardVerbs)
+	for i := 1; i < len(cmds); i++ { // "#139 unrule a0; #139 requires …": the same card again is fine, another is not
+		w := strings.Fields(cmds[i])
+		if !strings.HasPrefix(w[0], "#") && !strings.HasPrefix(w[0], "@") {
+			continue
+		}
+		again, err := n.findCards(w[0])
+		if err != nil || strings.Join(again, "\x00") != strings.Join(ids, "\x00") {
+			return nil, fmt.Errorf("one line is about one card (or one list of cards): after “;” comes the next command, not another card – put %q on a new line", cmds[i])
+		}
+		cmds[i] = strings.TrimSpace(cmds[i][len(w[0]):])
+		if cmds[i] == "" {
+			return nil, fmt.Errorf("%s after “;” with no command", w[0])
+		}
+	}
 	var before, after, names, warns []string
 	var all []markupOp
 	for _, id := range ids {
 		names, before = append(names, n.cardLabel(id)), append(before, n.cardLine(id))
-		o, err := n.cardOps(id, rest, op, func(w string) {
+		o, err := n.cardOps(id, cmds, op, func(w string) {
 			if len(ids) > 1 {
 				w = n.cardLabel(id) + ": " + w
 			}
@@ -786,24 +904,19 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	}
 	l.Card, l.Before, l.After = strings.Join(names, ", "), strings.Join(before, "\n"), strings.Join(after, "\n")
 	l.Warn = strings.Join(warns, "\n")
+	if len(all) == 0 {
+		l.Warn = ""
+		return nil, agSkip("%s", strings.Join(warns, "; "))
+	}
 	return all, nil
 }
 
 // cardOps: the commands of a line ("price 3; top -20") on one card, applied to the working state as they go
-func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page int, kv ...any) markupOp, warn func(string)) ([]markupOp, error) {
+// cmds: agSplit's; a command that changes nothing is noted by warn and skipped.
+func (n *mkNumbered) cardOps(id string, cmds []string, op func(kind, card string, page int, kv ...any) markupOp, warn func(string)) ([]markupOp, error) {
 	st := n.st
 	var ops []markupOp
 	boxAt := -1 // the frame edits of one line become one box op
-	// "ups A: 2 CP; B: 4 CP" holds its own semicolons: it takes the rest of the line
-	var cmds []string
-	if i := strings.Index(strings.ToLower(rest), "ups "); i >= 0 && (i == 0 || strings.HasSuffix(strings.TrimSpace(rest[:i]), ";")) {
-		if i > 0 {
-			cmds = strings.Split(strings.TrimSuffix(strings.TrimSpace(rest[:i]), ";"), ";")
-		}
-		cmds = append(cmds, rest[i:])
-	} else {
-		cmds = strings.Split(rest, ";")
-	}
 	for _, cmd := range cmds {
 		cmd = strings.TrimSpace(cmd)
 		if cmd == "" {
@@ -824,14 +937,20 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 			}
 			o = op("cost", id, c.Page, "c", p)
 		case "name":
-			if arg == "" {
+			if arg = agText(arg); arg == "" {
 				return nil, fmt.Errorf("name needs the text")
 			}
 			o = op("name", id, c.Page, "n", arg)
 		case "takes":
 			t, err := strconv.Atoi(arg)
+			switch strings.ToLower(arg) {
+			case "any", "any number", "unlimited", "many", "∞": // as the card's line writes 0
+				t, err = 0, nil
+			case "once":
+				t, err = 1, nil
+			}
 			if err != nil || t < 0 || t > markupLim.Takes {
-				return nil, fmt.Errorf("takes is a whole number 0–%d (0 = any number of times)", markupLim.Takes)
+				return nil, fmt.Errorf("takes %q: a whole number 0–%d, or any (= 0, any number of times)", arg, markupLim.Takes)
 			}
 			o = op("takes", id, c.Page, "takes", float64(t))
 		case "top", "bottom", "left", "right", "move", "grow", "box":
@@ -900,7 +1019,8 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 				gops = append(gops, op("group", id, c.Page, "g", target, "on", true))
 			}
 			if len(gops) == 0 {
-				return nil, fmt.Errorf("%s is in that group already", n.cardLabel(id))
+				warn(fmt.Sprintf("group %s: %s is in that group already – skipped", arg, n.cardLabel(id)))
+				continue
 			}
 			for _, x := range gops {
 				st.apply(x)
@@ -908,7 +1028,7 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 			ops = append(ops, gops...)
 			continue
 		case "requires", "excludes", "note":
-			r, err := n.ruleOf(id, verb, arg)
+			r, err := n.ruleOf(id, verb, arg, warn)
 			if err != nil {
 				return nil, err
 			}
@@ -929,7 +1049,8 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 				return nil, fmt.Errorf("rule none removes all the card's rules (one rule: unrule <id>)")
 			}
 			if len(c.Rules) == 0 {
-				return nil, fmt.Errorf("%s has no rules", n.cardLabel(id))
+				warn(fmt.Sprintf("rule none: %s has no rules – skipped", n.cardLabel(id)))
+				continue
 			}
 			for _, r := range append([]any{}, c.Rules...) {
 				if m, _ := r.(map[string]any); m != nil {
@@ -971,7 +1092,11 @@ func (n *mkNumbered) cardOps(id, rest string, op func(kind, card string, page in
 			}
 			o = op("ups", id, c.Page, "ups", ups)
 		default:
-			return nil, fmt.Errorf("unknown command %q: price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / needs / note / unrule / rule none / ups", verb)
+			switch verb {
+			case "max", "min", "free", "cards":
+				return nil, fmt.Errorf("%q: %s is a group's setting – a line of its own that starts with the group: g3 max 2; min 1", cmd, verb)
+			}
+			return nil, fmt.Errorf("could not read %q: %q is not a command (price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / needs / note / unrule / rule none / ups; a text with “;” goes in quotes: note \"a; b\")", cmd, w[0])
 		}
 		st.apply(o)
 		ops = append(ops, o)
@@ -1036,7 +1161,7 @@ func (n *mkNumbered) unitLine(l *agLine, m []string, op func(kind, card string, 
 		}
 	}
 	if len(ops) == 0 {
-		return nil, fmt.Errorf("no card has a price in %q%s", from, map[bool]string{true: fmt.Sprintf(" on p%d", page)}[page >= 0])
+		return nil, agSkip("no card has a price in %q%s – nothing to change", from, map[bool]string{true: fmt.Sprintf(" on p%d", page)}[page >= 0])
 	}
 	if len(ops) > markupLim.BatchOps {
 		return nil, fmt.Errorf("%d changes – more than one action holds (%d); do it page by page", len(ops), markupLim.BatchOps)
@@ -1046,52 +1171,177 @@ func (n *mkNumbered) unitLine(l *agLine, m []string, op func(kind, card string, 
 	return ops, nil
 }
 
-// ruleOf: "requires #10,#11" (any one), "requires all #10,#11", "requires 2 of #10-#14", "requires g3",
-// "excludes #11,#13" / "excludes g3", "note <words>" → a rule as the player's rule sheet makes it
-func (n *mkNumbered) ruleOf(card, kind, arg string) (map[string]any, error) {
+// refList: the cards and groups a rule points at – "#9 | #12", "#9,#12", "#3-#6, #290", "#9 & #12", "g7 | g8",
+// "Name" in quotes, @id. sep: "&" if they were joined by & (all of them), "|" or "" otherwise; the two may not mix.
+func (n *mkNumbered) refList(s string) (cards, groups []string, sep string, err error) {
+	seenC, seenG := map[string]bool{}, map[string]bool{}
+	add := func(id string, grp bool) {
+		if grp && !seenG[id] {
+			seenG[id] = true
+			groups = append(groups, id)
+		} else if !grp && !seenC[id] {
+			seenC[id] = true
+			cards = append(cards, id)
+		}
+	}
+	for i := 0; i < len(s); {
+		ch := s[i]
+		switch {
+		case ch == ' ' || ch == ',':
+			i++
+			continue
+		case ch == '|' || ch == '&':
+			if sep != "" && sep != string(ch) {
+				return nil, nil, "", fmt.Errorf("%q: a list is any one of them (#9 | #12) or all of them (#9 & #12), not both", s)
+			}
+			sep = string(ch)
+			i++
+			continue
+		case ch == '"':
+			end := strings.Index(s[i+1:], `"`)
+			if end < 0 {
+				return nil, nil, "", fmt.Errorf("%q: a card's name has no closing quote", s)
+			}
+			id, err := n.findCard(s[i : i+end+2])
+			if err != nil {
+				return nil, nil, "", err
+			}
+			add(id, false)
+			i += end + 2
+			continue
+		}
+		j := i
+		for j < len(s) && !strings.ContainsRune(" ,|&", rune(s[j])) {
+			j++
+		}
+		tok := s[i:j]
+		i = j
+		low := strings.ToLower(tok)
+		switch {
+		case reAgGrpNo.MatchString(low):
+			gid, err := n.findGroup(low)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			add(gid, true)
+		case strings.HasPrefix(tok, "@") && n.st.Groups[tok[1:]] != nil:
+			add(tok[1:], true)
+		case strings.HasPrefix(tok, "@") || reAgList.MatchString(tok):
+			ids, err := n.findCards(tok)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			for _, id := range ids {
+				add(id, false)
+			}
+		default:
+			return nil, nil, "", fmt.Errorf("%q is not a card or a group – #12, #3-#6, g3, @id or \"Name\"", tok)
+		}
+	}
+	return cards, groups, sep, nil
+}
+
+// ruleOf: "requires #10 | #11" or "#10,#11" (any one), "requires all #10,#11" or "#10 & #11", "requires 2 of #10-#14",
+// "requires g3", "requires 2 of g3" (picks from the group), "excludes #11 | g3", "note <words>" → a rule as the
+// player's rule sheet makes it. Several groups, or cards and groups together, are written out as their cards (a rule
+// holds one group): warned.
+func (n *mkNumbered) ruleOf(card, kind, arg string, warn func(string)) (map[string]any, error) {
 	r := map[string]any{"id": fmt.Sprintf("ag%x", markupSeq()), "k": kind}
 	if kind == "note" {
-		if arg == "" {
+		if arg = agText(arg); arg == "" {
 			return nil, fmt.Errorf("note needs the words")
 		}
 		r["t"] = arg
 		return r, nil
+	}
+	usage := fmt.Sprintf("%s #10 | #11 (any one) · %s g3", kind, kind)
+	if kind == "requires" {
+		usage += " · requires all #10 & #11 · requires 2 of #10-#14"
 	}
 	f := strings.Fields(arg)
 	need := -1 // any one
 	switch {
 	case len(f) >= 2 && kind == "requires" && strings.EqualFold(f[0], "all"):
 		need, f = 0, f[1:]
-	case len(f) >= 3 && kind == "requires" && strings.EqualFold(f[1], "of"):
+		if len(f) > 1 && strings.EqualFold(f[0], "of") {
+			f = f[1:]
+		}
+	case len(f) >= 2 && (strings.EqualFold(f[0], "any") || strings.EqualFold(f[0], "one")) && strings.EqualFold(f[1], "of"):
+		f = f[2:]
+	case len(f) >= 2 && strings.EqualFold(f[0], "any"):
+		f = f[1:]
+	case len(f) >= 3 && strings.EqualFold(f[1], "of"):
 		k, err := strconv.Atoi(f[0])
 		if err != nil || k < 1 || k > 99 {
-			return nil, fmt.Errorf("requires <N> of #…: N is 1–99")
+			return nil, fmt.Errorf("%s %s of …: the number before “of” is 1–99", kind, f[0])
+		}
+		if kind != "requires" {
+			return nil, fmt.Errorf("excludes %s of …: excludes is “not with any of them” – drop “%s of”", f[0], f[0])
 		}
 		need, f = k, f[2:]
+		if need == 1 {
+			need = -1 // 1 of = any one
+		}
 	}
-	if len(f) != 1 {
-		return nil, fmt.Errorf("%s #10,#11 | %s g3%s", kind, kind, map[bool]string{true: " | requires all #10,#11 | requires 2 of #10-#14"}[kind == "requires"])
+	if len(f) == 0 {
+		return nil, fmt.Errorf("%s what? %s", kind, usage)
+	}
+	cards, groups, sep, err := n.refList(strings.Join(f, " "))
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %v", kind, strings.Join(f, " "), err)
+	}
+	if sep == "&" {
+		if kind != "requires" || need > 0 {
+			return nil, fmt.Errorf("%s: “&” means all of them – %s", kind, usage)
+		}
+		need = 0
 	}
 	words := map[string]string{"requires": "Requires", "excludes": "Not with"}[kind]
-	if gid, err := n.findGroup(f[0]); err == nil {
+	if len(groups) == 1 && len(cards) == 0 && need != 0 {
+		gid := groups[0]
 		r["g"] = gid
-		r["t"] = words + " " + n.st.Groups[gid].Rule.str("n")
+		gname := n.st.Groups[gid].Rule.str("n")
+		r["t"] = words + " " + gname
+		if need > 1 {
+			r["n"] = float64(need) // picks from the group
+			r["t"] = fmt.Sprintf("%s %d from %s", words, need, gname)
+		}
 		return r, nil
 	}
-	ids, err := n.findCards(f[0])
-	if err != nil {
-		return nil, err
-	}
-	var cards []any
-	var names []string
-	for _, id := range ids {
-		if id == card {
-			return nil, fmt.Errorf("a card's rule can't point at the card itself")
+	if len(groups) > 0 { // the groups' cards as they are now
+		var gs []string
+		for _, gid := range groups {
+			gs = append(gs, fmt.Sprintf("g%d", n.grpNo[gid]))
+			k := 0
+			for _, id := range n.st.cOrder {
+				if c := n.st.card(id); c != nil && !c.Gone && id != card && contains(c.Gs, gid) {
+					k++
+					if !contains(cards, id) {
+						cards = append(cards, id)
+					}
+				}
+			}
+			if k == 0 {
+				return nil, fmt.Errorf("%s: g%d has no cards to point at", kind, n.grpNo[gid])
+			}
 		}
-		cards = append(cards, id)
+		warn(fmt.Sprintf("%s %s: a rule holds one group, so it points at their %d cards as they are now", kind, strings.Join(gs, ", "), len(cards)))
+	}
+	var names []string
+	for _, id := range cards {
+		if id == card {
+			return nil, fmt.Errorf("a card's rule can't point at the card itself (%s)", n.cardLabel(card))
+		}
 		names = append(names, n.st.Cards[id].N)
 	}
-	r["cards"] = cards
+	if need > len(cards) {
+		return nil, fmt.Errorf("requires %d of only %d cards", need, len(cards))
+	}
+	cs := make([]any, len(cards))
+	for i, id := range cards {
+		cs[i] = id
+	}
+	r["cards"] = cs
 	join := " or "
 	if need == 0 {
 		join = " and "
@@ -1272,27 +1522,43 @@ func (n *mkNumbered) groupCmds(gid, rest string, op func(kind, card string, page
 	}
 	var ops []markupOp
 	secChanged := false
-	for _, cmd := range strings.Split(rest, ";") {
-		cmd = strings.TrimSpace(cmd)
-		if cmd == "" {
+	num := map[string]bool{"max": true, "min": true, "free": true}
+	var cmds []string
+	for _, cmd := range agSplit(rest, agGroupVerbs) {
+		// "max 1 min 0 free 0" (as "group new … | max 1 min 0" reads): pairs of setting and number
+		w := strings.Fields(cmd)
+		pairs := len(w) > 2 && len(w)%2 == 0
+		for i := 0; pairs && i < len(w); i += 2 {
+			pairs = num[strings.ToLower(w[i])]
+		}
+		if !pairs {
+			cmds = append(cmds, cmd)
 			continue
 		}
+		for i := 0; i < len(w); i += 2 {
+			cmds = append(cmds, w[i]+" "+w[i+1])
+		}
+	}
+	for _, cmd := range cmds {
 		w := strings.Fields(cmd)
 		verb, arg := strings.ToLower(w[0]), strings.TrimSpace(cmd[len(w[0]):])
 		switch verb {
 		case "name":
-			if arg == "" {
+			if arg = agText(arg); arg == "" {
 				return nil, fmt.Errorf("name needs the text")
 			}
 			rule["n"], secChanged = arg, true
 		case "max", "min", "free":
 			v, err := strconv.Atoi(arg)
+			if len(strings.Fields(arg)) > 1 {
+				return nil, fmt.Errorf("%q: a group's settings are separated by “;” – %s %s; …", cmd, verb, strings.Fields(arg)[0])
+			}
 			if err != nil || v < 0 || v > markupLim.GroupNum {
-				return nil, fmt.Errorf("%s is a whole number 0–%d (max 0 = any number)", verb, markupLim.GroupNum)
+				return nil, fmt.Errorf("%q: %s is a whole number 0–%d (max 0 = any number)", cmd, verb, markupLim.GroupNum)
 			}
 			rule[verb], secChanged = float64(v), true
 		case "cards":
-			ids, err := n.findCards(arg)
+			ids, err := n.findCards(strings.Join(strings.Fields(strings.NewReplacer("|", " ", "&", " ", ",", " ").Replace(arg)), ","))
 			if err != nil {
 				return nil, err
 			}
@@ -1312,7 +1578,10 @@ func (n *mkNumbered) groupCmds(gid, rest string, op func(kind, card string, page
 		case "undel", "restore":
 			secChanged = true
 		default:
-			return nil, fmt.Errorf("unknown group command %q: name / max / min / free / cards / del / undel", verb)
+			if strings.HasPrefix(verb, "#") {
+				return nil, fmt.Errorf("%q: a group's cards go after “cards”: g%d cards #12,#14-#18", cmd, n.grpNo[gid])
+			}
+			return nil, fmt.Errorf("could not read %q: %q is not a group command (name / max / min / free / cards / del / undel; settings are separated by “;”)", cmd, w[0])
 		}
 	}
 	if secChanged {
@@ -1329,7 +1598,7 @@ func (n *mkNumbered) groupCmds(gid, rest string, op func(kind, card string, page
 		ops = append([]markupOp{o}, ops...)
 	}
 	if len(ops) == 0 {
-		return nil, fmt.Errorf("nothing to change in g%d", n.grpNo[gid])
+		return nil, agSkip("nothing to change in g%d – it is so already", n.grpNo[gid])
 	}
 	return ops, nil
 }
@@ -1594,12 +1863,11 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 				return e.JSON(http.StatusNotFound, map[string]string{"error": "no bundle"})
 			}
 			lines, ops, bad := agentCommands(st, req.Text, strings.TrimSpace(req.Why))
-			if bad || len(ops) == 0 {
-				msg := "nothing to send"
-				if bad {
-					msg = "some lines are not understood – nothing was sent"
-				}
-				return e.JSON(http.StatusBadRequest, map[string]any{"error": msg, "lines": lines})
+			if bad {
+				return e.JSON(http.StatusBadRequest, map[string]any{"error": "some lines are not understood – nothing was sent", "lines": lines})
+			}
+			if len(ops) == 0 { // every line skipped as changing nothing: not a failure
+				return e.JSON(http.StatusOK, map[string]any{"dry": req.Dry, "lines": lines, "items": []mkResult{}, "nothing": true})
 			}
 			if req.Dry {
 				// what Send would close: waiting proposals on the same fields (accepted if the same, else rejected);

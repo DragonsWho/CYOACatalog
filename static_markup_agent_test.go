@@ -172,8 +172,8 @@ func TestMarkupAgentListsAndUnits(t *testing.T) {
 		t.Fatalf("units line:\n%s", numberState(st).text(nil, -1))
 	}
 	lines, ops, bad := agentCommands(st, "#1-2,#3 takes 0\nunit cp => Points\np0 unit nope => X", "")
-	if !bad || !strings.Contains(lines[2].Error, `no card has a price in "nope"`) {
-		t.Fatalf("an empty swap is refused: %+v", lines)
+	if bad || lines[2].Error != "" || !strings.Contains(lines[2].Warn, `no card has a price in "nope"`) || len(ops) != 5 {
+		t.Fatalf("an empty swap is skipped with a note, the rest goes: %+v", lines)
 	}
 	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
 	lines, ops, bad = agentCommands(st, "#1-2,#3 takes 0\nunit cp => Points", "")
@@ -369,4 +369,94 @@ func TestMarkupAgentNeedsBudgetGroupFeed(t *testing.T) {
 	if !strings.Contains(string(b), `"n":"Shield","no":2`) || !strings.Contains(string(b), `"no":3`) {
 		t.Fatalf("group cards: %s", b)
 	}
+}
+
+// the second round of the cloud agent's notes on the command syntax (2026-12-14)
+func TestMarkupAgentSyntaxRound2(t *testing.T) {
+	env := newMkEnv(t)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	one := func(text string) agLine {
+		t.Helper()
+		lines, _, _ := agentCommands(st, text, "")
+		return lines[len(lines)-1]
+	}
+	ok := func(text string) agLine {
+		t.Helper()
+		l := one(text)
+		if l.Error != "" {
+			t.Fatalf("%s: %s", text, l.Error)
+		}
+		return l
+	}
+	bad := func(text, want string) {
+		t.Helper()
+		if l := one(text); !strings.Contains(l.Error, want) {
+			t.Fatalf("%s: want an error with %q, got %+v", text, want, l)
+		}
+	}
+	rule := func(l agLine) map[string]any { r, _ := l.Ops[0]["rule"].(map[string]any); return r }
+
+	// 1. "|" for any one (as the card's line writes it), "&" for all, spaces after commas, "1 of" = any one
+	if r := rule(ok("#3 requires #1 | #2")); len(r["cards"].([]any)) != 2 || r["need"] != nil {
+		t.Fatalf("| : %v", r)
+	}
+	if r := rule(ok("#3 requires #1&#2")); r["need"] != float64(0) {
+		t.Fatalf("& : %v", r)
+	}
+	if r := rule(ok("#3 requires 1 of #1, #2")); r["need"] != nil || len(r["cards"].([]any)) != 2 {
+		t.Fatalf("1 of: %v", r)
+	}
+	if r := rule(ok("#3 requires 2 of #1-#2")); r["need"] != float64(2) {
+		t.Fatalf("2 of: %v", r)
+	}
+	if r := rule(ok("#3 excludes g1")); r["g"] == nil {
+		t.Fatalf("a group: %v", r)
+	}
+	if r := rule(ok("#3 requires 2 of g1")); r["n"] != float64(2) || r["g"] == nil {
+		t.Fatalf("picks from a group: %v", r)
+	}
+	bad("#3 requires #1 | #2 & #1", "not both")
+	bad("#3 requires 3 of #1,#2", "only 2")
+	bad("#3 requires #1 | fire", `"fire" is not a card or a group`)
+
+	// 2. errors that say what was not understood
+	bad("#1 max 2", "group's setting")
+	bad("g1 max 1 min", "separated by “;”")
+	bad("#1 price 3; bogus 4", `"bogus" is not a command`)
+	if l := ok("g1 max 1 min 0 free 0"); len(l.Ops) != 1 {
+		t.Fatalf("settings by pairs: %+v", l)
+	}
+
+	// 3. a note / name with ";" – runs on until the next command, or in quotes
+	if r := rule(ok("#3 note Pick one; the other is lost")); r["t"] != "Pick one; the other is lost" {
+		t.Fatalf("note: %v", r)
+	}
+	if l := ok(`#3 name "A; B"; price 2`); l.Ops[0]["n"] != "A; B" || l.Ops[1]["op"] != "cost" {
+		t.Fatalf("quoted name: %+v", l.Ops)
+	}
+
+	// 4. the same card again after ";" is fine, another one is not
+	if l := ok("#1 unrule a0; #1 takes any"); len(l.Ops) != 2 || l.Ops[1]["takes"] != float64(0) {
+		t.Fatalf("repeated card / takes any: %+v", l.Ops)
+	}
+	bad("#1 price 2; #2 price 3", "new line")
+
+	// 6. several groups: their cards, with a note
+	lines, _, isBad := agentCommands(st, "group new p0 Magic | max 1 min 0\ng2 cards #3\n#2 requires g1,g2", "")
+	if isBad || len(rule(lines[2])["cards"].([]any)) != 2 || !strings.Contains(lines[2].Warn, "a rule holds one group") {
+		t.Fatalf("groups: %+v", lines)
+	}
+
+	// 7. harmless lines are skipped with a note; the rest goes
+	st, _ = env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	lines, ops, isBad := agentCommands(st, "unit XYZ => Points\n#3 rule none\n#1 group g1\n#1 price 4 CP", "")
+	if isBad || len(ops) != 1 || !strings.Contains(lines[0].Warn, "skipped") || !strings.Contains(lines[1].Warn, "skipped") || !strings.Contains(lines[2].Warn, "skipped") {
+		t.Fatalf("harmless: %v %+v", isBad, lines)
+	}
+
+	// 8. a second currency after a signed amount; two bare amounts ask for a comma
+	if l := ok("#1 price 1 Orichalcum coin +2 Blood"); len(l.Ops[0]["c"].([]any)) != 2 || l.Warn != "" {
+		t.Fatalf("two currencies: %+v", l)
+	}
+	bad("#1 price 1 Coin 2 Blood", "put a comma")
 }

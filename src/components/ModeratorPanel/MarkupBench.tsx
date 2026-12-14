@@ -33,16 +33,18 @@ const PAGE_W = 760;
 const GROUP = '#64b5f6';
 
 const HELP = `One line = one action. Start with the card: #12, @id or "Name".
-#12 price 3 CP          a spend; +2 CP = a gain; price 3 CP, 1 Drawback; price free
+#12 price 3 CP          a spend; +2 CP = a gain; price 3 CP, 1 Drawback; price 1 Coin +2 Blood; price free
                         (turning a gain into a spend or back is done, with a "check" note)
-#12 name Fireball       #12 takes 2 (0 = any number of times)
+#12 name Fireball       #12 takes 2; takes any (= 0, any number of times)
 #12 top -20             the top edge 20 px up (y grows down); also bottom / left / right
 #12 top up 20           the same; down / left / right; top =250 puts the edge at 250
 #12 move 10 -5          #12 grow 6 (minus shrinks)   #12 box x0 y0 x1 y1
 #12 del                 not a card; undel brings it back
 #12 join g3             #12 leave g3   #12 group g3 (its only group; group none)
-#12 requires #10,#11    any one of them; requires all #10,#11; requires 2 of #10-#14; requires g3
-#12 excludes #11 | g3   #12 note <words>   #12 unrule a0 (rule ids are in the card's line)
+#12 requires #10 | #11  any one (#10,#11 too; 1 of … too); requires all #10,#11 or #10 & #11;
+                        requires 2 of #10-#14,#20; requires g3; requires 2 of g3; requires g3,g4 (their cards)
+#12 excludes #11 | g3   #12 unrule a0 (rule ids are in the card's line)
+#12 note Pick one; the other is lost     a name / note runs on to the next command; or in quotes: name "A; B"
 #12 needs 5 Points     at least; needs ..10 Points (at most); needs 1..10 Points (a range); #12 rule none
 budget 100 Points       the game's starting points (0 = none)
 group new p0 Spells | max 1, min 0      a new group (gets the next number gN)
@@ -51,9 +53,9 @@ unit p => Points        one currency written several ways, the whole game (p2 un
 #12,#14-#18 takes 0     several cards in one line
 #12 ups Better: 2 CP; Best: 4 CP      (ups none = no upgrades)
 add p0 100 200 400 500 Name | 3 CP    a missing card (page, frame, name, price)
-Several on one line: #12 name Fireball; price 3 MP; top -10
+Several on one line: #12 name Fireball; price 3 MP; top -10 (the same card again after ";" is fine)
 A reason for one line: #12 price 3 CP -- the price is under the title
-// a comment line is skipped`;
+// a comment line is skipped. A line that changes nothing is skipped with a note; one not understood stops all`;
 
 async function loadState(game: string): Promise<GameState | string> {
   try {
@@ -278,7 +280,7 @@ export default function MarkupBench() {
                     {l.card && !l.before && <Box>cards: {l.card}</Box>}
                     {l.before && <Box>was: {l.before}</Box>}
                     {l.after && <Box sx={{ color: OK }}>now: {l.after}</Box>}
-                    {l.warn && <Box sx={{ color: WARN, whiteSpace: 'pre-wrap' }}>check: {l.warn}</Box>}
+                    {l.warn && <Box sx={{ color: WARN, whiteSpace: 'pre-wrap' }}>{l.warn.startsWith('skipped') ? '' : 'check: '}{l.warn}</Box>}
                   </>}
                 </Box>
               ))}

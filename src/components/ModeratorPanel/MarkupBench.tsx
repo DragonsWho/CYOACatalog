@@ -43,6 +43,8 @@ const GROUP = '#64b5f6';
 const HELP = `One line = one action. Start with the card: #12, @id or "Name".
 #12 price 3 CP          a spend; +2 CP = a gain; price 3 CP, 1 Drawback; price 1 Coin +2 Blood; price free
                         (turning a gain into a spend or back is done, with a "check" note)
+#12 price +1 Student     the sign rule: a card that GIVES something (+1 Student, "Gain a perk" = +1 Perk) is a gain
+                        with +; a card that TAKES is a plain number (a spend). An upgrade's price follows the same rule.
 #12 name Fireball       #12 takes 2; takes any (= 0, any number of times)
 #12 top -20             the top edge 20 px up (y grows down); also bottom / left / right
 #12 top up 20           the same; down / left / right; top =250 puts the edge at 250
@@ -53,6 +55,10 @@ const HELP = `One line = one action. Start with the card: #12, @id or "Name".
                         requires 2 of #10-#14,#20; requires g3; requires 2 of g3; requires g3,g4 (their cards)
 #12 excludes #11 | g3   #12 unrule a0 (rule ids are in the card's line)
 #12 note Pick one; the other is lost     a name / note runs on to the next command; or in quotes: name "A; B"
+#12 price 3 CP if #5 else 5 CP     5 CP, and 3 CP when #5 is taken   #12 price 5 then 30 (a second take 30)
+#12 cost_mod -2 CP with #3 | g2    its price with them: -2 cheaper, +2 dearer, x0.5, =3 CP (becomes 3)
+#12 cost_give -1 CP to #5,#6       taking it changes their price    #12 force #5 (taking it takes #5 too)
+#12 grants #5                      #5 comes with it, free             #12 roll 1d6: 1-3 nothing, 4-6 a pet
 #12 needs 5 Points     at least; needs ..10 Points (at most); needs 1..10 Points (a range); #12 rule none
 budget 100 Points       the game's starting points (0 = none)
 group new p0 Spells | max 1, min 0      a new group (gets the next number gN)

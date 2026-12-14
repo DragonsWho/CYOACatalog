@@ -16,7 +16,8 @@ import { Box, Link, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import { BundleManifest, PageText, fetchBundleJson, fetchManifest } from '../StaticViewer/bundle';
 import type { MkOp, MkRule, Px } from '../Markup/model';
-import { opText, priceText } from '../Markup/model';
+import { modPrice, opText, priceText } from '../Markup/model';
+import type { Price } from '../Markup/model';
 import { PageCut } from '../Markup/PageCanvas';
 import { SrvRow, decideEdit, fetchFeed, fetchFeedIds, resolveGame, rollbackAuthor } from '../Markup/sync';
 import MarkupGamePicker from './MarkupGamePicker';
@@ -122,7 +123,11 @@ function ruleWords(x: MkRule, nm: (id: string) => string = idName): string {
   const grp = x.g ? ` group ${idName(x.g)}` : '';
   // requires points: a threshold, at least n or at most n
   const sign = x.k === 'requires' && !x.cards?.length && !x.g && x.n != null ? (x.most ? ' ≤' : ' ≥') : '';
-  const num = x.n != null ? `${sign} ${x.n}${x.unit ? ` ${x.unit}` : ''}` : '';
+  // a price change: −2 = two cheaper, ×0.5, = 3 (becomes)
+  const num = x.n == null ? ''
+    : (x.k === 'cost_mod' || x.k === 'cost_give' || x.k === 'scale')
+      ? ` ${x.mode === 'mul' ? `×${x.n}` : x.mode === 'set' ? `= ${x.n}` : x.n > 0 ? `+${x.n}` : `${x.n}`}${x.mode !== 'mul' && x.unit ? ` ${x.unit}` : ''}`
+      : `${sign} ${x.n}${x.unit ? ` ${x.unit}` : ''}`;
   return `${x.k}${need}${cards}${grp}${num}${x.t ? ` “${x.t}”` : ''}`;
 }
 
@@ -131,7 +136,17 @@ function changeText(r: SrvRow, o: MkOp): string {
   const was = r.was;
   const nm = (id: string) => nameOf(r, id);
   switch (o.op) {
-    case 'rule': { const old = was?.rules?.find((x) => x.id === o.rule.id); return old ? `rule ${ruleWords(old, nm)} → ${ruleWords(o.rule, nm)}` : `rule + ${ruleWords(o.rule, nm)}`; }
+    case 'rule': {
+      const old = was?.rules?.find((x) => x.id === o.rule.id);
+      // a discount: the card's price with it, as the player would pay
+      let then = '';
+      if (o.rule.k === 'cost_mod' && o.rule.n != null && was) {
+        const p: Price[] = was.c.map(([d, u]) => [d, u]);
+        modPrice(p, o.rule.unit, o.rule.mode ?? 'add', o.rule.n);
+        then = ` (price ${priceText(was.c)} → ${priceText(p)} with them)`;
+      }
+      return old ? `rule ${ruleWords(old, nm)} → ${ruleWords(o.rule, nm)}${then}` : `rule + ${ruleWords(o.rule, nm)}${then}`;
+    }
     case 'unrule': { const old = was?.rules?.find((x) => x.id === o.rid); return `rule removed${old ? `: ${ruleWords(old, nm)}` : ''}`; }
     case 'group': return `${nameOf(r, o.card)} ${o.on ? 'joins' : 'leaves'} group “${r.wasG?.n || (r.op.op === 'sec' && r.op.g === o.g ? r.op.n : '') || idName(o.g)}”`;
     case 'sec': return `group “${o.n || r.wasG?.n || idName(o.g)}”: ${opText(o)}${r.wasG ? ` (was: ${opText({ ...o, ...r.wasG, op: 'sec' } as MkOp)})` : ''}`;

@@ -18,6 +18,8 @@ package main
 // One currency read several ways: unit p => Points (all pages) or p2 unit p => Points. Lines starting with // are skipped.
 // Card rules: requires #10 | #11 (or #10,#11: any one) | requires all #10,#11 (or #10 & #11) | requires 2 of #10-#14 |
 // requires 1 of … (= any one) | requires g3 | requires 2 of g3 | requires g3,g4 (their cards) | excludes #11 | g3 |
+// cost_mod -2 CP with #3 | g2 (x0.5, =3 CP) | cost_give -1 CP to #5 | force #5 | grants #5 (free) | roll <words> |
+// price 3 if #5 else 5 | price 5 then 30 |
 // note <words> | needs 5 Points | needs ..10 Points | needs 1..10 Points | unrule <id> | rule none. The game: budget
 // 100 Points. group g3 (its only group; group none). Groups: group new p0 Name [| max 1 min 0 free 0];
 // g3 name …; max 2; min 1; free 1; cards #12,#14-#18 (moves them here) | also #12 (adds, keeps their groups); del | undel. game= takes the key, the game's slug or a link.
@@ -806,6 +808,80 @@ func (n *mkNumbered) memberText(gid string) string {
 	return fmt.Sprintf("cards (%d): %s", len(nos), foldNos(nos))
 }
 
+func anys(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, x := range ss {
+		out[i] = x
+	}
+	return out
+}
+
+var reAgChange = regexp.MustCompile(`^([+\-x×*=]?)\s*(\d+(?:\.\d+)?)\s*(.*)$`)
+
+// costRule: "-2 CP" (cheaper by 2), "+2 CP" (dearer), "x0.5" (times), "=3 CP" (becomes 3) with / to a card list or a
+// group → a cost_mod / cost_give rule (n in what the player pays: −2 = two cheaper). No unit: the card's.
+func (n *mkNumbered) costRule(card, kind, amt, refs string, warn func(string)) (map[string]any, error) {
+	m := reAgChange.FindStringSubmatch(strings.TrimSpace(amt))
+	if m == nil || m[1] == "" {
+		return nil, fmt.Errorf("%s %q: the change is -2 CP (cheaper), +2 CP (dearer), x0.5 (times) or =3 CP (becomes)", kind, strings.TrimSpace(amt))
+	}
+	v, _ := strconv.ParseFloat(m[2], 64)
+	mode := "add"
+	switch m[1] {
+	case "-":
+		v = -v
+	case "x", "×", "*":
+		mode = "mul"
+	case "=":
+		mode = "set"
+	}
+	var unit any = strings.TrimSpace(m[3])
+	if unit == "" {
+		unit = firstUnit(n.st.card(card).C)
+	}
+	cards, groups, sep, err := n.refList(strings.TrimSpace(refs))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", kind, err)
+	}
+	if sep == "&" {
+		return nil, fmt.Errorf("%s: it applies when any of them is taken – join them with | or a comma", kind)
+	}
+	r := map[string]any{"k": kind, "n": v, "unit": unit}
+	if mode != "add" {
+		r["mode"] = mode
+	}
+	var names []string
+	switch {
+	case len(groups) == 1 && len(cards) == 0:
+		r["g"] = groups[0]
+		names = []string{"“" + n.st.Groups[groups[0]].Rule.str("n") + "”"}
+	case len(groups) > 0:
+		return nil, fmt.Errorf("%s: one group, or cards – not both", kind)
+	case len(cards) == 0:
+		return nil, fmt.Errorf("%s: which cards? #3 | #4 or g2", kind)
+	default:
+		for _, x := range cards {
+			if x == card {
+				return nil, fmt.Errorf("%s: a card's rule can't point at the card itself", kind)
+			}
+			names = append(names, n.st.Cards[x].N)
+		}
+		r["cards"] = anys(cards)
+	}
+	u, _ := unit.(string)
+	change := map[string]string{"add": fmt.Sprintf("%+g %s", v, u), "mul": fmt.Sprintf("×%g", v), "set": fmt.Sprintf("%g %s", v, u)}[mode]
+	if kind == "cost_mod" {
+		r["t"] = fmt.Sprintf("Costs %s with %s", strings.TrimSpace(change), strings.Join(names, " or "))
+	} else {
+		r["t"] = fmt.Sprintf("%s: price %s", strings.Join(names, ", "), strings.TrimSpace(change))
+	}
+	if t := []rune(r["t"].(string)); len(t) > markupLim.RuleText {
+		r["t"] = string(t[:markupLim.RuleText-1]) + "…"
+	}
+	r["id"] = n.ruleID(card, r)
+	return r, nil
+}
+
 // agNoop: a line or command that changes nothing (a unit no price is in, "rule none" on a card without rules, a card
 // already in the group, a group already so): skipped with a note – it does not stop the other lines
 type agNoop struct{ msg string }
@@ -822,14 +898,15 @@ const agShowCards = 3
 var agCardVerbs = map[string]bool{"price": true, "cost": true, "name": true, "takes": true, "top": true, "bottom": true,
 	"left": true, "right": true, "move": true, "grow": true, "box": true, "del": true, "delete": true, "notcard": true,
 	"undel": true, "restore": true, "join": true, "leave": true, "group": true, "requires": true, "excludes": true,
-	"note": true, "needs": true, "rule": true, "unrule": true, "ups": true}
+	"note": true, "needs": true, "rule": true, "unrule": true, "ups": true, "cost_mod": true, "cost_give": true,
+	"force": true, "grants": true, "roll": true}
 
 // agGroupVerbs: the commands of a group line
 var agGroupVerbs = map[string]bool{"name": true, "max": true, "min": true, "free": true, "cards": true, "also": true, "del": true,
 	"delete": true, "notgroup": true, "undel": true, "restore": true}
 
 // agTextVerbs: their text may hold ";" – without quotes it runs on until the next command
-var agTextVerbs = map[string]bool{"name": true, "note": true, "ups": true}
+var agTextVerbs = map[string]bool{"name": true, "note": true, "ups": true, "roll": true}
 
 // agSplit: a line's commands. ";" splits them except inside "quotes"; a segment that starts with no command goes on
 // the text of a name / note / ups before it ("note Pick one; the other is lost" is one note).
@@ -1064,6 +1141,66 @@ func (n *mkNumbered) cardOps(id string, cmds []string, op func(kind, card string
 		var o markupOp
 		switch verb {
 		case "price", "cost":
+			// "price 3 CP if #12 else 5 CP": 5 CP, and a rule that makes it 3 with #12 (cost_mod set)
+			// "price 5 then 30": 5, and every next take 25 more (scale) – exact for two takes
+			if x, y, ok := strings.Cut(arg, " then "); ok {
+				p1, err := parsePrice(x, firstUnit(c.C))
+				if err != nil {
+					return nil, err
+				}
+				p2, err := parsePrice(y, firstUnit(c.C))
+				if err != nil || len(p1) != 1 || len(p2) != 1 {
+					return nil, fmt.Errorf("price 5 CP then 30 CP: one amount before and after “then”")
+				}
+				a1, a2 := p1[0].([]any), p2[0].([]any)
+				d1, _ := mkNum(a1[0])
+				d2, _ := mkNum(a2[0])
+				if d1 > 0 || d2 > 0 {
+					return nil, fmt.Errorf("price … then …: spends only (a gain that grows is not a rule yet)")
+				}
+				co := op("cost", id, c.Page, "c", p1)
+				st.apply(co)
+				r := map[string]any{"k": "scale", "n": d1 - d2, "unit": a1[1], "t": fmt.Sprintf("First %s, then %s", priceText(p1), priceText(p2))}
+				r["id"] = n.ruleID(id, r)
+				ro := op("rule", id, c.Page, "rule", r)
+				st.apply(ro)
+				ops = append(ops, co, ro)
+				warn(fmt.Sprintf("price %s then %s: each next take costs %s more – right for a second take, a third would cost %s", priceText(p1), priceText(p2), mkFmt(d1-d2), priceText([]any{[]any{2*d2 - d1, a1[1]}})))
+				continue
+			}
+			if x, rest, ok := strings.Cut(arg, " if "); ok {
+				refs, y, ok := strings.Cut(rest, " else ")
+				if !ok {
+					return nil, fmt.Errorf("price 3 CP if #12 else 5 CP: “else” and the usual price are missing")
+				}
+				pIf, err := parsePrice(x, firstUnit(c.C))
+				if err != nil {
+					return nil, err
+				}
+				pElse, err := parsePrice(y, firstUnit(c.C))
+				if err != nil {
+					return nil, err
+				}
+				if len(pIf) != 1 {
+					return nil, fmt.Errorf("price … if …: one amount before “if”")
+				}
+				a := pIf[0].([]any)
+				d, _ := mkNum(a[0])
+				if d > 0 {
+					return nil, fmt.Errorf("price … if …: the price with the card is a spend (a set price can't be a gain)")
+				}
+				co := op("cost", id, c.Page, "c", pElse)
+				st.apply(co)
+				u, _ := a[1].(string)
+				r, err := n.costRule(id, "cost_mod", strings.TrimSpace("="+mkFmt(-d)+" "+u), refs, warn)
+				if err != nil {
+					return nil, err
+				}
+				ro := op("rule", id, c.Page, "rule", r)
+				st.apply(ro)
+				ops = append(ops, co, ro)
+				continue
+			}
 			p, err := parsePrice(arg, firstUnit(c.C))
 			if err != nil {
 				return nil, err
@@ -1170,6 +1307,56 @@ func (n *mkNumbered) cardOps(id string, cmds []string, op func(kind, card string
 			}
 			r["id"] = n.ruleID(id, r)
 			o = op("rule", id, c.Page, "rule", r)
+		case "cost_mod", "cost_give":
+			// cost_mod -2 CP with #3 | g2 (its price with them); cost_give -2 CP to #5,#6 (taking it changes theirs)
+			sep := " with "
+			if verb == "cost_give" {
+				sep = " to "
+			}
+			amt, refs, ok := strings.Cut(arg, sep)
+			if !ok {
+				return nil, fmt.Errorf("%s <change>%s<cards or group>: -2 CP (cheaper), +2 CP, x0.5, =3 CP (the price becomes 3)", verb, sep)
+			}
+			r, err := n.costRule(id, verb, amt, refs, warn)
+			if err != nil {
+				return nil, err
+			}
+			o = op("rule", id, c.Page, "rule", r)
+		case "force", "grants":
+			// force #3: taking it takes #3 too; grants #3: and #3 comes free (force + its price set to 0 by this card)
+			cards, groups, _, err := n.refList(arg)
+			if err != nil || len(cards) == 0 || len(groups) > 0 {
+				return nil, fmt.Errorf("%s #3,#4: the cards it brings (cards only)", verb)
+			}
+			var names []string
+			for _, x := range cards {
+				if x == id {
+					return nil, fmt.Errorf("%s: a card can't bring itself", verb)
+				}
+				names = append(names, n.st.Cards[x].N)
+			}
+			r := map[string]any{"k": "force", "cards": anys(cards), "t": "Takes " + strings.Join(names, ", ")}
+			if verb == "grants" {
+				r["t"] = "Gives " + strings.Join(names, ", ")
+			}
+			r["id"] = n.ruleID(id, r)
+			x := op("rule", id, c.Page, "rule", r)
+			st.apply(x)
+			ops = append(ops, x)
+			if verb == "grants" {
+				g := map[string]any{"k": "cost_give", "cards": anys(cards), "n": float64(0), "mode": "set", "t": "Free with " + c.N}
+				g["id"] = n.ruleID(id, g)
+				o = op("rule", id, c.Page, "rule", g)
+				break
+			}
+			continue
+		case "roll":
+			if arg = agText(arg); arg == "" {
+				return nil, fmt.Errorf("roll <words>: what is rolled (1d6 – 1-3 nothing, 4-6 a companion)")
+			}
+			r := map[string]any{"k": "roll", "t": arg}
+			r["id"] = n.ruleID(id, r)
+			o = op("rule", id, c.Page, "rule", r)
 		case "needs":
 			rs, err := needsRules(arg, firstUnit(c.C))
 			if err != nil {
@@ -1234,7 +1421,7 @@ func (n *mkNumbered) cardOps(id string, cmds []string, op func(kind, card string
 			case "max", "min", "free", "cards":
 				return nil, fmt.Errorf("%q: %s is a group's setting – a line of its own that starts with the group: g3 max 2; min 1", cmd, verb)
 			}
-			return nil, fmt.Errorf("could not read %q: %q is not a command (price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / needs / note / unrule / rule none / ups; a text with “;” goes in quotes: note \"a; b\")", cmd, w[0])
+			return nil, fmt.Errorf("could not read %q: %q is not a command (price / name / takes / top / bottom / left / right / move / grow / box / del / undel / join / leave / group / requires / excludes / needs / note / unrule / rule none / ups / cost_mod / cost_give / force / grants / roll; a text with “;” goes in quotes: note \"a; b\")", cmd, w[0])
 		}
 		st.apply(o)
 		ops = append(ops, o)
@@ -1290,12 +1477,37 @@ func (n *mkNumbered) unitLine(l *agLine, m []string, op func(kind, card string, 
 				mine = append(mine, op("ups", id, c.Page, "ups", ups))
 			}
 		}
+		// the card's rules in that currency (cost_mod, cost_give, needs …): the same rule, the unit respelled
+		for _, x := range c.Rules {
+			r, _ := x.(map[string]any)
+			if u, _ := r["unit"].(string); r != nil && strings.EqualFold(strings.TrimSpace(u), from) {
+				nr := map[string]any{}
+				for k, v := range r {
+					nr[k] = v
+				}
+				nr["unit"] = to
+				mine = append(mine, op("rule", id, c.Page, "rule", nr))
+			}
+		}
 		if len(mine) > 0 {
 			names = append(names, fmt.Sprintf("#%d", n.cardNo[id]))
 			for _, o := range mine {
 				n.st.apply(o)
 			}
 			ops = append(ops, mine...)
+		}
+	}
+	// the game's starting budget in that currency moves to the new spelling (a whole-game swap only)
+	if page < 0 {
+		for _, b := range n.st.Budget {
+			if u, _ := b["unit"].(string); strings.EqualFold(strings.TrimSpace(u), from) {
+				v, _ := mkNum(b["n"])
+				for _, o := range []markupOp{op("budget", "", 0, "n", float64(0), "unit", u), op("budget", "", 0, "n", v, "unit", to)} {
+					n.st.apply(o)
+					ops = append(ops, o)
+				}
+				names = append(names, "budget")
+			}
 		}
 	}
 	if len(ops) == 0 {

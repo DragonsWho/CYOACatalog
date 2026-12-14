@@ -538,3 +538,70 @@ func rule0(ops []markupOp) string {
 	}
 	return ""
 }
+
+// part 4: prices, units and the budget
+func TestMarkupAgentPricesRound4(t *testing.T) {
+	env := newMkEnv(t)
+	fresh := func() *markupState { st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0); return st }
+	ok := func(text string) agLine {
+		t.Helper()
+		lines, _, bad := agentCommands(fresh(), text, "")
+		if bad {
+			t.Fatalf("%s: %+v", text, lines)
+		}
+		return lines[len(lines)-1]
+	}
+	rules := func(l agLine) []map[string]any {
+		var out []map[string]any
+		for _, o := range l.Ops {
+			if r, _ := o["rule"].(map[string]any); r != nil {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	// cost_mod / cost_give / force / grants / roll
+	if r := rules(ok("#3 cost_mod -1 CP with #1 | #2")); len(r) != 1 || r[0]["k"] != "cost_mod" || r[0]["n"] != float64(-1) || r[0]["unit"] != "CP" {
+		t.Fatalf("cost_mod: %v", r)
+	}
+	if r := rules(ok("#1 cost_give x0.5 to g1")); r[0]["mode"] != "mul" || r[0]["g"] == nil {
+		t.Fatalf("cost_give: %v", r)
+	}
+	if r := rules(ok("#1 grants #3")); len(r) != 2 || r[0]["k"] != "force" || r[1]["mode"] != "set" {
+		t.Fatalf("grants: %v", r)
+	}
+	if r := rules(ok("#1 roll 1d6; 1-3 nothing, 4-6 a pet")); r[0]["t"] != "1d6; 1-3 nothing, 4-6 a pet" {
+		t.Fatalf("roll: %v", r)
+	}
+	// price X if #N else Y, price X then Y
+	l := ok("#3 price 1 CP if #1 else 4 CP")
+	if l.Ops[0]["op"] != "cost" || rules(l)[0]["mode"] != "set" || rules(l)[0]["n"] != float64(1) {
+		t.Fatalf("if/else: %+v", l.Ops)
+	}
+	l = ok("#3 price 5 CP then 30 CP")
+	if r := rules(l); r[0]["k"] != "scale" || r[0]["n"] != float64(25) || !strings.Contains(l.Warn, "a third would cost 55 CP") {
+		t.Fatalf("then: %+v %s", r, l.Warn)
+	}
+	// unit X => Y: prices, rules and the budget
+	lines, ops, _ := agentCommands(fresh(), "budget 10 CP\n#3 needs 2 CP\nunit CP => Coins", "")
+	var kinds []string
+	for _, o := range lines[2].Ops {
+		kinds = append(kinds, o.str("op"))
+	}
+	if !strings.Contains(strings.Join(kinds, " "), "rule") || !strings.Contains(strings.Join(kinds, " "), "budget") {
+		t.Fatalf("unit swap: %v", kinds)
+	}
+	_ = ops
+
+	// a player's unit spelled as the game spells it; a new one is a risk label
+	g := guest(5)
+	res := env.send(g, mkOp("cost", "0:bow", "c", []any{[]any{float64(-2), "cp"}}), mkOp("cost", "0:shield", "c", []any{[]any{float64(3), "e"}}))
+	r0, _ := env.app.FindRecordById(mkEdits, res[0].SID)
+	if c := r0.GetString("data"); !strings.Contains(c, `"CP"`) {
+		t.Fatalf("unit normalised: %s", c)
+	}
+	r1, _ := env.app.FindRecordById(mkEdits, res[1].SID)
+	if !strings.Contains(r1.GetString("risk"), "new unit: e") || strings.Contains(r1.GetString("data"), "newUnits") {
+		t.Fatalf("new unit flagged: %s / %s", r1.GetString("risk"), r1.GetString("data"))
+	}
+}

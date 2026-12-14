@@ -260,12 +260,13 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
               <Btn kind="ghost" icon={<CloseIcon />} label="Remove this price" onClick={() => setRows(rows.filter((_, j) => j !== i))} sx={{ minWidth: 28, width: 28 }} />
             </Box>
           ))}
+          {rows.length > 0 && <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.3 }}>− costs: what taking the card spends. + gives: what it adds (“+1 Student”, “Gain a perk” = +1 Perk). Pick the game’s own unit below.</Typography>}
           <Strip>
             {!rows.length && <Typography sx={{ fontSize: 13.5, fontWeight: 700, pr: 0.5, flexShrink: 0 }}>free</Typography>}
             <Chip icon={<AddIcon />} onClick={() => setRows([...rows, { gain: false, v: '', u: rows[0]?.u ?? units[0] ?? '' }])}>{rows.length ? 'another' : 'price'}</Chip>
             {rows.length > 0 && <Chip onClick={() => setRows([])}>free</Chip>}
             {priceChips.map((pr) => <Chip key={`${pr[0]}${pr[1]}`} onClick={() => setRows(rowsOf([pr]))}>{priceText([pr])}</Chip>)}
-            {rows.length > 0 && units.length > 1 && (
+            {rows.length > 0 && units.length > 0 && (
               <>
                 <Box sx={{ width: '1px', height: 18, bgcolor: PANEL_BD, flexShrink: 0, mx: 0.25 }} />
                 {units.map((u) => <Chip key={u} on={rows[rows.length - 1].u.toLowerCase() === u} onClick={() => setRow(rows.length - 1, { u })}>{u}</Chip>)}

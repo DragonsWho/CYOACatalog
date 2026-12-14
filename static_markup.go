@@ -698,6 +698,20 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 			ck = st2.game(fr)
 		}
 	}
+	// a player's currency spelled as the game spells it; one still new is a risk label on the sheet. Not for a
+	// moderator: their "unit points => Points" respells on purpose.
+	newUnits := map[string][]string{} // an action's first op id → its currencies new to the game
+	if lvl != mkMod {
+		have := gameUnits(st)
+		for _, g := range opsByBatch(ops) {
+			if fresh := normUnits(g, have); len(fresh) > 0 {
+				if !mkIDRe.MatchString(g[0].str("id")) {
+					g[0]["id"] = fmt.Sprintf("s%x", markupSeq())
+				}
+				newUnits[g[0].str("id")] = fresh
+			}
+		}
+	}
 	if err := ck.checkMarkupBatch(ops); err != nil {
 		return nil, lvl, mkFail(http.StatusBadRequest, "%s", err.Error())
 	}
@@ -761,6 +775,11 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 			}
 		}
 		risk := markupRisk(group, recent, others)
+		for _, o := range group {
+			for _, u := range newUnits[o.str("id")] {
+				risk = append(risk, "new unit: "+u)
+			}
+		}
 		recent++
 		var head *core.Record
 		err := s.app.RunInTransaction(func(tx core.App) error {
@@ -830,6 +849,121 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 		s.scheduleBake(game, lvl == mkMod)
 	}
 	return res, lvl, nil
+}
+
+// mkUnitKey: a currency's name for matching – case, spaces and a plural "s" left out ("Points" = "point")
+func mkUnitKey(u string) string {
+	k := strings.Join(strings.Fields(strings.ToLower(u)), " ")
+	if len([]rune(k)) > 3 {
+		k = strings.TrimSuffix(k, "s")
+	}
+	return k
+}
+
+// gameUnits: the currencies the game uses now (prices, upgrades, rules, the budget), by mkUnitKey → the spelling the
+// most cards use
+func gameUnits(st *markupState) map[string]string {
+	count := map[string]map[string]int{}
+	add := func(u any) {
+		s, _ := u.(string)
+		if s = strings.TrimSpace(s); s == "" {
+			return
+		}
+		k := mkUnitKey(s)
+		if count[k] == nil {
+			count[k] = map[string]int{}
+		}
+		count[k][s]++
+	}
+	price := func(c any) {
+		a, _ := c.([]any)
+		for _, p := range a {
+			if pa, _ := p.([]any); len(pa) == 2 {
+				add(pa[1])
+			}
+		}
+	}
+	for _, id := range st.cOrder {
+		c := st.Cards[id]
+		if c == nil || c.Gone {
+			continue
+		}
+		price(c.C)
+		for _, x := range c.Ups {
+			if u, _ := x.(map[string]any); u != nil {
+				price(u["c"])
+			}
+		}
+		for _, r := range c.Rules {
+			if m, _ := r.(map[string]any); m != nil {
+				add(m["unit"])
+			}
+		}
+	}
+	for _, b := range st.Budget {
+		add(b["unit"])
+	}
+	out := map[string]string{}
+	for k, spell := range count {
+		best, n := "", -1
+		for sp, c := range spell {
+			if c > n || (c == n && sp < best) {
+				best, n = sp, c
+			}
+		}
+		out[k] = best
+	}
+	return out
+}
+
+// normUnits: a player's currency written as the game already writes it ("points", "Point" → "Points"; "E" → "e"), so
+// one currency does not split by spelling; returns the currencies still new to the game (the sheet warns of them)
+func normUnits(ops []markupOp, have map[string]string) []string {
+	var fresh []string
+	seen := map[string]bool{}
+	fix := func(u any) any {
+		s, ok := u.(string)
+		if !ok || strings.TrimSpace(s) == "" {
+			return u
+		}
+		if v, ok := have[mkUnitKey(s)]; ok {
+			return v
+		}
+		if k := mkUnitKey(s); !seen[k] {
+			seen[k] = true
+			fresh = append(fresh, strings.TrimSpace(s))
+		}
+		return u
+	}
+	price := func(c any) {
+		a, _ := c.([]any)
+		for _, p := range a {
+			if pa, _ := p.([]any); len(pa) == 2 {
+				pa[1] = fix(pa[1])
+			}
+		}
+	}
+	for _, o := range ops {
+		switch o.str("op") {
+		case "cost", "add":
+			price(o["c"])
+		case "ups":
+			if a, _ := o["ups"].([]any); a != nil {
+				for _, x := range a {
+					if u, _ := x.(map[string]any); u != nil {
+						price(u["c"])
+					}
+				}
+			}
+		case "rule", "grule":
+			if r, _ := o["rule"].(map[string]any); r != nil && r["unit"] != nil {
+				r["unit"] = fix(r["unit"])
+			}
+		case "budget":
+			o["unit"] = fix(o["unit"])
+		}
+	}
+	return fresh
 }
 
 // mkCardCol: the card id as the `card` column holds it (text, max 160). An auto id is the card's name and may be

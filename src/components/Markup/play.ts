@@ -2,7 +2,7 @@
 // holds of the page's cards. The notebook stays the judge: every such line can be edited or removed there.
 
 import { Cost, Cur, autoShort, nameForUnit, resolveUnit } from '../Notebook/v2/format';
-import { Line, NewEv, State, activeRun, addCurrency, addPick, derive, dropIds, ensureRun, livePicks, push, snapshot } from '../Notebook/v2/store';
+import { Line, NewEv, State, activeRun, addCurrency, addPick, derive, dropIds, ensureRun as ensureRunNb, livePicks, patchCurrency, push, snapshot } from '../Notebook/v2/store';
 import { nbHost } from '../Notebook/v2/bridge';
 import { PointDelta, floatPoints } from './floats';
 import { CardView, MkCard, Price, mkCtx, priceText, upLabel, viewCard } from './model';
@@ -62,6 +62,44 @@ function startOf(unit: string | null, name: string): number {
   const b = mkState().budget;
   const hit = b[(unit ?? '').toLowerCase()] ?? b[name.toLowerCase()] ?? (!unit && Object.keys(b).length === 1 ? Object.values(b)[0] : undefined);
   return hit?.n ?? 0;
+}
+
+// The game's starting budget (markup op budget) in the build: every budgeted currency is there from the start, with
+// its points – also one the cards only give, and one the build already had at 0 (a "Points" made by an earlier tap,
+// before the budget was marked: the budget used to land only on a currency made after it). Once per build and unit,
+// so a start the player changes later is theirs.
+const SEEDED_KEY = 'mk.budget.seeded';
+function seedBudget(run: string) {
+  const b = mkState().budget;
+  const units = Object.values(b).filter((x) => x.n);
+  if (!units.length) return;
+  let seeded: Record<string, string[]> = {};
+  try { seeded = JSON.parse(localStorage.getItem(SEEDED_KEY) ?? '{}') as Record<string, string[]>; } catch { /* private mode */ }
+  const done = new Set(seeded[run] ?? []);
+  let changed = false;
+  for (const { n, unit } of units) {
+    const key = (unit ?? '').toLowerCase();
+    if (done.has(key)) continue;
+    const st = derive(snapshot(), run);
+    const curs: Cur[] = st?.curs ?? [];
+    const ids = unit ? resolveUnit(curs, unit) : curs.length ? [curs[0].id] : [];
+    const c = ids.length ? st?.curs.find((x) => x.id === ids[0]) : undefined;
+    if (!c) {
+      const name = unit ? nameForUnit(unit) : 'Points';
+      addCurrency(run, st, name, unit && unit.length <= 3 ? unit.toLowerCase() : autoShort(name, curs), n);
+    } else if (!c.start) patchCurrency(run, c, { start: n });
+    done.add(key);
+    changed = true;
+  }
+  if (!changed) return;
+  seeded[run] = [...done];
+  try { localStorage.setItem(SEEDED_KEY, JSON.stringify(seeded)); } catch { /* private mode */ }
+}
+// a build of the game for a tap: the open one or a new one, with the game's starting budget in it
+function ensureRun(game: string): string {
+  const run = ensureRunNb(game);
+  seedBudget(run);
+  return run;
 }
 
 // a price as the game writes it → the build's currencies; a unit the build lacks becomes a currency (start 0) –

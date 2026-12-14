@@ -19,6 +19,7 @@ package main
 // g3 name …; max 2; min 1; free 1; cards #12,#14-#18; del | undel. game= takes the key, the game's slug or a link.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -705,6 +706,26 @@ func agentCommands(st *markupState, text, why string) ([]agLine, []markupOp, boo
 	return lines, all, bad
 }
 
+// opsByBatch: the ops of a request as create() splits them into actions (by batch, an op without one alone)
+func opsByBatch(ops []markupOp) [][]markupOp {
+	idx := map[string]int{}
+	var out [][]markupOp
+	for i, o := range ops {
+		b := o.str("batch")
+		if b == "" {
+			b = fmt.Sprintf("\x00%d", i)
+		}
+		j, ok := idx[b]
+		if !ok {
+			j = len(out)
+			idx[b] = j
+			out = append(out, nil)
+		}
+		out[j] = append(out[j], o)
+	}
+	return out
+}
+
 func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, error) {
 	if i := strings.Index(line, " -- "); i >= 0 {
 		why, line = strings.TrimSpace(line[i+4:]), strings.TrimSpace(line[:i])
@@ -1359,6 +1380,47 @@ type mkCatalogCard struct {
 	Likes int    `db:"upvotes_count"`
 }
 
+// markupNSFW: of these catalog cards, the ones not safe for work – an NSFW / Extreme tag, or no tags at all
+// (unknown = nsfw, as the translation hub rates it). A card it cannot read counts as nsfw.
+func markupNSFW(app core.App, ids []string) map[string]bool {
+	out := map[string]bool{}
+	in := make([]any, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			out[id] = true
+			in = append(in, id)
+		}
+	}
+	if len(in) == 0 {
+		return out
+	}
+	var bad []struct {
+		ID string `db:"id"`
+	}
+	_ = app.DB().Select("id").From("tags").Where(dbx.NewExp("LOWER(name) IN ('nsfw', 'extreme')")).All(&bad)
+	isBad := map[string]bool{}
+	for _, b := range bad {
+		isBad[b.ID] = true
+	}
+	var rows []struct {
+		ID   string `db:"id"`
+		Tags string `db:"tags"`
+	}
+	_ = app.DB().Select("id", "tags").From("games").Where(dbx.In("id", in...)).All(&rows)
+	for _, r := range rows {
+		var tags []string
+		if json.Unmarshal([]byte(r.Tags), &tags) != nil || len(tags) == 0 {
+			continue
+		}
+		nsfw := false
+		for _, t := range tags {
+			nsfw = nsfw || isBad[t]
+		}
+		out[r.ID] = nsfw
+	}
+	return out
+}
+
 // markupCards: the catalog card of each bundle key – the key is the game's id, or the id of one of its versions
 func markupCards(app core.App, keys []string) map[string]mkCatalogCard {
 	out := map[string]mkCatalogCard{}
@@ -1540,7 +1602,29 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 				return e.JSON(http.StatusBadRequest, map[string]any{"error": msg, "lines": lines})
 			}
 			if req.Dry {
-				return e.JSON(http.StatusOK, map[string]any{"dry": true, "lines": lines})
+				// what Send would close: waiting proposals on the same fields (accepted if the same, else rejected);
+				// a proposal sent with hold, or a moderator's edit that waits for a new card, closes none
+				c := &mkCovered{}
+				if lvl := s.level(a); !req.Hold && (lvl == mkMod || lvl == mkTrusted) {
+					skip := map[string]bool{}
+					for _, g := range opsByBatch(ops) {
+						if len(st.game(nil).waitsFor(g)) > 0 {
+							continue
+						}
+						for _, o := range g { // the next lines see this one out, as create() does
+							st.apply(o)
+						}
+						for _, cv := range s.covers(game, g, skip) {
+							if cv.Same {
+								c.Accepted++
+							} else {
+								c.Rejected++
+							}
+							c.IDs = append(c.IDs, cv.Rows[0].Id)
+						}
+					}
+				}
+				return e.JSON(http.StatusOK, map[string]any{"dry": true, "lines": lines, "closes": c})
 			}
 			res, lvl, err := s.create(game, a, ops, req.Hold)
 			if err != nil {
@@ -1552,7 +1636,11 @@ func registerMarkupAgentRoutes(se *core.ServeEvent, s *markupSvc, guard func(fn 
 				}
 				return e.JSON(code, map[string]any{"error": msg + " – nothing was sent", "lines": lines})
 			}
-			return e.JSON(http.StatusOK, map[string]any{"lines": lines, "items": res, "level": lvl})
+			closed := &mkCovered{}
+			for _, r := range res {
+				closed.add(r.Covered)
+			}
+			return e.JSON(http.StatusOK, map[string]any{"lines": lines, "items": res, "level": lvl, "closed": closed})
 		})(e)
 	}))
 }

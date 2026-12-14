@@ -5,6 +5,11 @@
 // CDN; the text is what the decision rests on), then its waiting edits as numbered one-line versions.
 // Focus mode (?focus=1, on by default in a narrow window such as the agent's 600×900): no site header, footer or
 // explanations – the help sits behind "?".
+// The numbers hold while a decision is typed: the sheet freezes on the first key (more edits loading meanwhile wait),
+// Enter turns the numbers into the edits' ids of the sheet on screen and checks them with the server first – if the
+// sheet or an edit changed meanwhile, nothing is done and the change is shown (an "ok 7 8 9" once took other edits).
+// Counters come from the server: waiting in all, decided by this account in the game; skipped edits are kept per
+// game in this browser and counted apart ("left to vote").
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Link, Typography } from '@mui/material';
@@ -13,7 +18,7 @@ import { BundleManifest, PageText, fetchBundleJson, fetchManifest } from '../Sta
 import type { MkOp, MkRule, Px } from '../Markup/model';
 import { opText, priceText } from '../Markup/model';
 import { PageCut } from '../Markup/PageCanvas';
-import { SrvRow, decideEdit, fetchFeed, resolveGame, rollbackAuthor } from '../Markup/sync';
+import { SrvRow, decideEdit, fetchFeed, fetchFeedIds, resolveGame, rollbackAuthor } from '../Markup/sync';
 import MarkupGamePicker from './MarkupGamePicker';
 import { agentFocusOn } from './agentFocus';
 import { BAD, Btn, DIM, OK, Tag, WARN } from '../Markup/ui';
@@ -22,6 +27,7 @@ const SHEET = 9;
 const SHEET_BIG = 4;
 const BLOCK_MAX = 12; // versions of one card on a sheet (the rest come after these are decided)
 const BIG_KEY = 'mk.sheet.big';
+const SKIP_KEY = (game: string) => `mk.sheet.skip.${game}`;
 const HELP_KEY = 'mk.sheet.help';
 const BIG_AUTO = 450; // page px: cards taller than this are unreadable in a ninth of the screen
 const SPAM_DAYS = 7;
@@ -171,6 +177,45 @@ function groupMembers(b: { vers: Ver[] }): { text: string; box: Px | null } {
 }
 interface Block { key: string; vers: Ver[] }
 
+// the sheet: the cards of the oldest waiting edits, each with all its waiting versions, in page order
+function buildBlocks(left: SrvRow[], size: number): Block[] {
+  const byCard = new Map<string, SrvRow[]>();
+  for (const r of left) { const k = cardKey(r); const a = byCard.get(k); if (a) a.push(r); else byCard.set(k, [r]); }
+  const groups: SrvRow[][] = [];
+  const took = new Set<string>();
+  let n = 0;
+  for (const r of left) {
+    const k = cardKey(r);
+    if (took.has(k)) continue;
+    const g = byCard.get(k) ?? [r];
+    took.add(k);
+    // whole cards until the sheet has its versions (a card's versions are never split); a new frame first, the
+    // edits on it after
+    groups.push([...g].sort((a, b) => Number(b.op.op === 'add') - Number(a.op.op === 'add')).slice(0, BLOCK_MAX));
+    n += groups[groups.length - 1].length;
+    if (n >= size) break;
+  }
+  groups.sort((a, b) => a[0].op.page - b[0].op.page || yOf(a[0]) - yOf(b[0]));
+  let no = 0;
+  return groups.map((g): Block => ({ key: cardKey(g[0]), vers: g.map((r) => ({ no: ++no, r })) }));
+}
+const flat = (bs: Block[]) => bs.flatMap((b) => b.vers.map((v) => v.r));
+const rowName = (r: SrvRow) => r.was?.n || (r.op.op === 'add' ? r.op.n : '') || idName(r.op.card || ('g' in r.op ? String(r.op.g) : ''));
+
+// what moved between the sheet a decision was typed against and the sheet now, in words (nothing = the same)
+function sheetDiff(was: SrvRow[], now: SrvRow[], why: Map<string, string>): string[] {
+  const at = new Map(now.map((r, i) => [r.id, i + 1]));
+  const had = new Set(was.map((r) => r.id));
+  const out: string[] = [];
+  was.forEach((r, i) => {
+    const n = at.get(r.id);
+    if (!n) out.push(`${i + 1} (${rowName(r)}): ${why.get(r.id) ?? 'off the sheet'}`);
+    else if (n !== i + 1) out.push(`${i + 1} (${rowName(r)}) is now ${n}`);
+  });
+  now.forEach((r, i) => { if (!had.has(r.id)) out.push(`new ${i + 1}: ${rowName(r)} by ${r.by || 'a guest'}`); });
+  return out;
+}
+
 function CardBlock({ b, m, text, big, focus, rows, onMore }: {
   b: Block; m: BundleManifest | null; text: string; big: boolean; focus: boolean; rows: SrvRow[]; onMore: () => void;
 }) {
@@ -255,14 +300,17 @@ export default function MarkupSheet() {
   const [m, setM] = useState<BundleManifest | null>(null);
   const [rows, setRows] = useState<SrvRow[] | null>(null);
   const [next, setNext] = useState('');
-  const [gone, setGone] = useState<Set<string>>(new Set()); // decided or skipped here
+  const [gone, setGone] = useState<Set<string>>(new Set()); // decided here
+  const [skipped, setSkipped] = useState<Set<string>>(new Set()); // left to the players' vote (kept per game)
+  const [frozen, setFrozen] = useState<Block[] | null>(null); // the sheet a decision is being typed against
+  const [total, setTotal] = useState<number | null>(null); // waiting edits in all (the server's count)
   const [cmd, setCmd] = useState('');
   const [plan, setPlan] = useState<Plan | null>(null);
   const [tried, setTried] = useState(false); // Enter pressed on a line with a problem: show it in red
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [more, setMore] = useState<SrvRow | null>(null);
-  const [done, setDone] = useState(0);
+  const [done, setDone] = useState(0); // decided by this account in the game (the server's count)
   const [bigSet, setBigSet] = useState<boolean | null>(() => { const v = lsGet(BIG_KEY); return v === null ? null : v === '1'; });
   const [texts, setTexts] = useState<Record<number, PageText>>({});
   const [help, setHelp] = useState(() => lsGet(HELP_KEY) !== 'seen'); // once, then behind "?"
@@ -270,20 +318,34 @@ export default function MarkupSheet() {
   const closeHelp = () => { setHelp(false); lsSet(HELP_KEY, 'seen'); };
 
   // the feed in pages of 50, oldest first; more is fetched only when the sheet runs low (the server builds "was" per page)
+  const counted = (f: { total?: number; done?: number } | null) => {
+    if (f?.total != null) setTotal(f.total);
+    if (f?.done != null) setDone(f.done);
+  };
   const load = useCallback(async (g: string, cursor: string, keep: SrvRow[]) => {
-    const f = await fetchFeed(g, cursor, 'proposed', 'edit', true);
+    const f = await fetchFeed(g, cursor, 'proposed', 'edit', true, '', '1');
     const seen = new Set(keep.map((r) => r.id));
     setRows([...keep, ...(f?.items ?? []).filter((r) => !seen.has(r.id))]);
     setNext(f?.next ?? '');
+    counted(f);
   }, []);
+  const recount = useCallback((g: string) => { void fetchFeed(g, '', 'proposed', 'edit', true, '', 'only').then(counted); }, []);
   useEffect(() => {
-    setRows(null); setGone(new Set()); setPlan(null); setLog([]); setMore(null); setDone(0); setM(null); setTexts({});
+    setRows(null); setGone(new Set()); setPlan(null); setLog([]); setMore(null); setDone(0); setTotal(null); setM(null); setTexts({}); setFrozen(null); setCmd('');
+    try { setSkipped(new Set(game ? JSON.parse(lsGet(SKIP_KEY(game)) ?? '[]') as string[] : [])); } catch { setSkipped(new Set()); }
     if (!game) return;
     void fetchManifest(game).then(setM);
     void load(game, '', []);
   }, [game, load]);
 
-  const left = useMemo(() => (rows ?? []).filter((r) => !gone.has(r.id)), [rows, gone]);
+  const left = useMemo(() => (rows ?? []).filter((r) => !gone.has(r.id) && !skipped.has(r.id)), [rows, gone, skipped]);
+  const toVote = useMemo(() => (rows ?? []).filter((r) => skipped.has(r.id) && !gone.has(r.id)).length, [rows, gone, skipped]);
+  const keepSkipped = (x: Set<string>) => {
+    // the newest 500 – the list must not grow forever (a decided id in it does no harm)
+    const ids = [...x].slice(-500);
+    lsSet(SKIP_KEY(game), JSON.stringify(ids));
+    setSkipped(new Set(ids));
+  };
   // big cards (the median of the oldest nine) default to the large sheet; a click on the switch is remembered
   const bigAuto = useMemo(() => {
     const h = left.slice(0, SHEET).map(hOf).filter((x) => x > 0).sort((a, b) => a - b);
@@ -291,35 +353,17 @@ export default function MarkupSheet() {
   }, [left]);
   const big = !focus && (bigSet ?? bigAuto);
   const size = big ? SHEET_BIG : SHEET;
-  const byCard = useMemo(() => {
-    const g = new Map<string, SrvRow[]>();
-    for (const r of left) { const k = cardKey(r); const a = g.get(k); if (a) a.push(r); else g.set(k, [r]); }
-    return g;
-  }, [left]);
-  // the sheet: the cards of the oldest waiting edits, each with all its waiting versions, in page order
-  const blocks = useMemo(() => {
-    const groups: SrvRow[][] = [];
-    const took = new Set<string>();
-    let n = 0;
-    for (const r of left) {
-      const k = cardKey(r);
-      if (took.has(k)) continue;
-      const g = byCard.get(k) ?? [r];
-      took.add(k);
-      // whole cards until the sheet has its versions (a card's versions are never split); a new frame first, the
-      // edits on it after
-      groups.push([...g].sort((a, b) => Number(b.op.op === 'add') - Number(a.op.op === 'add')).slice(0, BLOCK_MAX));
-      n += groups[groups.length - 1].length;
-      if (n >= size) break;
-    }
-    groups.sort((a, b) => a[0].op.page - b[0].op.page || yOf(a[0]) - yOf(b[0]));
-    let no = 0;
-    return groups.map((g): Block => ({ key: cardKey(g[0]), vers: g.map((r) => ({ no: ++no, r })) }));
-  }, [left, byCard, size]);
-  const sheet = useMemo(() => blocks.flatMap((b) => b.vers.map((v) => v.r)), [blocks]);
+  const blocks = useMemo(() => buildBlocks(left, size), [left, size]);
+  // on screen: the frozen sheet while a decision is typed, else the live one
+  const view = frozen ?? blocks;
+  // typing started (or the sheet was refused and renumbered): freeze what is on screen
+  useEffect(() => { if (cmd.trim() && !frozen) setFrozen(blocks); }, [cmd, frozen, blocks]);
+  const sheet = useMemo(() => flat(view), [view]);
+  // more of the feed only while nothing is typed (it would renumber the sheet under the decision)
+  const typing = !!cmd.trim();
   useEffect(() => {
-    if (game && rows && next && left.length < SHEET * 2) void load(game, next, rows);
-  }, [game, rows, next, left.length, load]);
+    if (game && rows && next && !typing && left.length < SHEET * 2) void load(game, next, rows);
+  }, [game, rows, next, left.length, load, typing]);
   // the recognised text of the sheet's pages (content-hashed CDN files, cached for the tab)
   useEffect(() => {
     if (!m) return;
@@ -335,15 +379,45 @@ export default function MarkupSheet() {
     setPlan(null);
   };
 
+  // Enter: the numbers become the ids of the sheet on screen; the sheet must still be the live one and its edits
+  // still waiting on the server, else nothing is done and the change is shown (the sheet renumbered for a retype)
+  const refuse = (lines: string[], nextBlocks: Block[]) => {
+    setPlan({ steps: [], error: `The sheet changed while you typed – nothing was done. ${lines.slice(0, 8).join('; ')}${lines.length > 8 ? `; … ${lines.length - 8} more` : ''}. Check the numbers and press Enter again.` });
+    setTried(true);
+    setFrozen(nextBlocks);
+  };
   const run = async () => {
     const p = parseSheet(cmd, sheet.length);
     setPlan(p);
     setTried(true);
     if (p.error) return;
+    const live = flat(blocks);
+    if (live.map((r) => r.id).join() !== sheet.map((r) => r.id).join()) { refuse(sheetDiff(sheet, live, new Map()), blocks); return; }
     setBusy(true);
+    const used = new Set<string>();
+    for (const st of p.steps) for (const i of st.items) { const r = sheet[i - 1]; used.add(r.id); const a = st.verb === 'ok' ? addUnder(r, left) : undefined; if (a) used.add(a.id); }
+    const fresh = await fetchFeedIds(game, [...used]);
+    if (!fresh) { setBusy(false); setPlan({ steps: [], error: 'Could not check the sheet with the site – nothing was done. Press Enter again.' }); return; }
+    const now = new Map(fresh.map((r) => [r.id, r]));
+    const moved = new Map<string, string>();
+    for (const id of used) {
+      const r = now.get(id);
+      if (!r) moved.set(id, 'gone from the site');
+      else if (r.state !== 'proposed') moved.set(id, `${r.state}${r.decided ? ` by ${r.decided}` : ''}${r.decidedWhy ? ` (“${r.decidedWhy}”)` : ''} meanwhile`);
+    }
+    if (moved.size) {
+      setBusy(false);
+      const g2 = new Set(gone);
+      for (const id of moved.keys()) g2.add(id);
+      setGone(g2);
+      const nb = buildBlocks((rows ?? []).filter((r) => !g2.has(r.id) && !skipped.has(r.id)), size);
+      refuse(sheetDiff(sheet, flat(nb), moved), nb);
+      recount(game);
+      return;
+    }
     const out: string[] = [];
     const drop = new Set(gone);
-    let n = 0;
+    const skip = new Set(skipped);
     let respam = false;
     for (const s of p.steps) {
       if (s.verb === 'more') { setMore(sheet[s.items[0] - 1]); continue; }
@@ -351,11 +425,11 @@ export default function MarkupSheet() {
         const r = sheet[i - 1];
         if (drop.has(r.id)) continue; // taken along with an earlier one
         const name = `${i} (${r.was?.n || idName(r.op.card)})`;
-        if (s.verb === 'skip') { drop.add(r.id); out.push(`${name}: left to the players' vote`); continue; }
+        if (s.verb === 'skip') { skip.add(r.id); out.push(`${name}: left to the players' vote`); continue; }
         if (s.verb === 'spam') {
           const x = await rollbackAuthor(game, r.id, s.why, false, SPAM_DAYS);
           if (x.error) out.push(`${name}: ${x.error}`);
-          else { drop.add(r.id); n++; respam = true; out.push(`${name}: spam – ${x.changed ?? 0} edits of this author in the game undone, blocked ${SPAM_DAYS} days`); }
+          else { drop.add(r.id); respam = true; out.push(`${name}: spam – ${x.changed ?? 0} edits of this author in the game undone, blocked ${SPAM_DAYS} days`); }
           continue;
         }
         if (s.verb === 'ok') {
@@ -363,22 +437,24 @@ export default function MarkupSheet() {
           if (a && !drop.has(a.id)) {
             const x = await decideEdit(game, a.id, true, '');
             if (x.error) { out.push(`${name}: the new card it stands on was not accepted (${x.error}) – the edit waits`); continue; }
-            drop.add(a.id); n++; out.push(`${name}: the new card it stands on – ${x.state ?? 'accepted'}`);
+            drop.add(a.id); out.push(`${name}: the new card it stands on – ${x.state ?? 'accepted'}`);
           }
         }
         const x = await decideEdit(game, r.id, s.verb === 'ok', s.verb === 'ok' ? '' : s.why);
         if (x.error) out.push(`${name}: ${x.error}`);
-        else { drop.add(r.id); n++; out.push(`${name}: ${x.state ?? (s.verb === 'ok' ? 'accepted' : 'rejected')}`); }
+        else { drop.add(r.id); out.push(`${name}: ${x.state ?? (s.verb === 'ok' ? 'accepted' : 'rejected')}`); }
       }
     }
     setBusy(false);
     setLog(out);
-    setDone((d) => d + n);
     setCmd('');
     setPlan(null);
     setTried(false);
+    setFrozen(null);
     setGone(drop);
+    if (skip.size !== skipped.size) keepSkipped(skip);
     if (respam) void load(game, '', []); // the author's other edits are gone too
+    else recount(game);
     requestAnimationFrame(() => { input.current?.focus(); window.scrollTo({ top: 0 }); });
   };
 
@@ -394,21 +470,29 @@ export default function MarkupSheet() {
     const extra = s.verb === 'ok' ? s.items.filter((i) => sheet[i - 1] && addUnder(sheet[i - 1], left)).map((i) => ` (+ the new card under ${i})`).join('') : '';
     return `${s.verb} ${s.items.join(' ')}${extra}${s.why ? ` – “${s.why}”` : ''}`;
   }).join(' · ') : '';
-  const status = rows === null ? 'loading…' : `${left.length}${next ? '+' : ''} waiting · ${done} done`;
+  // "showing 9 of 47": the sheet, of all waiting to decide (the server's count less the ones left to vote)
+  const toDecide = total != null ? Math.max(sheet.length, total - toVote) : null;
+  const status = rows === null ? 'loading…'
+    : `showing ${sheet.length} of ${toDecide ?? `${left.length}${next ? '+' : ''}`} · ${done} done`;
   return (
     <Box>
       <Box sx={{ position: focus ? 'sticky' : 'static', top: 0, zIndex: 5, bgcolor: focus ? 'background.default' : undefined, pb: 0.5 }}>
         <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center', mb: 0.5, minWidth: 0 }}>
           <Btn small onClick={() => setGame('')} label="Back to the games">Games</Btn>
           <Typography sx={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>{m?.title ?? game}</Typography>
-          <Typography sx={{ fontSize: 12, color: DIM, whiteSpace: 'nowrap' }}>{status}</Typography>
+          <Typography sx={{ fontSize: 12, color: DIM, whiteSpace: 'nowrap' }} title="Shown on the sheet of all waiting to decide · decided by you in this game">{status}</Typography>
+          {toVote > 0 && <Btn small off={typing} onClick={() => keepSkipped(new Set())} label={`${toVote} skipped – left to the players' vote. Click: put them back on the sheet`}>{`${toVote} to vote`}</Btn>}
           <Btn small on={help} onClick={() => (help ? closeHelp() : setHelp(true))} label="How to decide">?</Btn>
           <Btn small on={focus} onClick={() => setParam('focus', focus ? '0' : '1')} label={focus ? 'Leave the focus mode' : 'Focus mode: only the sheet'}>{focus ? 'Full' : 'Focus'}</Btn>
         </Box>
         <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
           <Box component="input" ref={input} value={cmd} aria-label="Decision" spellCheck={false} autoComplete="off"
             placeholder="ok 1-6 8; no 7 -- The card reads 3 CP"
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setCmd(e.target.value); setTried(false); setPlan(e.target.value.trim() ? parseSheet(e.target.value, sheet.length) : null); }}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+              const v = e.target.value;
+              setCmd(v); setTried(false);
+              if (!v.trim()) { setFrozen(null); setPlan(null); } else setPlan(parseSheet(v, sheet.length));
+            }}
             onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter' && !busy && cmd.trim()) { e.preventDefault(); void run(); } }}
             sx={{ flex: 1, minWidth: 0, height: 34, boxSizing: 'border-box', px: 1, fontSize: 14, fontFamily: 'monospace', color: '#fff', bgcolor: 'rgba(0,0,0,.35)', border: '1px solid rgba(255,255,255,.3)', borderRadius: '8px', outline: 'none', '&:focus': { borderColor: 'rgba(255,255,255,.7)' } }} />
           <Btn kind="primary" off={busy || !cmd.trim()} onClick={() => void run()}>{busy ? 'Working…' : 'Do it'}</Btn>
@@ -448,10 +532,10 @@ export default function MarkupSheet() {
         </Box>
       )}
       {rows === null ? <Typography sx={{ color: DIM, mt: 1 }}>Loading the edits…</Typography> : !sheet.length ? (
-        <Typography sx={{ color: OK, mt: 1 }}>No waiting edits left in this game. Now check the whole game for the same mistakes: “?” → Whole game.</Typography>
+        <Typography sx={{ color: OK, mt: 1 }}>{toVote ? `Nothing left to decide here; ${toVote} skipped wait for the players' vote. ` : 'No waiting edits left in this game. '}Now check the whole game for the same mistakes: “?” → Whole game.</Typography>
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: focus ? '1fr' : `repeat(${big ? 1 : 2}, minmax(0, 1fr))`, gap: 0.75, mt: 0.5 }}>
-          {blocks.map((b) => {
+          {view.map((b) => {
             const r = b.vers[0].r;
             const box = r.was?.b ?? b.vers.map((v) => boxOf(v.r.op)).find(Boolean) ?? null;
             return <CardBlock key={b.key} b={b} m={m} big={big} focus={focus} rows={left} onMore={() => setMore(r)} text={textIn(texts[r.op.page], box)} />;

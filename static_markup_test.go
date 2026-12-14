@@ -484,8 +484,14 @@ func TestMarkupSupersede(t *testing.T) {
 	q := env.send(g, mkOp("name", "0:bow", "n", "Bow2", "batch", "x"), mkOp("takes", "0:bow", "takes", 2, "batch", "x"))
 	tr := env.trusted("Tina")
 	res := env.send(tr, mkOp("name", "0:bow", "n", "Longbow"))
-	if env.stateOf(p[0].SID) != mkSupersededState {
+	if env.stateOf(p[0].SID) != "rejected" {
 		t.Fatal("a proposal on the same field is resolved")
+	}
+	if pr, _ := env.app.FindRecordById(mkEdits, p[0].SID); pr.GetString("decided_why") != mkCoveredWhy || pr.GetString("decided_by") != tr.User {
+		t.Fatalf("covered: the editor decides it, with the reason: %q %q", pr.GetString("decided_why"), pr.GetString("decided_by"))
+	}
+	if res[0].Covered == nil || res[0].Covered.Rejected != 1 || res[0].Covered.Accepted != 0 || res[0].Covered.IDs[0] != p[0].SID {
+		t.Fatalf("covered reported: %+v", res[0].Covered)
 	}
 	if env.stateOf(q[0].SID) != "proposed" {
 		t.Fatal("a proposal touching other fields too stays")
@@ -507,6 +513,65 @@ func TestMarkupSupersede(t *testing.T) {
 	// a card with no price and no rules comes as [] – the client's priceText crashed on null
 	if js, _ := json.Marshal(rows[3].Was); !strings.Contains(string(js), `"c":[]`) || !strings.Contains(string(js), `"rules":[]`) {
 		t.Fatalf("was lists: %s", js)
+	}
+}
+
+// a moderator's markup closes the waiting proposals it covers: the same value accepted (the proposer's credit), others
+// rejected as covered – not counted against the proposer's trust; the dry preview of the agent desk says how many
+func TestMarkupCoverSameAndTrust(t *testing.T) {
+	env := newMkEnv(t)
+	same := env.user("Same", false)
+	other := env.user("Other", false)
+	ps := env.send(same, mkOp("name", "0:bow", "n", "Longbow"))
+	po := env.send(other, mkOp("name", "0:bow", "n", "Crossbow"))
+	mod := env.user("Moder", true)
+	st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0)
+	_, ops, bad := agentCommands(st, `"Bow" name Longbow`, "")
+	if bad || len(ops) != 1 {
+		t.Fatalf("command: %v %v", bad, ops)
+	}
+	c := &mkCovered{}
+	skip := map[string]bool{}
+	for _, g := range opsByBatch(ops) {
+		for _, cv := range env.s.covers(mkGameKey, g, skip) {
+			if cv.Same {
+				c.Accepted++
+			} else {
+				c.Rejected++
+			}
+		}
+	}
+	if c.Accepted != 1 || c.Rejected != 1 {
+		t.Fatalf("preview: %+v", c)
+	}
+	res, _, err := env.s.create(mkGameKey, mod, ops)
+	if err != nil || res[0].Covered == nil || res[0].Covered.Accepted != 1 || res[0].Covered.Rejected != 1 {
+		t.Fatalf("send: %v %+v", err, res)
+	}
+	if env.stateOf(ps[0].SID) != "accepted" || env.stateOf(po[0].SID) != "rejected" {
+		t.Fatal("same → accepted, other → rejected")
+	}
+	for _, a := range env.s.actions(dbx.HashExp{"user": other.User}) {
+		if a.State == "rejected" {
+			t.Fatal("a covered proposal does not count against trust")
+		}
+	}
+	// the desk's counters: nothing waits, both closed count as the moderator's done; the own edit does not
+	total, done := env.s.feedCount(mkGameKey, mkFeedQ{State: "proposed", Kind: "edit"}, mod)
+	if total != 0 || done != 2 {
+		t.Fatalf("counts: %d waiting, %d done", total, done)
+	}
+	// the games list counts the sheet's items: a batch of nine ops is one, a request is none
+	g := guest(3)
+	var nine []markupOp
+	for i := 0; i < 9; i++ {
+		nine = append(nine, mkOp("takes", "0:bow", "takes", i+1, "batch", "b9"))
+	}
+	env.send(g, nine...)
+	env.send(g, mkOp("ask", "0:sword", "text", "what does it do"))
+	items, err := env.s.gamesWaiting(mod)
+	if err != nil || len(items) != 1 || items[0]["items"] != 1 || items[0]["edits"] != 10 || items[0]["mine"] != 3 || items[0]["nsfw"] != true {
+		t.Fatalf("games: %v %+v", err, items)
 	}
 }
 

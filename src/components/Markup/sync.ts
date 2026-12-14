@@ -95,7 +95,10 @@ export const isRequest = (op: MkOp) => op.op === 'ask' || op.op === 'mech';
 
 // game null = the whole site; state '' = every state; kind: requests only / edits only; old = oldest first
 // who: one participant's account id, or 'me' = the viewer's own (a guest's too, by its key)
-export async function fetchFeed(game: string | null, cursor = '', state = '', kind: '' | 'ask' | 'edit' = '', old = false, who = ''): Promise<{ items: SrvRow[]; next: string } | null> {
+// count '1': also total = the whole feed's actions (all pages), done = those of a game the viewer decided; 'only':
+// just these two (since 2026-12-14)
+export interface Feed { items: SrvRow[]; next: string; total?: number; done?: number }
+export async function fetchFeed(game: string | null, cursor = '', state = '', kind: '' | 'ask' | 'edit' = '', old = false, who = '', count: '' | '1' | 'only' = ''): Promise<Feed | null> {
   const url = game ? `${bundleBase(game)}/markup/edits` : '/api/custom/markup/feed';
   const q = new URLSearchParams();
   if (who === 'me') q.set('mine', '1');
@@ -104,11 +107,12 @@ export async function fetchFeed(game: string | null, cursor = '', state = '', ki
   if (state) q.set('state', state);
   if (kind) q.set('kind', kind);
   if (old) q.set('order', 'old');
+  if (count) q.set('count', count); // 'only': the counts without the page
   try {
     const qs = q.toString(); // not q.size: Safari < 17 has none, and the filters would drop silently
     const res = await authedFetch(`${url}${qs ? `?${qs}` : ''}`, { headers: guestHeaders() });
     if (!res.ok) return null;
-    const f = await res.json() as { items: SrvRow[]; next: string };
+    const f = await res.json() as Feed;
     return { ...f, items: (f.items ?? []).map(fixRow) };
   } catch { return null; }
 }
@@ -117,6 +121,9 @@ export async function fetchFeed(game: string | null, cursor = '', state = '', ki
 export interface GameWait {
   game: string; edits: number; actions: number; people: number; oldest: string; newest: string;
   title?: string; slug?: string; likes?: number; card?: string; // the catalog card (since 2026-12-14)
+  // since 2026-12-14 (2): items = what the agent sheet shows (an action is one, requests left out); nsfw = the card's
+  // rating (no tags = nsfw); mine = the viewer's actions there (decided or sent)
+  items?: number; nsfw?: boolean; mine?: number;
 }
 // moderators: a game's slug or link → its markup bundle key (null: no such game, or it has no clickable version)
 export async function resolveGame(game: string): Promise<{ game: string; title?: string; error?: string }> {

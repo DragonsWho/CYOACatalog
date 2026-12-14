@@ -67,9 +67,14 @@ var markupRate = struct {
 	FlipFreeze                            int // back-and-forth changes of one field before it freezes
 }{30, 200, 120, 60, 10 * time.Minute, time.Minute, 5, 10, 3}
 
-// A trusted player's edit of the same field resolves a hanging proposal: it is closed as withdrawn
-// (not rejected, so it does not count against the proposer). Awaits the author's word.
-const mkSupersededState = "withdrawn"
+// A trusted player's / moderator's accepted edit of the same fields resolves a hanging proposal (cover): one that
+// sets the same values is accepted (the proposer gets the credit), any other is rejected with mkCoveredWhy. Both are
+// decided by the editor, so the desks count them as done and the proposer hears why. A covered rejection does not
+// count against the proposer's trust (actions()).
+const (
+	mkCoveredWhy  = "Covered by markup"
+	mkCoveredSame = "The same change is out in the markup"
+)
 
 var (
 	mkIDRe    = regexp.MustCompile(`^[A-Za-z0-9_.:~-]{1,48}$`)
@@ -351,7 +356,12 @@ func (s *markupSvc) actions(author dbx.Expression) []markupAction {
 		}
 		seen[b] = true
 		d := r.GetDateTime("decided_at")
-		out = append(out, markupAction{State: r.GetString("state"), Checked: !d.IsZero(),
+		state := r.GetString("state")
+		// closed by a later edit of the same fields: not the proposer's fault, neither good nor bad for trust
+		if state == "rejected" && strings.HasPrefix(r.GetString("decided_why"), mkCoveredWhy) {
+			state = "withdrawn"
+		}
+		out = append(out, markupAction{State: state, Checked: !d.IsZero(),
 			At: r.GetDateTime("created").Time(), Decided: d.Time()})
 	}
 	return out
@@ -521,6 +531,24 @@ type mkResult struct {
 	ID    string `json:"id"`  // the client's op id
 	SID   string `json:"sid"` // server row id
 	State string `json:"state"`
+	// on an action's first op: the waiting proposals it closed (cover)
+	Covered *mkCovered `json:"covered,omitempty"`
+}
+
+// mkCovered: proposals an accepted action closes – the same values (accepted) or other ones (rejected)
+type mkCovered struct {
+	Accepted int      `json:"accepted"`
+	Rejected int      `json:"rejected"`
+	IDs      []string `json:"ids,omitempty"` // their first rows (the feed's ids)
+}
+
+func (c *mkCovered) add(o *mkCovered) {
+	if o == nil {
+		return
+	}
+	c.Accepted += o.Accepted
+	c.Rejected += o.Rejected
+	c.IDs = append(c.IDs, o.IDs...)
 }
 
 type mkErr struct {
@@ -779,7 +807,14 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 		}
 		if state == "accepted" {
 			moved = true
-			s.supersede(game, a, head, group)
+			if c := s.supersede(game, a, head, group); c.Accepted+c.Rejected > 0 {
+				for i := len(res) - 1; i >= 0; i-- { // the action's first result
+					if res[i].SID == head.Id {
+						res[i].Covered = c
+						break
+					}
+				}
+			}
 			s.afterAccept(game, group, a.User)
 			for _, o := range group {
 				st.apply(o)
@@ -880,44 +915,87 @@ func (s *markupSvc) actionsSince(a mkActor, d time.Duration) map[string]bool {
 	return out
 }
 
-// supersede: an accepted action of a trusted player / moderator closes hanging proposals whose
-// every op touches a field this action sets.
-func (s *markupSvc) supersede(game string, a mkActor, head *core.Record, ops []markupOp) {
-	keys := map[string]bool{}
+// mkCover: a waiting proposal that an action covers – every op of it is on a field the action sets; same = it sets
+// them to the action's values.
+type mkCover struct {
+	Rows []*core.Record
+	Same bool
+}
+
+// covers: the waiting proposals of a game that `ops` would close (skip: batches already counted).
+func (s *markupSvc) covers(game string, ops []markupOp, skip map[string]bool) []mkCover {
+	val := map[string]string{} // fine field key → the value the action leaves there (its last op wins)
 	for _, o := range ops {
 		if k, _ := mkFieldKey(o); k != "" {
-			keys[k] = true
+			val[k] = mkValue(o)
 		}
+	}
+	if len(val) == 0 {
+		return nil
 	}
 	byBatch := map[string][]*core.Record{}
 	var order []string
 	for _, r := range s.rows(dbx.HashExp{"game": game, "state": "proposed"}) {
 		b := r.GetString("batch")
+		if skip[b] {
+			continue
+		}
 		if byBatch[b] == nil {
 			order = append(order, b)
 		}
 		byBatch[b] = append(byBatch[b], r)
 	}
-	first := ""
+	var out []mkCover
 	for _, b := range order {
-		all := true
+		all, same := true, true
 		for _, r := range byBatch[b] {
-			if k, _ := mkFieldKey(rowOp(r)); !keys[k] || k == "" {
+			o := rowOp(r)
+			k, _ := mkFieldKey(o)
+			v, ok := val[k]
+			if k == "" || !ok {
 				all = false
+				break
+			}
+			if v != mkValue(o) {
+				same = false
 			}
 		}
-		if !all {
-			continue
+		if all {
+			out = append(out, mkCover{byBatch[b], same})
+			if skip != nil {
+				skip[b] = true
+			}
 		}
-		s.setBatchState(byBatch[b], mkSupersededState, a.User, "superseded by "+head.Id)
+	}
+	return out
+}
+
+// supersede: an accepted action of a trusted player / moderator closes the waiting proposals it covers: the same
+// values are accepted, others rejected with mkCoveredWhy – decided by the editor, the proposers told.
+func (s *markupSvc) supersede(game string, a mkActor, head *core.Record, ops []markupOp) *mkCovered {
+	c := &mkCovered{}
+	first := ""
+	for _, cv := range s.covers(game, ops, nil) {
+		h := cv.Rows[0]
+		if cv.Same {
+			s.setBatchState(cv.Rows, "accepted", a.User, mkCoveredSame)
+			s.notifyHead(h, "accepted", a.User, mkCoveredSame)
+			c.Accepted++
+		} else {
+			s.setBatchState(cv.Rows, "rejected", a.User, mkCoveredWhy)
+			s.notifyHead(h, "rejected", a.User, mkCoveredWhy)
+			c.Rejected++
+		}
+		c.IDs = append(c.IDs, h.Id)
 		if first == "" {
-			first = byBatch[b][0].Id
+			first = h.Id
 		}
 	}
 	if first != "" {
 		head.Set("supersedes", first)
 		_ = s.app.Save(head)
 	}
+	return c
 }
 
 func (s *markupSvc) setBatchState(rows []*core.Record, state, by, why string) {
@@ -1594,43 +1672,78 @@ func feedIDs(v string) []any {
 	return out
 }
 
+// feedWhere: the feed's filters (all but the cursor); false = nothing can match.
+func (s *markupSvc) feedWhere(game string, f mkFeedQ, viewer mkActor) ([]dbx.Expression, bool) {
+	var c []dbx.Expression
+	if game != "" {
+		c = append(c, dbx.HashExp{"game": game})
+	}
+	if f.State != "" {
+		c = append(c, dbx.HashExp{"state": f.State})
+	}
+	if f.Card != "" {
+		c = append(c, dbx.HashExp{"card": mkCardCol(f.Card)})
+	}
+	if f.User != "" {
+		c = append(c, dbx.HashExp{"user": f.User})
+	}
+	if len(f.IDs) > 0 {
+		c = append(c, dbx.In("id", f.IDs...))
+	}
+	if f.Mine {
+		switch {
+		case viewer.User != "":
+			c = append(c, dbx.HashExp{"user": viewer.User})
+		case viewer.Guest != "":
+			c = append(c, dbx.HashExp{"user": "", "guest": viewer.Guest})
+		default:
+			return nil, false
+		}
+	}
+	switch f.Kind {
+	case "ask":
+		c = append(c, dbx.In("op", "ask", "mech"))
+	case "edit":
+		c = append(c, dbx.NotIn("op", "ask", "mech"))
+	}
+	return c, true
+}
+
+// feedCount: how many actions the feed holds in all (its pages together), and of a game's edits how many the
+// viewer has decided – the desks' exact counters (a page of 50 said "14+", then "64+")
+func (s *markupSvc) feedCount(game string, f mkFeedQ, viewer mkActor) (total, done int) {
+	if conds, ok := s.feedWhere(game, f, viewer); ok {
+		q := s.app.DB().Select("COUNT(DISTINCT batch)").From(mkEdits)
+		for _, c := range conds {
+			q = q.AndWhere(c)
+		}
+		_ = q.Row(&total)
+	}
+	if game != "" && viewer.User != "" {
+		q := s.app.DB().Select("COUNT(DISTINCT batch)").From(mkEdits).
+			Where(dbx.HashExp{"game": game, "decided_by": viewer.User}).AndWhere(dbx.NotIn("state", "proposed")).
+			AndWhere(dbx.Not(dbx.HashExp{"user": viewer.User})) // not the viewer's own edits (checked when sent)
+		if f.Kind == "edit" {
+			q = q.AndWhere(dbx.NotIn("op", "ask", "mech"))
+		}
+		_ = q.Row(&done)
+	}
+	return total, done
+}
+
 // feed: actions newest first (or oldest, f.Old); game "" = the whole site.
 func (s *markupSvc) feed(game string, f mkFeedQ, viewer mkActor) ([]mkRow, string) {
 	order, cmp := "c DESC", "<"
 	if f.Old {
 		order, cmp = "c ASC", ">"
 	}
+	conds, ok := s.feedWhere(game, f, viewer)
+	if !ok {
+		return []mkRow{}, ""
+	}
 	q := s.app.DB().Select("game", "batch", "MAX(created) AS c").From(mkEdits).GroupBy("game", "batch").OrderBy(order).Limit(mkPage)
-	if game != "" {
-		q = q.AndWhere(dbx.HashExp{"game": game})
-	}
-	if f.State != "" {
-		q = q.AndWhere(dbx.HashExp{"state": f.State})
-	}
-	if f.Card != "" {
-		q = q.AndWhere(dbx.HashExp{"card": mkCardCol(f.Card)})
-	}
-	if f.User != "" {
-		q = q.AndWhere(dbx.HashExp{"user": f.User})
-	}
-	if len(f.IDs) > 0 {
-		q = q.AndWhere(dbx.In("id", f.IDs...))
-	}
-	if f.Mine {
-		switch {
-		case viewer.User != "":
-			q = q.AndWhere(dbx.HashExp{"user": viewer.User})
-		case viewer.Guest != "":
-			q = q.AndWhere(dbx.HashExp{"user": "", "guest": viewer.Guest})
-		default:
-			return []mkRow{}, ""
-		}
-	}
-	switch f.Kind {
-	case "ask":
-		q = q.AndWhere(dbx.In("op", "ask", "mech"))
-	case "edit":
-		q = q.AndWhere(dbx.NotIn("op", "ask", "mech"))
+	for _, c := range conds {
+		q = q.AndWhere(c)
 	}
 	if f.Cursor != "" {
 		q = q.AndHaving(dbx.NewExp("MAX(created) "+cmp+" {:c}", dbx.Params{"c": f.Cursor}))
@@ -1811,8 +1924,18 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 
 	se.Router.GET("/api/static/{key}/markup/edits", guard(func(e *core.RequestEvent, key string) error {
 		q := e.Request.URL.Query()
-		rows, next := s.feed(key, feedQ(q), viewer(e))
-		return e.JSON(http.StatusOK, map[string]any{"items": rows, "next": next})
+		f := feedQ(q)
+		// count=1: also the whole feed's size and how many of its kind the viewer decided here; count=only: just those
+		if q.Get("count") == "only" {
+			total, done := s.feedCount(key, f, viewer(e))
+			return e.JSON(http.StatusOK, map[string]any{"items": []mkRow{}, "next": "", "total": total, "done": done})
+		}
+		rows, next := s.feed(key, f, viewer(e))
+		out := map[string]any{"items": rows, "next": next}
+		if q.Get("count") == "1" {
+			out["total"], out["done"] = s.feedCount(key, f, viewer(e))
+		}
+		return e.JSON(http.StatusOK, out)
 	}))
 
 	se.Router.GET("/api/custom/markup/feed", guard(func(e *core.RequestEvent, _ string) error {
@@ -2039,34 +2162,9 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 
 	// the desk's "By game" view: games with waiting edits, the most waiting first
 	se.Router.GET("/api/custom/markup/games", guard(func(e *core.RequestEvent, _ string) error {
-		var rows []struct {
-			Game    string `db:"game" json:"game"`
-			Edits   int    `db:"edits" json:"edits"`
-			Actions int    `db:"actions" json:"actions"`
-			People  int    `db:"people" json:"people"`
-			Oldest  string `db:"oldest" json:"oldest"`
-			Newest  string `db:"newest" json:"newest"`
-		}
-		err := s.app.DB().Select("game", "COUNT(*) AS edits", "COUNT(DISTINCT batch) AS actions",
-			"COUNT(DISTINCT CASE WHEN [[user]] != '' THEN [[user]] ELSE [[guest]] END) AS people",
-			"MIN(created) AS oldest", "MAX(created) AS newest").
-			From(mkEdits).Where(dbx.HashExp{"state": "proposed"}).
-			GroupBy("game").OrderBy("edits DESC").Limit(500).All(&rows)
+		items, err := s.gamesWaiting(viewer(e))
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"error": "cannot count"})
-		}
-		// the catalog card of each game (a key is the game's id, or a version's id): title, slug, likes – the desks
-		// sort by likes and find a game by its name without a manifest per row
-		keys := make([]string, len(rows))
-		for i, r := range rows {
-			keys[i] = r.Game
-		}
-		cards := markupCards(app, keys)
-		items := make([]map[string]any, len(rows))
-		for i, r := range rows {
-			c := cards[r.Game]
-			items[i] = map[string]any{"game": r.Game, "edits": r.Edits, "actions": r.Actions, "people": r.People,
-				"oldest": r.Oldest, "newest": r.Newest, "title": c.Title, "slug": c.Slug, "likes": c.Likes, "card": c.ID}
 		}
 		return e.JSON(http.StatusOK, map[string]any{"items": items})
 	}))
@@ -2094,6 +2192,68 @@ func registerStaticMarkupRoutes(app core.App, se *core.ServeEvent, store staticS
 		return e.JSON(http.StatusOK, map[string]any{"level": s.level(a), "counts": counts, "games": games,
 			"limits": lim, "used10m": used, "thresholds": markupTrust})
 	}))
+}
+
+// gamesWaiting: games with waiting edits for the desks' lists. items: what a desk's sheet shows – actions (a batch,
+// e.g. "frame moved ×9", is one), requests left out; edits / actions count every waiting row / action, requests
+// included (the older desks). nsfw: the catalog card's rating; mine: the viewer's work there (actions decided, not
+// their own, or sent) – the "worked on" mark.
+func (s *markupSvc) gamesWaiting(a mkActor) ([]map[string]any, error) {
+	var rows []struct {
+		Game    string `db:"game"`
+		Items   int    `db:"items"`
+		Edits   int    `db:"edits"`
+		Actions int    `db:"actions"`
+		People  int    `db:"people"`
+		Oldest  string `db:"oldest"`
+		Newest  string `db:"newest"`
+	}
+	err := s.app.DB().Select("game",
+		"COUNT(DISTINCT CASE WHEN [[op]] NOT IN ('ask', 'mech') THEN [[batch]] END) AS items",
+		"COUNT(*) AS edits", "COUNT(DISTINCT batch) AS actions",
+		"COUNT(DISTINCT CASE WHEN [[user]] != '' THEN [[user]] ELSE [[guest]] END) AS people",
+		"MIN(created) AS oldest", "MAX(created) AS newest").
+		From(mkEdits).Where(dbx.HashExp{"state": "proposed"}).
+		GroupBy("game").OrderBy("items DESC", "game ASC").Limit(2000).All(&rows)
+	if err != nil {
+		return nil, err
+	}
+	// the catalog card of each game (a key is the game's id, or a version's id): title, slug, likes – the desks
+	// sort by likes and find a game by its name without a manifest per row
+	keys := make([]string, len(rows))
+	in := make([]any, len(rows))
+	for i, r := range rows {
+		keys[i] = r.Game
+		in[i] = r.Game
+	}
+	cards := markupCards(s.app, keys)
+	ids := make([]string, 0, len(cards))
+	for _, c := range cards {
+		ids = append(ids, c.ID)
+	}
+	nsfw := markupNSFW(s.app, ids)
+	mine := map[string]int{}
+	if a.User != "" && len(in) > 0 {
+		var ws []struct {
+			Game string `db:"game"`
+			N    int    `db:"n"`
+		}
+		_ = s.app.DB().Select("game", "COUNT(DISTINCT batch) AS n").From(mkEdits).
+			Where(dbx.In("game", in...)).
+			AndWhere(dbx.Or(dbx.HashExp{"user": a.User}, dbx.And(dbx.HashExp{"decided_by": a.User}, dbx.NotIn("state", "proposed")))).
+			GroupBy("game").All(&ws)
+		for _, w := range ws {
+			mine[w.Game] = w.N
+		}
+	}
+	items := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		c := cards[r.Game]
+		items[i] = map[string]any{"game": r.Game, "items": r.Items, "edits": r.Edits, "actions": r.Actions, "people": r.People,
+			"oldest": r.Oldest, "newest": r.Newest, "title": c.Title, "slug": c.Slug, "likes": c.Likes, "card": c.ID,
+			"nsfw": c.ID == "" || nsfw[c.ID], "mine": mine[r.Game]}
+	}
+	return items, nil
 }
 
 type mkBatch struct{ game, state string }

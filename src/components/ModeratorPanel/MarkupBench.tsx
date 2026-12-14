@@ -19,7 +19,15 @@ interface StCard { no: number; id: string; page: number; b: Px; n: string; price
 interface StGroup { no: string; id: string; page: number; b: Px | null; n: string; gone: boolean; line: string }
 interface GameState { game: string; pages: [number, number][]; cards: StCard[]; groups: StGroup[]; text: string }
 interface CmdLine { line: number; text: string; card?: string; before?: string; after?: string; warn?: string; error?: string }
-interface CmdReply { error?: string; dry?: boolean; lines?: CmdLine[]; items?: { state: string }[] }
+// closes (preview) / closed (sent): players' waiting edits on the same fields – the same values are accepted, others
+// rejected as "Covered by markup" (the players are told; it does not count against them)
+interface Covered { accepted: number; rejected: number; ids?: string[] }
+interface CmdReply { error?: string; dry?: boolean; lines?: CmdLine[]; items?: { state: string }[]; closes?: Covered; closed?: Covered }
+const coveredText = (c: Covered | undefined, will: boolean) => {
+  const n = (c?.accepted ?? 0) + (c?.rejected ?? 0);
+  if (!n) return '';
+  return ` · ${will ? 'will close' : 'closed'} ${n} waiting player edit${n === 1 ? '' : 's'} on these fields: ${c!.accepted} the same (accepted), ${c!.rejected} other (rejected – “Covered by markup”)`;
+};
 
 const PAGE_W = 760;
 const GROUP = '#64b5f6';
@@ -261,7 +269,7 @@ export default function MarkupBench() {
           {reply && (
             <Box sx={{ border: '1px solid rgba(255,255,255,.2)', borderRadius: 1, p: 1 }}>
               <Typography sx={{ fontSize: 13, fontWeight: 700, color: reply.error ? BAD : OK }}>
-                {reply.error ?? (reply.dry ? 'Preview – nothing saved yet' : `Sent: ${reply.items?.length ?? 0} changes, ${reply.items?.[0]?.state ?? ''}`)}
+                {reply.error ?? (reply.dry ? `Preview – nothing saved yet${coveredText(reply.closes, true)}` : `Sent: ${reply.items?.length ?? 0} changes, ${reply.items?.[0]?.state ?? ''}${coveredText(reply.closed, false)}`)}
               </Typography>
               {(reply.lines ?? []).map((l) => (
                 <Box key={l.line} sx={{ fontSize: 12.5, fontFamily: 'monospace', py: 0.4, borderTop: '1px solid rgba(255,255,255,.08)' }}>

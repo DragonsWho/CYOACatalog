@@ -175,7 +175,7 @@ function GamesList({ games, mans, open }: { games: GameWait[]; mans: Record<stri
         <ButtonBase key={g.game} onClick={() => open(g.game)} sx={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'baseline', gap: 1.5, py: 1, px: 0.5, borderTop: '1px solid rgba(255,255,255,0.08)', textAlign: 'left' }}>
           <Typography sx={{ fontSize: 14.5, fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mans[g.game]?.title ?? g.game}</Typography>
           <Typography sx={{ fontSize: 12.5, color: 'text.secondary', whiteSpace: 'nowrap' }}>
-            {g.edits} edits · {g.people} {g.people === 1 ? 'player' : 'players'} · since {day(g.oldest)}
+            {g.items ?? g.edits} edits · {g.people} {g.people === 1 ? 'player' : 'players'} · since {day(g.oldest)}
           </Typography>
         </ButtonBase>
       ))}

@@ -198,9 +198,35 @@ func (n *mkNumbered) rulesText(rules []any) string {
 			}
 			x += fmt.Sprintf(" %q", t)
 		}
+		// "X REQUIRED" read as words only: nothing checks it – said, with the cards its words name
+		if (k == "requires" || k == "excludes") && m["cards"] == nil && m["g"] == nil && m["n"] == nil {
+			x += " [text only – checks nothing" + n.namedIn(m["t"]) + "]"
+		}
 		out = append(out, x)
 	}
 	return strings.Join(out, "; ")
+}
+
+// namedIn: the cards a rule's words name (names of 4+ letters, up to 3) – "; link: #12 Fire" – to point the rule at
+func (n *mkNumbered) namedIn(t any) string {
+	s, _ := t.(string)
+	low := " " + markupNorm(s) + " "
+	var hits []string
+	for _, id := range n.st.cOrder {
+		c := n.st.card(id)
+		nm := markupNorm(c.N)
+		if c.Gone || len([]rune(nm)) < 4 || !strings.Contains(low, " "+nm+" ") {
+			continue
+		}
+		hits = append(hits, fmt.Sprintf("#%d %s", n.cardNo[id], c.N))
+		if len(hits) == 3 {
+			break
+		}
+	}
+	if len(hits) == 0 {
+		return ""
+	}
+	return "; its words name " + strings.Join(hits, ", ")
 }
 
 func (n *mkNumbered) groupLine(id string) string {
@@ -808,6 +834,72 @@ func (n *mkNumbered) memberText(gid string) string {
 	return fmt.Sprintf("cards (%d): %s", len(nos), foldNos(nos))
 }
 
+// splitCard: "v" cuts the frame left | right, "h" top / bottom; "at 420" = at that page px (else the middle). The card
+// keeps the first part; the new card – the second, named and priced as given, in the card's groups.
+func (n *mkNumbered) splitCard(id, arg string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, string, error) {
+	head, price, _ := strings.Cut(arg, "|")
+	w := strings.Fields(head)
+	if len(w) == 0 || (w[0] != "v" && w[0] != "h") {
+		return nil, "", fmt.Errorf("split v|h [at <px>] [Name] [| price]: v = left | right, h = top / bottom")
+	}
+	c := n.st.card(id)
+	b := curBox(c)
+	axis := 0 // v: x
+	if w[0] == "h" {
+		axis = 1
+	}
+	at := (b[axis] + b[axis+2]) / 2
+	rest := w[1:]
+	if len(rest) >= 2 && rest[0] == "at" {
+		v, err := strconv.ParseFloat(rest[1], 64)
+		if err != nil || v <= b[axis]+float64(markupLim.MinSide) || v >= b[axis+2]-float64(markupLim.MinSide) {
+			return nil, "", fmt.Errorf("split at %s: a px inside the frame (%s–%s)", rest[1], mkFmt(b[axis]), mkFmt(b[axis+2]))
+		}
+		at, rest = v, rest[2:]
+	}
+	one, two := b, b
+	one[axis+2], two[axis] = at, at
+	name := strings.Join(rest, " ")
+	if name == "" {
+		name = c.N + " (2)"
+	}
+	cp := []any{}
+	if strings.TrimSpace(price) != "" {
+		p, err := parsePrice(price, firstUnit(c.C))
+		if err != nil {
+			return nil, "", err
+		}
+		cp = p
+	} else if a, _ := c.C.([]any); a != nil {
+		cp = a
+	}
+	nid := fmt.Sprintf("%d:new-ag%x", c.Page, markupSeq())
+	var ops []markupOp
+	bo := op("box", id, c.Page, "b", fitBox(one, n.st.Pages[c.Page]))
+	n.st.apply(bo)
+	ad := op("add", nid, c.Page, "b", fitBox(two, n.st.Pages[c.Page]), "n", name, "c", cp)
+	n.st.apply(ad)
+	n.cardNo[nid] = len(n.st.cOrder)
+	ops = append(ops, bo, ad)
+	// the same groups as the card it came from, not a guess by place
+	nc := n.st.card(nid)
+	for _, g := range append([]string(nil), nc.Gs...) {
+		if !contains(c.Gs, g) {
+			x := op("group", nid, c.Page, "g", g, "on", false)
+			n.st.apply(x)
+			ops = append(ops, x)
+		}
+	}
+	for _, g := range c.Gs {
+		if !contains(n.st.card(nid).Gs, g) {
+			x := op("group", nid, c.Page, "g", g, "on", true)
+			n.st.apply(x)
+			ops = append(ops, x)
+		}
+	}
+	return ops, nid, nil
+}
+
 func anys(ss []string) []any {
 	out := make([]any, len(ss))
 	for i, x := range ss {
@@ -899,7 +991,7 @@ var agCardVerbs = map[string]bool{"price": true, "cost": true, "name": true, "ta
 	"left": true, "right": true, "move": true, "grow": true, "box": true, "del": true, "delete": true, "notcard": true,
 	"undel": true, "restore": true, "join": true, "leave": true, "group": true, "requires": true, "excludes": true,
 	"note": true, "needs": true, "rule": true, "unrule": true, "ups": true, "cost_mod": true, "cost_give": true,
-	"force": true, "grants": true, "roll": true}
+	"force": true, "grants": true, "roll": true, "split": true}
 
 // agGroupVerbs: the commands of a group line
 var agGroupVerbs = map[string]bool{"name": true, "max": true, "min": true, "free": true, "cards": true, "also": true, "del": true,
@@ -1053,6 +1145,9 @@ func (n *mkNumbered) lineOps(l *agLine, line, why, batch string) ([]markupOp, er
 	}
 	if len(f) > 0 && strings.EqualFold(f[0], "budget") {
 		return n.budgetLine(l, strings.TrimSpace(line[len(f[0]):]), op)
+	}
+	if len(f) > 1 && reAgGrpList.MatchString(strings.ToLower(f[0])) && strings.ContainsAny(f[0], ",-") {
+		return n.groupsLine(l, strings.ToLower(f[0]), strings.TrimSpace(line[len(f[0]):]), op)
 	}
 	if len(f) > 0 && (strings.EqualFold(f[0], "group") || reAgGrpNo.MatchString(strings.ToLower(f[0]))) {
 		return n.groupLineOps(l, line, op)
@@ -1349,6 +1444,16 @@ func (n *mkNumbered) cardOps(id string, cmds []string, op func(kind, card string
 				o = op("rule", id, c.Page, "rule", g)
 				break
 			}
+			continue
+		case "split":
+			// split v|h [at <px>] [Name] [| price]: a card with two options becomes two – this one keeps the left (top)
+			// part, a new card gets the right (bottom) one
+			x, nid, err := n.splitCard(id, arg, op)
+			if err != nil {
+				return nil, err
+			}
+			ops = append(ops, x...)
+			warn(fmt.Sprintf("split: the new card is %s – check both names and prices", n.cardLabel(nid)))
 			continue
 		case "roll":
 			if arg = agText(arg); arg == "" {
@@ -1650,11 +1755,19 @@ func (n *mkNumbered) ruleOf(card, kind, arg string, warn func(string)) (map[stri
 	if len(groups) == 1 && len(cards) == 0 && need != 0 {
 		gid := groups[0]
 		r["g"] = gid
-		gname := n.st.Groups[gid].Rule.str("n")
-		r["t"] = words + " " + gname
+		// a heading is often a quote: the label says what the rule does, the heading only names the group
+		gname := []rune(strings.TrimSpace(n.st.Groups[gid].Rule.str("n")))
+		if len(gname) > 40 {
+			gname = append(gname[:39], '…')
+		}
+		gn := fmt.Sprintf("group “%s”", string(gname))
+		if len(gname) == 0 {
+			gn = fmt.Sprintf("group g%d", n.grpNo[gid])
+		}
+		r["t"] = map[string]string{"requires": "Requires one from ", "excludes": "Not with any of "}[kind] + gn
 		if need > 1 {
 			r["n"] = float64(need) // picks from the group
-			r["t"] = fmt.Sprintf("%s %d from %s", words, need, gname)
+			r["t"] = fmt.Sprintf("Requires %d from %s", need, gn)
 		}
 		return r, nil
 	}
@@ -1692,17 +1805,20 @@ func (n *mkNumbered) ruleOf(card, kind, arg string, warn func(string)) (map[stri
 		cs[i] = id
 	}
 	r["cards"] = cs
-	join := " or "
-	if need == 0 {
-		join = " and "
-	}
 	if need >= 0 {
 		r["need"] = float64(need)
 	}
-	if need > 1 {
+	switch {
+	case need > 1:
 		r["t"] = fmt.Sprintf("%s %d of: %s", words, need, strings.Join(names, ", "))
-	} else {
-		r["t"] = words + " " + strings.Join(names, join)
+	case len(names) == 1:
+		r["t"] = words + " " + names[0]
+	case kind == "excludes":
+		r["t"] = "Not with any of: " + strings.Join(names, ", ")
+	case need == 0:
+		r["t"] = "Requires all of: " + strings.Join(names, ", ")
+	default:
+		r["t"] = "Requires one of: " + strings.Join(names, ", ")
 	}
 	if t := []rune(r["t"].(string)); len(t) > markupLim.RuleText {
 		r["t"] = string(t[:markupLim.RuleText-1]) + "…"
@@ -1838,6 +1954,105 @@ func (n *mkNumbered) groupLineOps(l *agLine, line string, op func(kind, card str
 		return nil, err
 	}
 	l.After = strings.Join(append([]string{n.groupLine(gid), n.memberText(gid)}, notes...), "\n")
+	return ops, nil
+}
+
+var reAgGrpList = regexp.MustCompile(`^g\d+(?:-g?\d+)?(?:,g\d+(?:-g?\d+)?)*$`)
+
+// groupsLine: several groups at once – "g3-g7 into g2" (one group cut by the pages: their cards move into g2, they
+// go), "g3,g5,g9 del" (empty leftovers), "g3-g7 undel"
+func (n *mkNumbered) groupsLine(l *agLine, ref, rest string, op func(kind, card string, page int, kv ...any) markupOp) ([]markupOp, error) {
+	var gids []string
+	for _, part := range strings.Split(ref, ",") {
+		lo, hi, _ := strings.Cut(strings.TrimPrefix(part, "g"), "-")
+		a, _ := strconv.Atoi(lo)
+		b := a
+		if hi != "" {
+			b, _ = strconv.Atoi(strings.TrimPrefix(hi, "g"))
+		}
+		if b < a || b-a > 200 {
+			return nil, fmt.Errorf("a range of groups goes up: g%d-g%d", a, b)
+		}
+		for i := a; i <= b; i++ {
+			gid, err := n.findGroup(fmt.Sprintf("g%d", i))
+			if err != nil {
+				return nil, err
+			}
+			if !contains(gids, gid) {
+				gids = append(gids, gid)
+			}
+		}
+	}
+	w := strings.Fields(rest)
+	verb := strings.ToLower(w[0])
+	var ops []markupOp
+	names := make([]string, len(gids))
+	for i, g := range gids {
+		names[i] = fmt.Sprintf("g%d", n.grpNo[g])
+	}
+	l.Card = strings.Join(names, ", ")
+	switch {
+	case verb == "into" && len(w) == 2:
+		to, err := n.findGroup(strings.ToLower(w[1]))
+		if err != nil {
+			return nil, err
+		}
+		before := []string{n.groupLine(to), n.memberText(to)}
+		moved := 0
+		for _, g := range gids {
+			if g == to {
+				continue
+			}
+			for _, id := range n.st.cOrder {
+				c := n.st.card(id)
+				if c == nil || !contains(c.Gs, g) {
+					continue
+				}
+				for _, o := range []markupOp{op("group", id, c.Page, "g", g, "on", false), op("group", id, c.Page, "g", to, "on", true)} {
+					if o["on"] == true && contains(n.st.card(id).Gs, to) {
+						continue
+					}
+					n.st.apply(o)
+					ops = append(ops, o)
+				}
+				moved++
+			}
+			o := op("unsec", "", n.st.Groups[g].Page, "g", g)
+			n.st.apply(o)
+			ops = append(ops, o)
+		}
+		l.Before = strings.Join(before, "\n")
+		l.After = fmt.Sprintf("%s\n%s\n%d cards moved in; %s are not groups now", n.groupLine(to), n.memberText(to), moved, strings.Join(names, ", "))
+	case (verb == "del" || verb == "delete" || verb == "undel" || verb == "restore") && len(w) == 1:
+		var skipped []string
+		for _, g := range gids {
+			gone := n.st.Groups[g].Gone
+			if (verb == "del" || verb == "delete") == gone {
+				skipped = append(skipped, fmt.Sprintf("g%d", n.grpNo[g]))
+				continue
+			}
+			if verb == "undel" || verb == "restore" { // the group sheet's way back: its sec again
+				more, _, err := n.groupCmds(g, "undel", op)
+				if err != nil {
+					return nil, err
+				}
+				ops = append(ops, more...)
+				continue
+			}
+			o := op("unsec", "", n.st.Groups[g].Page, "g", g)
+			n.st.apply(o)
+			ops = append(ops, o)
+		}
+		l.After = fmt.Sprintf("%s: %s", verb, strings.Join(names, ", "))
+		if len(skipped) > 0 {
+			l.Warn = fmt.Sprintf("%s: so already – skipped", strings.Join(skipped, ", "))
+		}
+		if len(ops) == 0 {
+			return nil, agSkip("%s: so already", strings.Join(names, ", "))
+		}
+	default:
+		return nil, fmt.Errorf("%s %s: several groups take “into g2” (their cards move there, they go), “del” or “undel”", ref, rest)
+	}
 	return ops, nil
 }
 
@@ -2028,8 +2243,16 @@ func (n *mkNumbered) addLine(l *agLine, line string, op func(kind, card string, 
 	}
 	n.st.apply(o)
 	n.cardNo[id] = len(n.st.cOrder)
+	ops := []markupOp{o}
+	// a new card lands in the group whose heading is above it (the players' editor does so); here it stays out of
+	// every group – a guess by place took the wrong column – until a line puts it in one: #N group g3
+	for _, g := range append([]string(nil), n.st.card(id).Gs...) {
+		x := op("group", id, page, "g", g, "on", false)
+		n.st.apply(x)
+		ops = append(ops, x)
+	}
 	l.Card, l.After = n.cardLabel(id), n.cardLine(id)
-	return []markupOp{o}, nil
+	return ops, nil
 }
 
 // ---------------------------------------------------------------- game lookup

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -304,7 +306,47 @@ func applyRule(rules []any, o markupOp) []any {
 			return out
 		}
 	}
+	// a new rule that says what one there already says (an accepted twin of an existing rule) is not added again
+	if nr, _ := o["rule"].(map[string]any); nr != nil {
+		k := mkRuleKey(nr)
+		for _, r := range rules {
+			if m, _ := r.(map[string]any); m != nil && mkRuleKey(m) == k {
+				return rules
+			}
+		}
+	}
 	return append(append([]any{}, rules...), o["rule"])
+}
+
+// mkRuleKey: what a rule does, without its id (mirror of ruleKey in Markup/model.ts): kind, targets, numbers; the
+// words count only for a rule with no target (a note, a text-only requirement)
+func mkRuleKey(r map[string]any) string {
+	var cards []string
+	if a, _ := r["cards"].([]any); a != nil {
+		for _, c := range a {
+			if s, _ := c.(string); s != "" {
+				cards = append(cards, s)
+			}
+		}
+	}
+	sort.Strings(cards)
+	num := func(k string) string {
+		if v, ok := mkNum(r[k]); ok {
+			return strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		return ""
+	}
+	str := func(k string) string { s, _ := r[k].(string); return s }
+	mode := str("mode")
+	if mode == "add" {
+		mode = ""
+	}
+	key := strings.Join([]string{str("k"), strings.Join(cards, ","), str("g"), num("n"), num("need"), mode,
+		strings.ToLower(strings.TrimSpace(str("unit"))), fmt.Sprint(r["most"] == true)}, "|")
+	if len(cards) == 0 && str("g") == "" && num("n") == "" {
+		key += "|" + strings.TrimSpace(str("t"))
+	}
+	return key
 }
 
 // card returns a copy of a card with gone groups dropped (as applyOps does at the end).

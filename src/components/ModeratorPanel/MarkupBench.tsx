@@ -65,6 +65,9 @@ group new p0 Spells | max 1, min 0      a new group (gets the next number gN)
 g3 name Spells; max 2; min 1; free 1; cards #12,#14-#18; del   (max 0 = any number)
 g3 cards #12-#18        moves them here (out of their other groups); g3 also #12 adds and keeps the old ones
 group new p0 Spells; max 1; cards #12-#18    a new group with its cards on one line
+g3-g7 into g2           one group cut by the pages: their cards move into g2, g3-g7 go; g3,g5 del (several at once)
+#12 split v Axe | 3 CP  a card with two options becomes two (v = left | right, h = top / bottom; split v at 420)
+add …                   a new card stays out of every group – put it in one: #N group g3
 unit p => Points        one currency written several ways, the whole game (p2 unit p => Points: one page)
 #12,#14-#18 takes 0     several cards in one line
 #12 ups Better: 2 CP; Best: 4 CP      (ups none = no upgrades)
@@ -274,7 +277,7 @@ export default function MarkupBench() {
           <Typography sx={{ fontSize: 13, color: DIM }}>Page:</Typography>
           {st.pages.map((_, i) => <Btn key={i} small on={i === page} onClick={() => setPage(i)}>{`p${i}`}</Btn>)}
           <Typography sx={{ fontSize: 13, color: DIM }}>
-            {st.cards.length} cards, {st.groups.length} groups. Frames: green – out, orange – edits waiting, red dashed – not a card, blue dashed – group heading.
+            {st.cards.filter((c) => !c.gone).length} cards, {st.groups.filter((g) => !g.gone).length} groups{st.groups.some((g) => g.gone) ? ` (+${st.groups.filter((g) => g.gone).length} removed)` : ''}. Frames: green – out, orange – edits waiting, red dashed – not a card, blue dashed – group heading.
           </Typography>
         </Box>
       )}

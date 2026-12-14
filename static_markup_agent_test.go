@@ -261,7 +261,7 @@ func TestMarkupAgentGroupsAndRules(t *testing.T) {
 	if !strings.Contains(lines[2].After, "first 1 free") {
 		t.Fatalf("group edit: %+v", lines[2])
 	}
-	if !strings.Contains(lines[3].After, `requires #2|#3 "Requires Shield or Bow"`) {
+	if !strings.Contains(lines[3].After, `requires #2|#3 "Requires one of: Shield, Bow"`) {
 		t.Fatalf("requires: %+v", lines[3])
 	}
 	if !strings.Contains(lines[5].After, `requires 2 of #1|#2`) {
@@ -603,5 +603,68 @@ func TestMarkupAgentPricesRound4(t *testing.T) {
 	r1, _ := env.app.FindRecordById(mkEdits, res[1].SID)
 	if !strings.Contains(r1.GetString("risk"), "new unit: e") || strings.Contains(r1.GetString("data"), "newUnits") {
 		t.Fatalf("new unit flagged: %s / %s", r1.GetString("risk"), r1.GetString("data"))
+	}
+}
+
+// part 5: rules and groups
+func TestMarkupAgentGroupsRound5(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	fresh := func() *markupState { st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0); return st }
+	send := func(text string) []agLine {
+		t.Helper()
+		lines, ops, bad := agentCommands(fresh(), text, "")
+		if bad {
+			t.Fatalf("%s: %+v", text, lines)
+		}
+		if len(ops) > 0 {
+			if _, _, err := env.s.create(mkGameKey, mod, ops); err != nil {
+				t.Fatalf("%s: %v", text, err)
+			}
+		}
+		return lines
+	}
+	// two more groups, then merged into g1; then the empty leftovers
+	send("group new p0 Part two; cards #3\ngroup new p0 Part three")
+	lines := send("g2-g3 into g1")
+	if !strings.Contains(lines[0].After, "cards (3): #1-#3") {
+		t.Fatalf("into: %+v", lines[0])
+	}
+	st := fresh()
+	if !st.Groups[st.gOrder[1]].Gone || !st.Groups[st.gOrder[2]].Gone {
+		t.Fatal("merged groups go")
+	}
+	if l, _, _ := agentCommands(fresh(), "g2,g3 del", ""); !strings.Contains(l[0].Warn, "so already") {
+		t.Fatalf("mass del of gone ones: %+v", l[0])
+	}
+	// add: out of every group
+	l, _, _ := agentCommands(fresh(), "add p0 120 320 380 480 Dagger | 1 CP", "")
+	if strings.Contains(l[0].After, "· g1") {
+		t.Fatalf("add stays out of groups: %+v", l[0])
+	}
+	// split: two cards, the second in the first one's groups
+	l, _, _ = agentCommands(fresh(), "#1 split v Axe | 3 CP", "")
+	if len(l[0].Ops) < 2 || l[0].Ops[1]["op"] != "add" || !strings.Contains(l[0].Warn, "the new card is #") {
+		t.Fatalf("split: %+v", l[0])
+	}
+	// labels say what the rule does
+	l, _, _ = agentCommands(fresh(), "#3 requires #1,#2\n#3 requires g1", "")
+	if rule0(l[0].Ops) == "" || !strings.Contains(l[0].After, "Requires one of: Sword, Shield") || !strings.Contains(l[1].After, "Requires one from group “") {
+		t.Fatalf("labels: %+v", l)
+	}
+	// a twin rule is not stored twice
+	send("#3 requires #1 | #2")
+	twin := markupOp{"op": "rule", "card": "0:bow", "page": float64(0), "rule": map[string]any{"id": "x9", "k": "requires", "cards": []any{"0:shield", "0:sword"}, "t": "other words"}}
+	st = fresh()
+	before := len(st.card("0:bow").Rules)
+	st.apply(twin)
+	if len(st.card("0:bow").Rules) != before {
+		t.Fatal("twin rule added")
+	}
+	// a text-only rule is marked, with the card its words name
+	st = fresh()
+	st.apply(markupOp{"op": "rule", "card": "0:bow", "page": float64(0), "rule": map[string]any{"id": "x1", "k": "requires", "t": "SHIELD REQUIRED"}})
+	if txt := numberState(st).cardLine("0:bow"); !strings.Contains(txt, "text only – checks nothing; its words name #2 Shield") {
+		t.Fatalf("text-only rule: %s", txt)
 	}
 }

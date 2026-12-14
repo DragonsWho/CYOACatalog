@@ -151,6 +151,14 @@ export function rulesOf(card: MkCard, groups: ReadonlyMap<string, MkGroup> | MkG
   return out;
 }
 
+// what a rule does, without its id (mirror of mkRuleKey on the server): the words count only with no target
+export function ruleKey(r: MkRule): string {
+  const cards = [...(r.cards ?? [])].sort().join(',');
+  const n = (v: number | undefined) => (v == null ? '' : String(v));
+  const key = [r.k, cards, r.g ?? '', n(r.n), n(r.need), r.mode === 'add' ? '' : r.mode ?? '', (r.unit ?? '').trim().toLowerCase(), String(r.most === true)].join('|');
+  return !cards && !r.g && r.n == null ? `${key}|${(r.t ?? '').trim()}` : key;
+}
+
 export const ruleDef = (k: string): RuleDef => RULES.find((r) => r.k === k) ?? { k, label: k, hint: '', common: false, about: [] };
 
 // one tap instead of typing why
@@ -230,7 +238,8 @@ export function applyOps(auto: MkCard[], autoGroups: MkGroup[], ops: MkOp[]): { 
       case 'shape': c.sh = o.sh.length >= 3 ? o.sh : undefined; mark(c, 'box'); break;
       case 'rule': {
         const i = c.rules.findIndex((r) => r.id === o.rule.id);
-        if (i >= 0) c.rules[i] = o.rule; else c.rules.push(o.rule);
+        // a new rule that says what one there already says is not added again (mirror of applyRule on the server)
+        if (i >= 0) c.rules[i] = o.rule; else if (!c.rules.some((r) => ruleKey(r) === ruleKey(o.rule))) c.rules.push(o.rule);
         mark(c, 'rules');
         break;
       }

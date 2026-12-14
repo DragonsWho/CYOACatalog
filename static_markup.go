@@ -700,15 +700,48 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 	}
 	// a player's currency spelled as the game spells it; one still new is a risk label on the sheet. Not for a
 	// moderator: their "unit points => Points" respells on purpose.
-	newUnits := map[string][]string{} // an action's first op id → its currencies new to the game
+	extraRisk := map[string][]string{} // an action's first op id → its labels for the sheet
 	if lvl != mkMod {
 		have := gameUnits(st)
 		for _, g := range opsByBatch(ops) {
-			if fresh := normUnits(g, have); len(fresh) > 0 {
+			var labels []string
+			for _, u := range normUnits(g, have) {
+				labels = append(labels, "new unit: "+u)
+			}
+			// a card the action takes out of its groups and puts in none
+			gs := map[string]map[string]bool{}
+			for _, o := range g {
+				if o.str("op") != "group" {
+					continue
+				}
+				id := o.str("card")
+				if gs[id] == nil {
+					gs[id] = map[string]bool{}
+					if c := st.card(id); c != nil {
+						for _, x := range c.Gs {
+							gs[id][x] = true
+						}
+					}
+				}
+				gs[id][o.str("g")] = o["on"] == true
+			}
+			for id, m := range gs {
+				in := false
+				for _, v := range m {
+					in = in || v
+				}
+				if nm := []rune(""); !in && st.card(id) != nil && len(labels) < 6 { // the risk field is small
+					if nm = []rune(st.card(id).N); len(nm) > 40 {
+						nm = append(nm[:39], '…')
+					}
+					labels = append(labels, "leaves "+string(nm)+" in no group")
+				}
+			}
+			if len(labels) > 0 {
 				if !mkIDRe.MatchString(g[0].str("id")) {
 					g[0]["id"] = fmt.Sprintf("s%x", markupSeq())
 				}
-				newUnits[g[0].str("id")] = fresh
+				extraRisk[g[0].str("id")] = labels
 			}
 		}
 	}
@@ -776,9 +809,7 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 		}
 		risk := markupRisk(group, recent, others)
 		for _, o := range group {
-			for _, u := range newUnits[o.str("id")] {
-				risk = append(risk, "new unit: "+u)
-			}
+			risk = append(risk, extraRisk[o.str("id")]...)
 		}
 		recent++
 		var head *core.Record

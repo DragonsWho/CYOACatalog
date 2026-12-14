@@ -252,7 +252,7 @@ func TestMarkupAgentGroupsAndRules(t *testing.T) {
 	if bad {
 		t.Fatalf("%+v", lines)
 	}
-	if lines[0].After != "g2 Ranged · max 1 · min 1" || len(lines[0].Ops) != 1 {
+	if lines[0].After != "g2 Ranged · max 1 · min 1\ncards: none" || len(lines[0].Ops) != 1 {
 		t.Fatalf("new group: %+v", lines[0])
 	}
 	if len(lines[1].Ops) != 2 || !strings.Contains(lines[1].After, "· g2") || strings.Contains(lines[1].After, "g1") {
@@ -459,4 +459,82 @@ func TestMarkupAgentSyntaxRound2(t *testing.T) {
 		t.Fatalf("two currencies: %+v", l)
 	}
 	bad("#1 price 1 Coin 2 Blood", "put a comma")
+}
+
+// the third round: group moves and members in the preview, rule ids that hold from preview to Send, the request cap,
+// the summary in lines and cards, long lists folded
+func TestMarkupAgentPreviewRound3(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	fresh := func() *markupState { st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0); return st }
+
+	// a new group and its cards on one line: the cards move out of g1, the preview lists both groups' cards
+	lines, ops, bad := agentCommands(fresh(), "group new p0 Ranged; g2 cards #3\ng1 name Melee", "")
+	if bad || !strings.Contains(lines[0].After, "cards (1): #3") || !strings.Contains(lines[0].After, "moved out of g1") {
+		t.Fatalf("new group with cards: %+v", lines)
+	}
+	if !strings.Contains(lines[1].Before, "cards (2): #1-#2") {
+		t.Fatalf("g1 after the move: %+v", lines[1])
+	}
+	if _, _, err := env.s.create(mkGameKey, mod, ops); err != nil {
+		t.Fatal(err)
+	}
+	st := fresh()
+	if n := numberState(st); !strings.Contains(n.memberText(st.gOrder[1]), "#3") || strings.Contains(n.memberText(st.gOrder[0]), "#3") {
+		t.Fatalf("sent: g1 %s, g2 %s", n.memberText(st.gOrder[0]), n.memberText(st.gOrder[1]))
+	}
+	// also: added, the old group kept
+	lines, _, _ = agentCommands(fresh(), "g1 also #3", "")
+	if !strings.Contains(lines[0].After, "cards (3): #1-#3") || strings.Contains(lines[0].After, "moved out") {
+		t.Fatalf("also: %+v", lines[0])
+	}
+	bad2, _, _ := agentCommands(fresh(), "g1 max 2; g2 max 1", "")
+	if !strings.Contains(bad2[0].Error, "one group") {
+		t.Fatalf("another group after ;: %+v", bad2[0])
+	}
+
+	// the rule id of a preview is the one Send stores
+	dry, _, _ := agentCommands(fresh(), "#3 requires #1 | #2", "")
+	_, sent, _ := agentCommands(fresh(), "#3 requires #1 | #2", "")
+	if a, b := rule0(dry[0].Ops), rule0(sent); a == "" || a != b {
+		t.Fatalf("rule ids %q / %q", a, b)
+	}
+	if _, _, err := env.s.create(mkGameKey, mod, sent); err != nil {
+		t.Fatal(err)
+	}
+	again, _, _ := agentCommands(fresh(), "#3 requires #1 | #2", "")
+	if id := rule0(again[0].Ops); id != rule0(sent)+"-2" {
+		t.Fatalf("a second rule alike: %q", id)
+	}
+
+	// the summary counts lines and cards; a long list is folded
+	lines, _, _ = agentCommands(fresh(), "#1-#3 takes 2\n#1 price 3 CP\nunit nope => X", "")
+	if s := agSummary(lines); s.Lines != 3 || s.Cards != 3 || s.Changes != 4 || s.Skipped != 1 {
+		t.Fatalf("summary: %+v", s)
+	}
+	if lines[0].Card != "3 cards: #1-#3" && !strings.Contains(lines[0].Before, "#1") {
+		t.Fatalf("card list: %q", lines[0].Card)
+	}
+	if foldNos([]int{9, 3, 4, 5, 6, 12}) != "#3-#6, #9, #12" {
+		t.Fatal(foldNos([]int{9, 3, 4, 5, 6, 12}))
+	}
+
+	// requests of whole lines, up to the cap each
+	var many []agLine
+	for i := 1; i <= 4; i++ {
+		many = append(many, agLine{No: i, Ops: make([]markupOp, 200)})
+	}
+	if ch := agChunks(many); len(ch) != 2 || ch[0].last != 2 || ch[1].first != 3 {
+		t.Fatalf("chunks: %+v", ch)
+	}
+}
+
+func rule0(ops []markupOp) string {
+	for _, o := range ops {
+		if r, _ := o["rule"].(map[string]any); r != nil {
+			s, _ := r["id"].(string)
+			return s
+		}
+	}
+	return ""
 }

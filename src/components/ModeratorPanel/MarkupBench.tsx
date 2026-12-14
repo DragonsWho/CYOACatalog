@@ -22,7 +22,15 @@ interface CmdLine { line: number; text: string; card?: string; before?: string; 
 // closes (preview) / closed (sent): players' waiting edits on the same fields – the same values are accepted, others
 // rejected as "Covered by markup" (the players are told; it does not count against them)
 interface Covered { accepted: number; rejected: number; ids?: string[] }
-interface CmdReply { error?: string; dry?: boolean; lines?: CmdLine[]; items?: { state: string }[]; closes?: Covered; closed?: Covered }
+// summary: the text in lines and cards (one line on 96 cards is one line), the changes, the requests Send makes
+interface Summary { lines: number; errors: number; skipped: number; cards: number; changes: number; requests?: number }
+interface CmdReply { error?: string; dry?: boolean; nothing?: boolean; lines?: CmdLine[]; items?: { state: string }[]; closes?: Covered; closed?: Covered; summary?: Summary }
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const summaryText = (s: Summary | undefined) => (s ? [
+  plural(s.lines, 'line'), plural(s.cards, 'card'), plural(s.changes, 'change'),
+  s.errors ? `${s.errors} not understood` : '', s.skipped ? `${s.skipped} skipped` : '',
+  s.requests && s.requests > 1 ? `sent in ${s.requests} requests` : '',
+].filter(Boolean).join(', ') : '');
 const coveredText = (c: Covered | undefined, will: boolean) => {
   const n = (c?.accepted ?? 0) + (c?.rejected ?? 0);
   if (!n) return '';
@@ -49,6 +57,8 @@ const HELP = `One line = one action. Start with the card: #12, @id or "Name".
 budget 100 Points       the game's starting points (0 = none)
 group new p0 Spells | max 1, min 0      a new group (gets the next number gN)
 g3 name Spells; max 2; min 1; free 1; cards #12,#14-#18; del   (max 0 = any number)
+g3 cards #12-#18        moves them here (out of their other groups); g3 also #12 adds and keeps the old ones
+group new p0 Spells; max 1; cards #12-#18    a new group with its cards on one line
 unit p => Points        one currency written several ways, the whole game (p2 unit p => Points: one page)
 #12,#14-#18 takes 0     several cards in one line
 #12 ups Better: 2 CP; Best: 4 CP      (ups none = no upgrades)
@@ -59,7 +69,7 @@ A reason for one line: #12 price 3 CP -- the price is under the title
 
 async function loadState(game: string): Promise<GameState | string> {
   try {
-    const res = await authedFetch(`/api/custom/markup/agent/state?game=${encodeURIComponent(game)}`);
+    const res = await authedFetch(`/api/custom/markup/agent/state?game=${encodeURIComponent(game)}`, { cache: 'no-store' });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) return j.error || j.message || `HTTP ${res.status}`;
     return j as GameState;
@@ -174,13 +184,17 @@ export default function MarkupBench() {
   const [reply, setReply] = useState<CmdReply | null>(null);
   const [filter, setFilter] = useState('');
   const [allPages, setAllPages] = useState(false);
+  const [problems, setProblems] = useState(false); // the reply: only lines with an error or a note
+  const [ver, setVer] = useState(0); // bumped by every reload: the card's player edits reload with it
+  const [at, setAt] = useState(''); // when the markup was last read
+  const asked = useRef(0); // a reply to an older text must not show under a newer one
   const area = useRef<HTMLTextAreaElement>(null);
 
   const reload = useCallback(async () => {
     if (!game) return;
     const r = await loadState(game);
     if (typeof r === 'string') { setErr(r); setSt(null); return; }
-    setErr(''); setSt(r);
+    setErr(''); setSt(r); setVer((v) => v + 1); setAt(new Date().toLocaleTimeString());
     // a slug or a link in the address: the server found the key – keep that one, so links and commands use it
     if (r.game !== game) setParams({ game: r.game }, { replace: true });
   }, [game, setParams]);
@@ -192,27 +206,40 @@ export default function MarkupBench() {
   useEffect(() => { if (st?.game) void fetchManifest(st.game).then(setM); }, [st?.game]);
 
   const card = useMemo(() => st?.cards.find((c) => c.no === sel) ?? null, [st, sel]);
+  // a click picks the card (its frame, line and waiting edits); its number goes into the commands only by "Insert"
   const pick = (no: number) => {
     setSel(no);
     const c = st?.cards.find((x) => x.no === no);
     if (c && c.page !== page) setPage(c.page);
-    // start the next line with the card, unless the last line is still empty of a card
+    setTimeout(() => document.getElementById(`mk-card-${no}`)?.scrollIntoView({ block: 'center' }), 0);
+  };
+  const insert = (no: number) => {
+    // a new line that starts with the card, unless the last line is empty
     setText((t) => {
       const lines = t.split('\n');
-      const last = lines[lines.length - 1].trim();
-      if (last === '') lines[lines.length - 1] = `#${no} `;
+      if (lines[lines.length - 1].trim() === '') lines[lines.length - 1] = `#${no} `;
       else lines.push(`#${no} `);
       return lines.join('\n');
     });
-    setTimeout(() => { area.current?.focus(); document.getElementById(`mk-card-${no}`)?.scrollIntoView({ block: 'center' }); }, 0);
+    setReply(null);
+    setTimeout(() => area.current?.focus(), 0);
   };
   const run = async (dry: boolean) => {
     if (!text.trim()) return;
+    const n = ++asked.current;
     setBusy(true);
+    setReply(null);
     const r = await sendCmd({ game, text, why, dry, hold });
     setBusy(false);
+    if (n !== asked.current) return; // the text changed meanwhile: this reply is about the old one
     setReply(r);
-    if (!dry && !r.error) { setText(''); void reload(); }
+    setProblems(!!r.summary && (r.summary.errors > 0 || r.summary.lines > 20));
+    if (!dry && !r.error) setText('');
+    if (!dry && (r.items?.length ?? 0) > 0) void reload(); // sent (all, or the first requests of a split text)
+  };
+  const edit = (t: string) => {
+    setText(t);
+    if (reply) { asked.current++; setReply(null); } // a preview of another text is cleared at once
   };
 
   if (!game) {
@@ -232,6 +259,7 @@ export default function MarkupBench() {
         <Typography sx={{ fontSize: 13, color: DIM }}>key {game}</Typography>
         <Link href={`/game/${m?.card ?? m?.game ?? game}`} target="_blank" rel="noopener" sx={{ fontSize: 13 }}>Open the game page</Link>
         <Btn small onClick={() => void reload()}>Reload the markup</Btn>
+        {at && <Typography sx={{ fontSize: 12, color: DIM }}>read {at}</Typography>}
         <Link href={`/moderator/agent?game=${encodeURIComponent(game)}`} sx={{ fontSize: 13 }}>Decide the waiting edits on a sheet</Link>
       </Box>
       {err && <Typography sx={{ color: BAD, mb: 1 }}>{err}</Typography>}
@@ -252,13 +280,16 @@ export default function MarkupBench() {
           {card && m && (
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
               <PageCut m={m} page={card.page} b={card.b} maxW={220} maxH={200} pad={24} mark={card.b} color={WARN} />
-              <Typography sx={{ fontSize: 13, wordBreak: 'break-word' }}>{card.line}{card.open ? ` · ${card.open} waiting` : ''}</Typography>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: 13, wordBreak: 'break-word' }}>{card.line}{card.open ? ` · ${card.open} waiting` : ''}</Typography>
+                <Btn small onClick={() => insert(card.no)} label={`Start a command line with #${card.no}`} sx={{ mt: 0.5 }}>{`Insert #${card.no}`}</Btn>
+              </Box>
             </Box>
           )}
-          {card && <CardEdits key={card.id} game={game} card={card} onDone={() => void reload()} />}
+          {card && <CardEdits key={`${card.id}:${ver}`} game={game} card={card} onDone={() => void reload()} />}
           <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Commands (one action per line)</Typography>
           <Box component="textarea" ref={area} value={text} aria-label="Commands" spellCheck={false}
-            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setText(e.target.value)}
+            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => edit(e.target.value)}
             placeholder={'#12 price 3 CP\n#12 top -20'}
             sx={{ width: '100%', boxSizing: 'border-box', minHeight: 140, resize: 'vertical', fontFamily: 'monospace', fontSize: 13.5, p: 1, borderRadius: 1, bgcolor: 'rgba(0,0,0,.35)', color: '#fff', border: '1px solid rgba(255,255,255,.3)' }} />
           <Fld value={why} onChange={setWhy} label="Reason for every line" placeholder="Reason for every line (optional; a line's own -- reason wins)" />
@@ -268,24 +299,41 @@ export default function MarkupBench() {
             <Btn grow off={busy || !text.trim()} onClick={() => void run(true)}>Preview – nothing is saved</Btn>
             <Btn grow kind="primary" off={busy || !text.trim()} onClick={() => void run(false)}>{hold ? 'Send as proposals' : 'Send'}</Btn>
           </Box>
-          {reply && (
-            <Box sx={{ border: '1px solid rgba(255,255,255,.2)', borderRadius: 1, p: 1 }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 700, color: reply.error ? BAD : OK }}>
-                {reply.error ?? (reply.dry ? `Preview – nothing saved yet${coveredText(reply.closes, true)}` : `Sent: ${reply.items?.length ?? 0} changes, ${reply.items?.[0]?.state ?? ''}${coveredText(reply.closed, false)}`)}
-              </Typography>
-              {(reply.lines ?? []).map((l) => (
-                <Box key={l.line} sx={{ fontSize: 12.5, fontFamily: 'monospace', py: 0.4, borderTop: '1px solid rgba(255,255,255,.08)' }}>
-                  <Box sx={{ color: DIM }}>line {l.line}: {l.text}</Box>
-                  {l.error ? <Box sx={{ color: BAD }}>{l.error}</Box> : <>
-                    {l.card && !l.before && <Box>cards: {l.card}</Box>}
-                    {l.before && <Box>was: {l.before}</Box>}
-                    {l.after && <Box sx={{ color: OK }}>now: {l.after}</Box>}
-                    {l.warn && <Box sx={{ color: WARN, whiteSpace: 'pre-wrap' }}>{l.warn.startsWith('skipped') ? '' : 'check: '}{l.warn}</Box>}
-                  </>}
-                </Box>
-              ))}
-            </Box>
-          )}
+          {busy && !reply && <Typography sx={{ fontSize: 12.5, color: DIM }}>Working…</Typography>}
+          {reply && (() => {
+            const lines = reply.lines ?? [];
+            const bad = lines.filter((l) => l.error);
+            const shownLines = problems ? lines.filter((l) => l.error || l.warn) : lines;
+            const head = reply.error
+              ?? (reply.nothing ? 'Nothing to change – every line was skipped'
+                : reply.dry ? `Preview – nothing saved yet${coveredText(reply.closes, true)}`
+                  : `Sent${coveredText(reply.closed, false)}`);
+            return (
+              <Box sx={{ border: `1px solid ${reply.error ? BAD : 'rgba(255,255,255,.2)'}`, borderRadius: 1, p: 1 }}>
+                <Typography sx={{ fontSize: 13, fontWeight: 700, color: reply.error ? BAD : OK }}>{head}</Typography>
+                {reply.summary && <Typography sx={{ fontSize: 12.5, color: DIM }}>{summaryText(reply.summary)}</Typography>}
+                {bad.length > 0 && (
+                  <Typography sx={{ fontSize: 12.5, color: BAD }}>Not understood: {bad.map((l) => `line ${l.line}`).join(', ')}</Typography>
+                )}
+                {lines.length > 0 && (
+                  <FormControlLabel control={<Checkbox checked={problems} onChange={(e) => setProblems(e.target.checked)} size="small" />}
+                    label={<Typography sx={{ fontSize: 12.5 }}>Only lines with an error or a note ({lines.filter((l) => l.error || l.warn).length} of {lines.length})</Typography>} />
+                )}
+                {shownLines.map((l) => (
+                  <Box key={l.line} sx={{ fontSize: 12.5, fontFamily: 'monospace', py: 0.4, borderTop: '1px solid rgba(255,255,255,.08)', whiteSpace: 'pre-wrap' }}>
+                    <Box sx={{ color: l.error ? BAD : DIM, fontWeight: l.error ? 700 : 400 }}>line {l.line}: {l.text}</Box>
+                    {l.error ? <Box sx={{ color: BAD }}>✗ {l.error}</Box> : <>
+                      {l.card && !l.before && <Box>cards: {l.card}</Box>}
+                      {l.card && l.before && l.card.includes(' cards: ') && <Box>{l.card}</Box>}
+                      {l.before && <Box>was: {l.before}</Box>}
+                      {l.after && <Box sx={{ color: OK }}>now: {l.after}</Box>}
+                      {l.warn && <Box sx={{ color: WARN }}>{l.warn.startsWith('skipped') ? '' : 'check: '}{l.warn}</Box>}
+                    </>}
+                  </Box>
+                ))}
+              </Box>
+            );
+          })()}
           <Box component="details" sx={{ fontSize: 12.5 }}>
             <summary>Command help</summary>
             <Box component="pre" sx={{ whiteSpace: 'pre-wrap', fontSize: 12, m: 0 }}>{HELP}</Box>
@@ -299,7 +347,7 @@ export default function MarkupBench() {
               <Box key={g.id} sx={{ color: GROUP, py: 0.2 }}>{g.line}</Box>
             ))}
             {shown.map((c) => (
-              <Box key={c.id} component="button" type="button" onClick={() => pick(c.no)} title="Pick this card for the next line"
+              <Box key={c.id} component="button" type="button" onClick={() => pick(c.no)} title="Show this card (its number goes into the commands by “Insert”)"
                 sx={{ all: 'unset', display: 'block', width: '100%', cursor: 'pointer', py: 0.2, color: c.gone ? BAD : c.no === sel ? '#fff' : 'inherit', fontWeight: c.no === sel ? 700 : 400, '&:hover': { bgcolor: 'rgba(255,255,255,.06)' } }}>
                 {c.line}{c.open ? ` · ${c.open} waiting` : ''}
               </Box>

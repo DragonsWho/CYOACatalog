@@ -533,7 +533,7 @@ func TestMarkupCoverSameAndTrust(t *testing.T) {
 	c := &mkCovered{}
 	skip := map[string]bool{}
 	for _, g := range opsByBatch(ops) {
-		for _, cv := range env.s.covers(mkGameKey, g, skip) {
+		for _, cv := range mkCovers(env.s.rows(dbx.HashExp{"game": mkGameKey, "state": "proposed"}), g, skip) {
 			if cv.Same {
 				c.Accepted++
 			} else {

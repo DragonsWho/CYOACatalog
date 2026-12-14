@@ -161,6 +161,12 @@ func (g *markupGame) checkMarkupBatch(ops []markupOp) error {
 	if len(ops) == 0 || len(ops) > markupLim.BatchOps {
 		return fmt.Errorf("one action holds 1–%d changes; this one has %d – save it in smaller parts", markupLim.BatchOps, len(ops))
 	}
+	return g.checkMarkupOps(ops)
+}
+
+// checkMarkupOps: checkMarkupBatch without the size cap – the agent desk's preview checks its whole text, which
+// Send then cuts into requests of whole lines (static_markup_agent.go agChunks)
+func (g *markupGame) checkMarkupOps(ops []markupOp) error {
 	groups := map[string]bool{}
 	cards := map[string]bool{}
 	fail := func(o markupOp, err error) error {

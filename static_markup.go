@@ -922,8 +922,9 @@ type mkCover struct {
 	Same bool
 }
 
-// covers: the waiting proposals of a game that `ops` would close (skip: batches already counted).
-func (s *markupSvc) covers(game string, ops []markupOp, skip map[string]bool) []mkCover {
+// covers: the waiting proposals of a game (`open`: its proposed rows, read once by the caller) that `ops` would close
+// (skip: batches already counted).
+func mkCovers(open []*core.Record, ops []markupOp, skip map[string]bool) []mkCover {
 	val := map[string]string{} // fine field key → the value the action leaves there (its last op wins)
 	for _, o := range ops {
 		if k, _ := mkFieldKey(o); k != "" {
@@ -935,7 +936,7 @@ func (s *markupSvc) covers(game string, ops []markupOp, skip map[string]bool) []
 	}
 	byBatch := map[string][]*core.Record{}
 	var order []string
-	for _, r := range s.rows(dbx.HashExp{"game": game, "state": "proposed"}) {
+	for _, r := range open {
 		b := r.GetString("batch")
 		if skip[b] {
 			continue
@@ -975,7 +976,7 @@ func (s *markupSvc) covers(game string, ops []markupOp, skip map[string]bool) []
 func (s *markupSvc) supersede(game string, a mkActor, head *core.Record, ops []markupOp) *mkCovered {
 	c := &mkCovered{}
 	first := ""
-	for _, cv := range s.covers(game, ops, nil) {
+	for _, cv := range mkCovers(s.rows(dbx.HashExp{"game": game, "state": "proposed"}), ops, nil) {
 		h := cv.Rows[0]
 		if cv.Same {
 			s.setBatchState(cv.Rows, "accepted", a.User, mkCoveredSame)

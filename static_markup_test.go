@@ -989,3 +989,17 @@ func TestMarkupBellFolds(t *testing.T) {
 		t.Fatalf("accepted rows: %d", n)
 	}
 }
+
+// mkUnitKey merges case, spaces and a plural "s" only (mirror: unitMatchKey in Markup/model.ts, same cases in
+// scripts/markup_engine_check.mjs): "points X" and "points Z" stay two currencies.
+func TestMarkupUnitKey(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{{"Points", "point", true}, {"spell points", "Spell  Point", true}, {"points X", "points Z", false},
+		{"Point X", "Points X", false}, {"CP", "cp", true}, {"bus", "bu", false}} {
+		if (mkUnitKey(c.a) == mkUnitKey(c.b)) != c.same {
+			t.Errorf("%q / %q: same=%v", c.a, c.b, !c.same)
+		}
+	}
+}

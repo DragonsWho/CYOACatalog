@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { deepStrictEqual, strictEqual } from 'node:assert';
 
 const out = await build({ entryPoints: ['src/components/Markup/model.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { mkCtx, viewCard, ruleLine } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+const { mkCtx, viewCard, ruleLine, unitMatchKey, unitFit, gameUnitList } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 
 const card = (id, c, rules = [], gs = [], takes = 1) => ({ id, page: 0, b: [0, 0, 10, 10], n: id, c, takes, rules, hints: [], gs, from: 'auto', edited: [], gone: false });
 const group = (id, cards, more = {}) => ({ id, page: 0, n: id, b: null, max: 0, min: 0, free: 0, pool: null, by: 'takes', t: '', cards, col: '', from: 'auto', edited: false, gone: false, ...more });
@@ -70,4 +70,12 @@ const nm = (id) => id;
 strictEqual(ruleLine(get('picky').rules[0], nm, nm), 'Not with alt – unless key');
 strictEqual(ruleLine(get('steps').rules[0], nm, nm), 'Price per take: −5 CP, −30 CP, −60 CP, then the last again');
 strictEqual(ruleLine(mg, nm, nm), 'Picks from at most 1 of “ga”, “gb”');
-console.log('ok: or pay, price per take, each N, grants, unless, limit_as, max_groups, tags');
+// units: only case and a plural "s" merge (the same cases as mkUnitKey in static_markup_test.go)
+for (const [a, b, same] of [['Points', 'point', true], ['spell points', 'Spell  Point', true], ['points X', 'points Z', false], ['Point X', 'Points X', false], ['CP', 'cp', true], ['bus', 'bu', false]]) strictEqual(unitMatchKey(a) === unitMatchKey(b), same, `${a} / ${b}`);
+const units = gameUnitList([card('u1', [[-1, 'Points']]), card('u2', [[-1, 'Points']]), card('u3', [[-1, 'points']]), card('u4', [[2, 'Gems']]), card('u5', [[-1, 'points X']])], [{ unit: 'Mana' }]);
+deepStrictEqual(units, ['Points', 'Gems', 'points X', 'Mana']); // ties: in the order met
+deepStrictEqual(unitFit('POINT', units), { same: 'Points' });
+deepStrictEqual(unitFit('Pionts', units), { fresh: 'Pionts', near: ['Points'] });
+deepStrictEqual(unitFit('points Z', units), { fresh: 'points Z', near: ['points X'] }); // offered, not merged
+deepStrictEqual(unitFit('Favor', units), { fresh: 'Favor', near: [] });
+console.log('ok: or pay, price per take, each N, grants, unless, limit_as, max_groups, tags, units');

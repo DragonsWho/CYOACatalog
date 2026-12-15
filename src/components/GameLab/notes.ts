@@ -187,6 +187,11 @@ GL_NOTES.push(
     why: 'The author\'s decision 25.11: port from Brew (shapePoints + clip-path there). Round medallions, diamonds, slanted plates.',
   },
   {
+    id: 'unitCheck', group: GL_GROUPS[5], title: 'Fix sheet: the game\'s currencies, "did you mean", a yes for a new one',
+    what: 'In "Fix this card" the unit chips are the game\'s currencies as the game writes them (prices, upgrades, rules, the starting budget), up to 8. A unit that differs only by case or a plural "s" is saved in the game\'s spelling ("points" → "Points"). A unit the game does not have gets a line "“Pionts” is new to this game – did you mean Points?" (near spellings only, a tap replaces it on the whole sheet) and Save asks once: "Add a new currency? This game has: … Not a typo?" – yes saves it, no moderator needed. Nothing looser than case and plural is merged by itself: "points X" and "points Z" stay two currencies.',
+    why: 'CafeAgent 15.12 (part 4): one currency split by spelling ("points", "Points", "p"); the author wants players to add new currencies themselves, but with a "not a typo?" check. Unticked: up to 5 chips in lower case, any unit saved as typed (the server still fixes case and plural).',
+  },
+  {
     id: 'altPrice', group: GL_GROUPS[5], title: 'A card with two prices: the player picks which to pay',
     what: 'A card the markup gives an "or pay" price ("+2 Coins | +2 Gems", "5 CP or 10 GP") is taken with its own price; once taken it has a small ⇄ pill at the bottom left that shows what it is paid with now – a tap pays with the next price. Discounts and free picks still apply; the choice stays when prices recount.',
     why: 'CafeAgent 15.12 (part 4): such prices could not be written. The author accepted the engine changes. Unticked: the card is always paid with its own price, the other one is only written in its rules.',

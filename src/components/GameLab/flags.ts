@@ -9,7 +9,7 @@ export type GlFlag =
   | 'panelTop'
   | 'ocrSugg' | 'screenSugg' | 'tabHint' | 'aiNames'
   | 'cards' | 'ptsFloat' | 'cardDtap' | 'cardFixAsk' | 'fixChips' | 'frameTools' | 'frameNav' | 'grpSwap' | 'rePrice' | 'mkCredits'
-  | 'cardStyles' | 'cardShapes' | 'grpLeft' | 'altPrice'
+  | 'cardStyles' | 'cardShapes' | 'grpLeft' | 'altPrice' | 'unitCheck'
   | 'ownZoom' | 'barCenter' | 'chatLock' | 'zoomCenter' | 'edgeSnap' | 'edgeArc' | 'barHold' | 'arcLog' | 'edgeSticky'
   | 'mdLine' | 'notePins' | 'noteMulti' | 'onceIntro' | 'buildTools';
 
@@ -20,6 +20,7 @@ export const TESTER_FLAGS: ReadonlySet<GlFlag> = new Set<GlFlag>([
   'mdLine', 'notePins', 'noteMulti', 'onceIntro', // notes as markdown + dots on the page (2026-11-26)
   'buildTools', // find in the build, select several (remove / into a section), fold sections (2026-11-26)
   'altPrice', // "or pay": a taken card's other price, one tap (2026-12-15)
+  'unitCheck', // fix sheet: a unit in the game's spelling, "did you mean", a yes before a new currency (2026-12-15)
 ]);
 
 export const GameLabContext = createContext<ReadonlySet<GlFlag> | null>(null);

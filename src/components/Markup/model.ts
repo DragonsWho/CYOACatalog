@@ -507,6 +507,71 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x, pay = 0): Ca
   return { state, why, hard, price: price.filter((p) => p[0] !== 0), mods, grps, pays, pay };
 }
 
+// ---------------------------------------------------------------- the game's currencies, as a player types one
+
+// a currency's name for matching (mirror of mkUnitKey on the server): case, spaces and a plural "s" at the end left
+// out – "Points" = "point". Nothing looser: "points X" and "points Z" are two currencies, never merged.
+export function unitMatchKey(u: string | null | undefined): string {
+  let k = (u ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+  if ([...k].length > 3 && k.endsWith('s')) k = k.slice(0, -1);
+  return k;
+}
+
+// the currencies the game uses (prices, upgrades, rules, the starting budget): each as most of its cards write it,
+// the most used first
+export function gameUnitList(cards: MkCard[], budget: Iterable<{ unit: string | null }> = []): string[] {
+  const m = new Map<string, Map<string, number>>();
+  const add = (u: string | null | undefined) => {
+    const t = (u ?? '').trim();
+    if (!t) return;
+    const k = unitMatchKey(t);
+    const sp = m.get(k) ?? new Map<string, number>();
+    m.set(k, sp);
+    sp.set(t, (sp.get(t) ?? 0) + 1);
+  };
+  for (const c of cards) {
+    if (c.gone) continue;
+    for (const [, u] of [...c.c, ...(c.ups ?? []).flatMap((x) => x.c)]) add(u);
+    for (const r of c.rules) add(r.unit);
+  }
+  for (const b of budget) add(b.unit);
+  return [...m.values()]
+    .map((sp) => { const all = [...sp.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); return { label: all[0][0], n: all.reduce((x, y) => x + y[1], 0) }; })
+    .sort((a, b) => b.n - a.n)
+    .map((x) => x.label);
+}
+
+// edits between two strings (a swap of neighbours counts one): for "did you mean"
+function editDist(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)] as number[]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+
+// A unit as typed against the game's: the game's spelling when only case / plural differ ("points" → "Points"),
+// else new – with the near ones as suggestions only ("Pionts" → Points?; "points Z" next to "points X" is offered,
+// never merged: the player decides).
+export type UnitFit = { same: string } | { fresh: string; near: string[] } | null;
+export function unitFit(typed: string | null | undefined, units: string[]): UnitFit {
+  const t = (typed ?? '').trim();
+  if (!t) return null;
+  const k = unitMatchKey(t);
+  const hit = units.find((u) => unitMatchKey(u) === k);
+  if (hit) return { same: hit };
+  const far = k.length <= 4 ? 1 : 2;
+  const near = units
+    .map((u) => ({ u, d: editDist(k, unitMatchKey(u)) }))
+    .filter((x) => x.d <= far)
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 3)
+    .map((x) => x.u);
+  return { fresh: t, near };
+}
+
 // ---------------------------------------------------------------- one currency renamed on many cards
 
 // the currencies these cards use: key (lower case, '' = no unit) → as the game writes it, on how many cards

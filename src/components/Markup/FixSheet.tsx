@@ -19,7 +19,7 @@ import { nbHost } from '../Notebook/v2/bridge';
 import { FG, PANEL_BD, PANEL_BG, ROW_BG, Z } from '../Notebook/v2/look';
 import { PageText, fetchBundleJson } from '../StaticViewer/bundle';
 import { Dim, Foot, PointBar } from './Foot';
-import { GROUP_RULES, givesIn, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleLine, rulesOf, samePrice, upName } from './model';
+import { GROUP_RULES, givesIn, MkCard, MkRef, MkRule, MkUp, NewOp, Price, REASONS, RULES, mkId, pickText, priceText, ruleLine, rulesOf, samePrice, unitFit, unitMatchKey, upName } from './model';
 import { RuleAdd, RuleBench, RuleRows, dot, useRuleNames, useUnits } from './RuleBench';
 import { PageCut } from './PageCanvas';
 import { mkEdit, mkRuleSendable, mkUi, mkUndo, useMk } from './store';
@@ -115,20 +115,38 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
     for (const t of lines) {
       const short = t.split(/\s+/).length <= 5;
       for (const hit of t.matchAll(/([+\-−–]?)\s*(\d+(?:[.,]\d+)?)\s*([A-Za-z]{1,14})?/g)) {
-        const u = hit[3]?.toLowerCase() ?? null;
-        if (!(u && units.includes(u)) && !short) continue;
+        const fit = hit[3] ? unitFit(hit[3], units) : null;
+        const u = fit && 'same' in fit ? fit.same : null;
+        if (!u && !short) continue;
         const v = num(hit[2]);
         if (!v) continue;
         const gain = hit[1] === '+' || /\bgain|\bget\b|\breceive/i.test(t);
-        const pr: Price = [gain ? v : -v, u && units.includes(u) ? u : units[0] ?? null];
+        const pr: Price = [gain ? v : -v, u ?? units[0] ?? null];
         if (!out.some((o) => o[0] === pr[0] && o[1] === pr[1])) out.push(pr);
       }
     }
     return out.slice(0, 6);
   }, [lines, units]);
 
-  const price = priceOfRows(rows);
-  const upsNow = upsOfRows(ups);
+  // unitCheck: a unit typed as the game writes it but for case / plural is saved in the game's spelling; one new to
+  // the game is offered the near ones ("Pionts" → Points?) and asked once before saving (the game may really have it)
+  const checkUnits = gl('unitCheck') && units.length > 0;
+  const spell = (u: string | null): string | null => { const f = checkUnits ? unitFit(u, units) : null; return f && 'same' in f ? f.same : u; };
+  const respell = (c: Price[]): Price[] => c.map(([d, u]) => [d, spell(u)]);
+  const price = respell(priceOfRows(rows));
+  const upsNow = upsOfRows(ups).map((x) => ({ n: x.n, c: respell(x.c) }));
+  const freshUnits = checkUnits ? [...new Map([...price, ...upsNow.flatMap((x) => x.c)].flatMap(([, u]) => {
+    const f = unitFit(u, units);
+    return f && 'fresh' in f ? [[unitMatchKey(f.fresh), f] as const] : [];
+  })).values()] : [];
+  const [askUnits, setAskUnits] = useState(false);
+  // "did you mean": the typed unit replaced everywhere on the sheet
+  const pickUnit = (from: string, to: string) => {
+    const k = unitMatchKey(from);
+    setRows(rows.map((r) => (unitMatchKey(r.u) === k ? { ...r, u: to } : r)));
+    setUps(ups.map((r) => (unitMatchKey(r.u) === k ? { ...r, u: to } : r)));
+    setAskUnits(false);
+  };
   const ch = {
     gone: gone !== card.gone,
     name: n.trim() !== card.n,
@@ -155,7 +173,8 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
   const reason = (whyOwn && whyText.trim()) || picked || 'Fix';
 
   const close = () => mkUi({ fix: null, point: null });
-  const save = () => {
+  const save = (unitsOk = false) => {
+    if (freshUnits.length && !unitsOk) { setAskUnits(true); return; }
     const base = { card: card.id, page: card.page, why: reason, ...(ref ? { ref } : {}), share };
     const ops: NewOp[] = [];
     if (ch.gone) ops.push({ ...base, op: gone ? 'del' : 'undel' });
@@ -269,10 +288,16 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
             {rows.length > 0 && units.length > 0 && (
               <>
                 <Box sx={{ width: '1px', height: 18, bgcolor: PANEL_BD, flexShrink: 0, mx: 0.25 }} />
-                {units.map((u) => <Chip key={u} on={rows[rows.length - 1].u.toLowerCase() === u} onClick={() => setRow(rows.length - 1, { u })}>{u}</Chip>)}
+                {units.slice(0, checkUnits ? 8 : 5).map((u) => <Chip key={u} on={unitMatchKey(rows[rows.length - 1].u) === unitMatchKey(u)} onClick={() => setRow(rows.length - 1, { u })}>{u}</Chip>)}
               </>
             )}
           </Strip>
+          {freshUnits.map((f) => (
+            <Strip key={f.fresh}>
+              <Typography sx={{ fontSize: 11.5, color: '#ffb74d', lineHeight: 1.3, flexShrink: 0 }}>“{f.fresh}” is new to this game{f.near.length ? ' – did you mean' : ''}</Typography>
+              {f.near.map((u) => <Chip key={u} onClick={() => pickUnit(f.fresh, u)}>{u}</Chip>)}
+            </Strip>
+          ))}
         </Row>
 
         <Row label="Takes">
@@ -360,8 +385,19 @@ function Sheet({ card, wide }: { card: MkCard; wide: boolean }) {
         </Row>
       </Box>
 
+      {askUnits && freshUnits.length > 0 && (
+        <Box sx={{ mx: 1.25, mb: 0.75, p: 1, borderRadius: '8px', border: '1px solid #ffb74d', bgcolor: ROW_BG, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Typography sx={{ fontSize: 12.5, lineHeight: 1.35 }}>
+            Add {freshUnits.length === 1 ? 'a new currency' : 'new currencies'} {freshUnits.map((f) => `“${f.fresh}”`).join(', ')}? This game has: {units.slice(0, 6).join(', ')}{units.length > 6 ? '…' : ''}. Not a typo?
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end' }}>
+            <Btn small onClick={() => setAskUnits(false)}>Back</Btn>
+            <Btn small kind="primary" onClick={() => { setAskUnits(false); save(true); }}>Yes, add {freshUnits.length === 1 ? 'it' : 'them'}</Btn>
+          </Box>
+        </Box>
+      )}
       <Foot wide={wide} any={any} reasons={reasons} picked={picked} onPick={setWhy} own={whyOwn} setOwn={setWhyOwn} text={whyText} setText={setWhyText}
-        place={{ name: refName, toggle: () => (ref ? setRef(undefined) : startPoint('ref')) }} share={share} setShare={setShare} user={!!user} onSave={save} />
+        place={{ name: refName, toggle: () => (ref ? setRef(undefined) : startPoint('ref')) }} share={share} setShare={setShare} user={!!user} onSave={() => save()} />
     </Box>
   );
 }

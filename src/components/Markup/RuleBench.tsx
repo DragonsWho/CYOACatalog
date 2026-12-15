@@ -10,7 +10,7 @@ import EditOutlined from '@mui/icons-material/EditOutlined';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import TouchAppOutlined from '@mui/icons-material/TouchAppOutlined';
 import { PANEL_BD, ROW_BG } from '../Notebook/v2/look';
-import { About, CostMode, givesIn, MkGroup, MkRule, Price, RuleDef, ruleDef, ruleLine, ruleLinked, scaleSteps } from './model';
+import { About, CostMode, gameUnitList, givesIn, MkGroup, MkRule, Price, RuleDef, ruleDef, ruleLine, ruleLinked, scaleSteps } from './model';
 import { useMk } from './store';
 import { Btn, Chip, DIM, Fld, RuleIcon, Seg, Strip, WARN } from './ui';
 
@@ -18,13 +18,10 @@ const num = (s: string) => Number(s.replace(',', '.').replace(/[−–—]/g, '-
 export const dot = (col: string) => <Box sx={{ width: 9, height: 9, borderRadius: 99, bgcolor: col, flexShrink: 0 }} />;
 
 // the game's currencies, most used first
+// the game's currencies as the game writes them, the most used first (prices, upgrades, rules, the budget)
 export function useUnits(): string[] {
   const mk = useMk();
-  return useMemo(() => {
-    const cnt = new Map<string, number>();
-    for (const c of mk.cards) for (const [, u] of c.c) if (u) cnt.set(u.toLowerCase(), (cnt.get(u.toLowerCase()) ?? 0) + 1);
-    return [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map((x) => x[0]);
-  }, [mk.cards]);
+  return useMemo(() => gameUnitList(mk.cards, Object.values(mk.budget)), [mk.cards, mk.budget]);
 }
 
 export function useRuleNames() {

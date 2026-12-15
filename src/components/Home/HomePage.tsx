@@ -41,7 +41,7 @@ import SearchIcon from '@mui/icons-material/Search';
 
 import { DECK_REFRESH_MS, drawDeck, loadDeck, refreshDeck, saveDeck } from './randomPicks';
 import GameGrid from '../Search/GameGrid';
-import { formFilter, hasForm, hasTagName, impliedTagNames } from '../../utils/gameForms';
+import { formFilter, impliedTagNames } from '../../utils/gameForms';
 import {
   AuthContext,
   CATALOG_GAME_FIELDS,
@@ -66,10 +66,10 @@ const Favorites = lazy(() => import('../Library/Favorites'));
 const NotesFloat = lazy(() => import('../Library/NotesFloat'));
 import { pickFeedSeed } from '../../prepaint/feedSeed';
 import AnnouncementBanner from '../Announcements/AnnouncementBanner';
-import { RELEASE_SORT, readPeriod, readSeed, readYear, yearRange } from './feedParams';
+import { RELEASE_SORT, readFormat, readPeriod, readSeed, readSort, readYear, yearRange } from './feedParams';
 import { releaseLabelsFor } from '../ReleaseDate/releaseDate';
 
-import type { DirKey, FormatKey, PeriodKey, SeedKey, SortKey } from './feedParams';
+import type { DirKey, PeriodKey, SeedKey, SortKey } from './feedParams';
 import type { FilterMode } from '../../types';
 
 const ITEMS_PER_PAGE = 25;
@@ -204,13 +204,13 @@ export default function HomePage({
   const q = searchParams.get('q') || '';
   // A missing param is NOT "fresh" but a separate `feed` state — the one showing bumps. No button
   // is highlighted then.
-  const sort = (searchParams.get('sort') as SortKey) || 'feed';
+  const sort = readSort(searchParams);
   const dir: DirKey = searchParams.get('dir') === 'asc' ? 'asc' : 'desc';
   // Semantic search has its own param and field; it can no longer share `q` with the title filter —
   // both are visible at once.
   const sem = searchParams.get('sem') || '';
   const period = readPeriod(searchParams);
-  const format = (searchParams.get('format') as FormatKey) || 'all';
+  const format = readFormat(searchParams);
   const liked = searchParams.get('liked') === '1';
   // Favorites 2.0: ♥ / 🔖 / ☑ / All saved turn the page into the viewer's shelf (no feed requests then). Guests have a
   // shelf too (bookmarks, folders, notes in this browser) – but no likes, so ?liked=1 keeps asking them to sign in.
@@ -222,7 +222,7 @@ export default function HomePage({
   // "By release date": only games with a known date; the catalog period (added this month/year)
   // doesn't apply to an age order. The release-year filter works in every order and seed
   // (readPeriod returns 'all' while it is set).
-  const byRelease = RELEASE_SORT && sort === 'released';
+  const byRelease = seed === 'none' && RELEASE_SORT && sort === 'released';
   const year = RELEASE_SORT ? readYear(searchParams) : '';
 
   // Header tags/authors add to URL tags — one surface.
@@ -238,13 +238,13 @@ export default function HomePage({
   const showPins =
     seed === 'none' && sort === 'feed' && !q && !liked
     && activeTags.length === 0 && activeAuthors.length === 0
-    && format === 'all' && period === 'all';
+    && format === 'all' && period === 'all' && !year && dir === 'desc';
 
   // One-line summary of what narrows the feed, for the narrow "search button": the user must see
   // what is being searched, otherwise the placeholder lies ("Title, author or tag..." with an
   // active filter).
   const feedSummary = useMemo(
-    () => [sem || q, ...activeAuthors, ...activeTags].filter(Boolean).join(' · '),
+    () => [sem, q, ...activeAuthors, ...activeTags].filter(Boolean).join(' · '),
     [sem, q, activeAuthors, activeTags],
   );
 
@@ -338,8 +338,8 @@ export default function HomePage({
     return inlineRating?.extreme ?? null;
   }, [tagMap, inlineRating]);
   // The feed can start once the filter has what it needs: rating ids (inline or dictionary) and,
-  // only if tags are named in the URL/header, the dictionary for name → id.
-  const filterReady = tagsLoaded || (inlineRating !== null && activeTags.length === 0);
+  // for tag and format filters, the dictionary for name → id (including alternate forms).
+  const filterReady = tagsLoaded || (inlineRating !== null && activeTags.length === 0 && format === 'all');
   // Name → ALL ids with that name. Prod has same-name duplicate tags (custom tags, case variants);
   // a single id (last wins) picked the empty duplicate and "Power Fantasy" found nothing.
   const idsByName = useMemo(() => {
@@ -376,12 +376,12 @@ export default function HomePage({
   const [authorOptions, setAuthorOptions] = useState<string[]>([]);
   const authorSeqRef = useRef(0);
   useEffect(() => {
+    const my = ++authorSeqRef.current;
     const needle = sanitize(authorDraft.trim());
     if (needle.length < 2) {
       setAuthorOptions([]);
       return;
     }
-    const my = ++authorSeqRef.current;
     const id = setTimeout(() => {
       authorsCollectionPublic
         .getList(1, 8, {
@@ -406,7 +406,7 @@ export default function HomePage({
   // Initial state, not a layout-effect setState: that update ran synchronously — every card in one
   // ~300 ms main-thread block on a mid phone — while the first render is time-sliced (main.tsx).
   const [snapSeed] = useState(() => {
-    if (!showPins || dir !== 'desc' || sem) return null;
+    if (!showPins || sem) return null;
     const seedFeed = pickFeedSeed(
       filterMode,
       { tags: blockedTags.map((t) => t.id), games: blockedGameIds, authors: blockedAuthorIds },
@@ -518,42 +518,6 @@ export default function HomePage({
     ],
   );
 
-  // Client-side filter over a ready set — for seeds (semantic/random).
-  const applyClientFilters = useCallback(
-    (list: Game[]): Game[] => {
-      const cutoff = cutoffFor(period);
-      const cutoffMs = cutoff ? new Date(cutoff.replace(' ', 'T') + 'Z').getTime() : null;
-      const yr = yearRange(year);
-      const pos: string[] = [];
-      const neg: string[] = [];
-      activeTags.forEach((raw) => {
-        const isNeg = raw.startsWith('-');
-        const name = (isNeg ? raw.slice(1) : raw).trim().toLowerCase();
-        if (name) (isNeg ? neg : pos).push(name);
-      });
-      return list.filter((g) => {
-        const names = (g.expand?.tags ?? []).map((t) => t.name.toLowerCase());
-        if (pos.some((p) => !hasTagName(names, p))) return false;
-        if (neg.some((n) => hasTagName(names, n))) return false;
-        if (format !== 'all' && !hasForm(g as unknown as { img_or_link?: string }, format)) return false;
-        if (cutoffMs && g.created && new Date(g.created).getTime() < cutoffMs) return false;
-        if (yr) {
-          const rd = (g.release_date || '').slice(0, 10);
-          if (!rd || rd < yr[0] || rd >= yr[1]) return false;
-        }
-        if (activeAuthors.length) {
-          const authors = (g.expand?.authors ?? []).map((a) => a.name.toLowerCase());
-          if (!activeAuthors.some((a) => authors.includes(a.toLowerCase()))) return false;
-        }
-        // Title is a filter too and applies to semantic results: it has its own field, separate
-        // from "by meaning".
-        if (q.trim() && !(g.title || '').toLowerCase().includes(q.trim().toLowerCase())) return false;
-        return true;
-      });
-    },
-    [activeTags, activeAuthors, period, year, format, q],
-  );
-
   const fetchFeed = useCallback(
     async (pageNum: number, reset: boolean) => {
       if (!filterReady) return;
@@ -586,15 +550,21 @@ export default function HomePage({
             skipTotal: true,
           }),
           reset && showPins ? (async () => {
-            const cutoff = new Date(Date.now() - PINNED_ORIGINAL_DAYS * ONE_DAY_IN_MS)
-              .toISOString().replace('T', ' ').substring(0, 19);
+            // Share one cache key per five minutes. Trim the older edge locally before
+            // loading seen state. With newest-first ordering it cannot displace a valid pin.
+            const since = Date.now() - PINNED_ORIGINAL_DAYS * ONE_DAY_IN_MS;
+            const bucket = 5 * 60_000;
+            const cutoff = new Date(since - since % bucket).toISOString().slice(0, 19).replace('T', ' ');
             const result = await gamesCollectionPublic.getList(1, 10, {
               sort: '-created', expand: 'authors,tags', fields,
               filter: ['original_release = true', `created >= "${cutoff}"`,
                 ...buildFilter({ withUserFilters: false })].join(' && '),
               skipTotal: true,
             });
-            const raw = result.items as unknown as Record<string, unknown>[];
+            if (gen !== generationRef.current) return null;
+            const raw = result.items.filter((g) =>
+              Date.parse(String(g.created).replace(' ', 'T')) >= since,
+            ) as unknown as Record<string, unknown>[];
             if (seedB64) await fillPlaceholders(raw, seedB64);
             const items = processGameData(raw);
             const seen = await loadPinnedSeen(items.map((game) => game.id));
@@ -631,7 +601,8 @@ export default function HomePage({
 
   const fetchSemantic = useCallback(async () => {
     const query = sem.trim();
-    if (query.length < 2) {
+    if (query.length < 2 || (liked && !userId)) {
+      setError(null);
       setGames([]);
       setGamesShowPins(false);
       setScores(new Map());
@@ -656,7 +627,9 @@ export default function HomePage({
       }
       const scoreMap = new Map(results.map((x) => [x.id, x.score]));
       const pb = await gamesCollectionPublic.getFullList<Game>({
-        filter: results.map((x) => `id="${x.id}"`).join(' || '),
+        // Apply the same rating, block, likes and catalog filters before fetching cards.
+        filter: [`(${results.map((x) => `id="${esc(x.id)}"`).join(' || ')})`,
+          ...buildFilter({ withUserFilters: true })].join(' && '),
         expand: 'authors,tags',
         fields: CATALOG_GAME_FIELDS,
       });
@@ -664,11 +637,9 @@ export default function HomePage({
       // Semantic search defines the order; PB doesn't preserve it.
       const byId = new Map(pb.map((g) => [g.id, g]));
       const ordered = results.map((x) => byId.get(x.id)).filter((g): g is Game => !!g);
-      // ...only now apply filters. This is why semantic moved into the shared feed: "by meaning,
-      // but SFW only and no Horror" is impossible on /semantic-search.
       setScores(scoreMap);
       setGamesShowPins(false);
-      setGames(applyClientFilters(processGameData(ordered as unknown as Record<string, unknown>[])));
+      setGames(processGameData(ordered as unknown as Record<string, unknown>[]));
     } catch (e) {
       if (gen !== generationRef.current) return;
       console.error(e);
@@ -676,7 +647,7 @@ export default function HomePage({
     } finally {
       if (gen === generationRef.current) setLoading(false);
     }
-  }, [sem, applyClientFilters]);
+  }, [sem, liked, userId, buildFilter]);
 
   // Cache only IDs and progress. Card requests always use current filters.
   const randomPendingRef = useRef<{ key: string; generation: number; promise: Promise<string[]> } | null>(null);
@@ -803,14 +774,18 @@ export default function HomePage({
 
   const lastItemRef = useCallback(
     (node: HTMLElement | null) => {
-      if (loading || !hasMore || seed !== 'none') return;
       observerRef.current?.disconnect();
+      observerRef.current = null;
+      if (!node || loading || !hasMore || seed !== 'none') return;
       // Next page ~1.5 screens ahead: fetched only once the last card was on screen, the footer
       // showed up first and the new cards then pushed it away (a visible layout shift).
-      observerRef.current = new IntersectionObserver((entries) => {
-        if (entries[0].isIntersecting) setPage((p) => p + 1);
+      observerRef.current = new IntersectionObserver((entries, observer) => {
+        if (observer !== observerRef.current || !entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        observerRef.current = null;
+        setPage((p) => p + 1);
       }, { rootMargin: '0px 0px 1500px 0px' });
-      if (node) observerRef.current.observe(node);
+      observerRef.current.observe(node);
     },
     [loading, hasMore, seed],
   );
@@ -1146,26 +1121,30 @@ export default function HomePage({
       */}
       {!panelVisible && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 1.5 }}>
-          <ButtonBase
-            onClick={() => requestSearchOpen()}
-            aria-label="Search"
-            sx={{ ...(fieldSx as object), justifyContent: 'flex-start', textAlign: 'left' }}
-          >
-            <SearchIcon color="action" sx={fieldIconSx} />
-            <Typography
-              noWrap
-              sx={{
-                flex: 1,
-                py: '10px',
-                pr: 1,
-                fontSize: '0.95rem',
-                color: feedSummary ? 'text.primary' : 'text.secondary',
-                opacity: feedSummary ? 1 : 0.6,
-              }}
+          {/* The slot of the line: while the search is open the line lives in the header (Header/searchFlight.ts). */}
+          <Box data-search-line>
+            <ButtonBase
+              onClick={requestSearchOpen}
+              aria-haspopup="dialog"
+              aria-label="Search"
+              sx={{ ...(fieldSx as object), justifyContent: 'flex-start', textAlign: 'left' }}
             >
-              {feedSummary || 'Title, author or tag...'}
-            </Typography>
-          </ButtonBase>
+              <SearchIcon color="action" sx={fieldIconSx} />
+              <Typography
+                noWrap
+                sx={{
+                  flex: 1,
+                  py: '10px',
+                  pr: 1,
+                  fontSize: '0.95rem',
+                  color: feedSummary ? 'text.primary' : 'text.secondary',
+                  opacity: feedSummary ? 1 : 0.6,
+                }}
+              >
+                {feedSummary || 'Title, author or tag...'}
+              </Typography>
+            </ButtonBase>
+          </Box>
 
           <FeedModeControls variant="panel" randomLoading={loading} onReroll={() => setRandomRoll((n) => n + 1)}
             likedTip="Favorites" allTime={favMode} personalFilters={<FavoritesMarks compact guest={!userId} />} />
@@ -1210,9 +1189,7 @@ export default function HomePage({
           <Typography variant="body2" color="text.secondary">
             {liked && !userId
               ? 'Sign in to see what you liked.'
-              : seed === 'semantic' && q.trim().length < 2
-                ? 'Describe what you want and press Enter.'
-                : 'Nothing matches these conditions — drop one of the filters.'}
+              : 'Nothing matches these conditions — drop one of the filters.'}
           </Typography>
         </Box>
       )}

@@ -214,7 +214,6 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
     return () => window.clearTimeout(t);
   }, [pendingLoadCode, cheatReady]);
   // Tapping an author name adds it as a catalog filter in the header search (searchTagBus).
-  const authorTapToSearch = true;
 
   // Multilang (hybrid): resolve the active language and swap content. The original lives inline in
   // `game`; translations/versions in `variants`. Identity (comments/tags/likes/analytics) ALWAYS
@@ -613,7 +612,11 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
   // Layout effect: the cover is set before the first paint — the pre-paint mock (src/prepaint) already
   // shows it, and an empty or blurred frame in between would flash.
   useLayoutEffect(() => {
-    if (!coverRecord) return;
+    if (!coverRecord || (!coverRecord.image && !coverRecord.image_base64)) {
+      setImageSrc('');
+      setImageSrcSet(undefined);
+      return;
+    }
 
     // Resolve the cover from the active source record so /api/files/{collectionId}/{id}/{image}
     // points to the right collection.
@@ -651,10 +654,11 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
 
     if (imageURL && coverRecord.image_base64) {
       const img = new Image();
+      let orig: HTMLImageElement | undefined;
       img.onload = showFull;
       img.onerror = () => {
         // CF transform failed — fall back to the original.
-        const orig = new Image();
+        orig = new Image();
         orig.onload = () => { setImageSrc(imageURL); setImageSrcSet(undefined); };
         orig.onerror = () => console.error('Failed to load full image, keeping base64');
         orig.src = imageURL;
@@ -666,6 +670,11 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
         img.srcset = transformedSrcSet;
       }
       img.src = transformedURL;
+      // A late decode from a previous language or game must never replace the current cover.
+      return () => {
+        img.onload = img.onerror = null;
+        if (orig) orig.onload = orig.onerror = null;
+      };
     } else if (imageURL && !coverRecord.image_base64) {
       showFull();
     }
@@ -704,7 +713,8 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             display: 'flex',
             flexDirection: { xs: 'column', md: 'row' }, 
             justifyContent: 'center',
-            alignItems: { xs: 'center', md: 'flex-end' }, 
+            alignItems: { xs: 'center', md: 'flex-end' },
+            overflowWrap: 'anywhere',
             gap: { xs: 0.5, md: 1 }, 
             textAlign: { xs: 'center', md: 'left' }
           }}
@@ -721,14 +731,16 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             {displayTitle}
           </Typography>
           
-          {game.expand?.authors?.length && game.expand.authors?.length > 0 && (
+          {!!game.expand?.authors?.length && (
             <Typography 
               variant="subtitle1" 
               component="p"
               sx={{ 
                 color: '#ff5252',
                 fontWeight: 600,
-                mb: { xs: 0, md: '0.15em' } 
+                mb: { xs: 0, md: '0.15em' },
+                // md: one row with the title – a long title must wrap itself, not squeeze the author
+                flexShrink: { md: 0 }, maxWidth: { md: '50%' },
               }}
             >
               <span style={{ color: theme.palette.text.secondary, fontWeight: 400 }}>by </span>
@@ -738,13 +750,13 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
                     <span style={{ color: theme.palette.text.secondary, fontWeight: 400 }}>, </span>
                   )}
                   <Box
-                    component="span"
-                    onClick={authorTapToSearch ? () => requestSearchAuthor(author.name) : undefined}
+                    component="button"
+                    type="button"
+                    onClick={() => requestSearchAuthor(author.name)}
                     sx={{
-                      ...(authorTapToSearch && {
-                        cursor: 'pointer',
-                        '&:hover': { textDecoration: 'underline' },
-                      }),
+                      font: 'inherit', color: 'inherit', background: 'none', border: 0, p: 0,
+                      maxWidth: '100%', overflowWrap: 'anywhere', textAlign: 'inherit', verticalAlign: 'baseline',
+                      cursor: 'pointer', '&:hover': { textDecoration: 'underline' },
                     }}
                   >
                     {author.name}
@@ -793,6 +805,12 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
                   srcSet={imageSrcSet}
                   sizes={imageSrcSet ? DETAIL_IMG_SIZES : undefined}
                   alt={displayTitle}
+                  onError={() => {
+                    // Covers without a blur placeholder skip the off-DOM probe.
+                    if (!imageSrcSet || !coverRecord?.image) return;
+                    setImageSrcSet(undefined);
+                    setImageSrc(`/api/files/${coverRecord.collectionId || '5kxdvx071c10s2t'}/${coverRecord.id}/${coverRecord.image}`);
+                  }}
                   sx={{
                     display: 'block',
                     width: '100%',
@@ -818,6 +836,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
                   color: 'text.secondary',
                   opacity: 0.75,
                   fontStyle: 'italic',
+                  overflowWrap: 'anywhere',
                   lineHeight: 1.4,
                 }}
               >
@@ -825,7 +844,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
               </Typography>
             )}
             <ReleaseLine game={game} />
-            {game.expand?.tags?.length && game.expand.tags?.length > 0 && (
+            {!!game.expand?.tags?.length && (
               <Box>
                 <TagDisplay
                   tags={game.expand.tags}
@@ -877,6 +896,8 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             sx={{ 
               px: { xs: 0, md: 2 }, 
               color: theme.palette.text.primary,
+              overflowWrap: 'anywhere',
+              '& img': { maxWidth: '100%', height: 'auto' },
               '& p': { mb: 1.5, lineHeight: 1.6 },
               fontSize: { xs: '0.95rem', md: '1rem' }
             }}
@@ -915,7 +936,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
       {/* Mounted at once: its skeleton reserves the exact height; it fetches only when near. */}
       <Box ref={similarRef}>
       <Suspense fallback={null}>
-        <SimilarGamesStrip game={game} filterMode={filterMode} />
+        <SimilarGamesStrip key={game.id} game={game} filterMode={filterMode} />
       </Suspense>
       </Box>
 
@@ -926,7 +947,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
       <LazyMount margin="800px" eager={commentsNow || /^#comment/.test(window.location.hash) || searchParams.get('call') === 'mod'}>
         <Suspense fallback={null}>
           <Box>
-            <Comments game={game} />
+            <Comments key={game.id} game={game} />
           </Box>
         </Suspense>
       </LazyMount>

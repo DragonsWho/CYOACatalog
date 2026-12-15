@@ -8,6 +8,81 @@ import {
   TEST_BASE_URL,
 } from '../constants';
 
+test.describe('Narrow catalog', () => {
+  test.use({ viewport: { width: 360, height: 800 }, hasTouch: true });
+
+  test('the first mobile card stays in place when React takes over', async ({ page }) => {
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    await page.route('**/assets/*.js', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    const first = page.locator('.pp-c').first();
+    let top: number;
+    try {
+      await page.goto('/', { waitUntil: 'commit' });
+      await expect(first).toBeVisible();
+      top = await first.evaluate((el) => el.getBoundingClientRect().top);
+    } finally {
+      resume();
+    }
+    const card = page.locator('.MuiCard-root').first();
+    await expect(card).toBeVisible();
+    const after = await card.evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(after - top)).toBeLessThan(2);
+  });
+
+  test('the mock shows the same mode buttons as the live page', async ({ page }) => {
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    await page.route('**/assets/*.js', async (route) => { await gate; await route.continue(); });
+    // Same glyphs in the same order; only the "Any" arrow is drawn by MUI itself on the live page.
+    const glyphs = (scope: string) => page.locator(scope).evaluateAll((els) => els
+      .filter((e) => e.getClientRects().length)
+      .map((e) => Array.from(e.querySelectorAll('path'), (p) => p.getAttribute('d')).join()));
+    let mock: string[];
+    try {
+      await page.goto('/', { waitUntil: 'commit' });
+      await expect(page.locator('.pp-mc').first()).toBeVisible();
+      mock = await glyphs('.pp-pn .pp-b svg');
+    } finally {
+      resume();
+    }
+    await expect(page.getByRole('group', { name: 'My games' })).toBeVisible();
+    expect(await glyphs('main .MuiToggleButton-root svg')).toEqual(mock);
+  });
+
+  test('notes open as a sheet the text field fills, and Back closes it', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Folders & notes' }).tap();
+    const notes = page.getByRole('textbox', { name: 'My notes' });
+    await expect(notes).toBeVisible();
+    await expect.poll(async () => {
+      const box = await notes.boundingBox();
+      return box ? 800 - box.y - box.height : 999;
+    }).toBeLessThan(20);
+    await page.goBack();
+    await expect(notes).toBeHidden();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('one tap on the home search line focuses the input and Back closes it', async ({ page }) => {
+    await page.goto('/?q=dragon');
+    await page.getByRole('main').getByRole('button', { name: 'Search', exact: true }).tap();
+    const input = page.getByRole('searchbox', { name: 'Search' });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('dragon');
+    // The line itself moved into the header: nothing is left in its place until the search closes.
+    const slot = page.locator('[data-search-line]');
+    await expect(slot).toBeHidden();
+    await page.goBack();
+    await expect(input).toBeHidden();
+    await expect(slot.getByRole('button')).toBeVisible();
+    await expect(page).toHaveURL(/\?q=dragon$/);
+  });
+});
+
 test.describe('Game catalog', () => {
   test('home page loads and shows at least one game card', async ({ page }) => {
     await page.goto('/');

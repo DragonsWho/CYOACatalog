@@ -23,6 +23,7 @@ var gameDetailFields = []string{
 	"id", "collectionId", "slug", "title", "description", "image", "image_base64", "aliases",
 	"img_or_link", "iframe_url", "cyoa_pages", "cyoa_pages_preview", "language", "upvotes_count", "comments_count",
 	"uploader", "created", "bumped_at", "game_updated_at", "original_link", "release_date", "original_release",
+	"release_date_precision", "release_date_source", "release_date_ref", "latest_version_date",
 	"cyoa_pages_meta",                // page sizes + chapters (beta exact pages); null until the field exists
 	"version_label", "version_notes", // version switcher (CyoaPage/versions.ts); omitted until the fields exist
 }
@@ -68,14 +69,11 @@ func detailImgURL(path, width string) string {
 }
 
 // buildGameInline returns the <script>window.__GAME__=…</script> block and the cover preload link
-// for an already-resolved, visible game. withPreload=false when a query (?lang=) may switch the
+// for a visible game with tags/authors already expanded by buildSocialMeta. withPreload=false when a query (?lang=) may switch the
 // cover to a variant's.
 func buildGameInline(app core.App, rec *core.Record, withPreload bool) string {
 	game := pickFields(rec, gameDetailFields)
 
-	if errs := app.ExpandRecord(rec, []string{"authors", "tags"}, nil); len(errs) > 0 {
-		log.Printf("Warn: game inline expand: %v", errs)
-	}
 	expand := map[string]any{}
 	if authors := rec.ExpandedAll("authors"); len(authors) > 0 {
 		arr := make([]map[string]any, 0, len(authors))
@@ -86,14 +84,7 @@ func buildGameInline(app core.App, rec *core.Record, withPreload bool) string {
 	}
 	if tags := rec.ExpandedAll("tags"); len(tags) > 0 {
 		// expand.tags[].expand.tag_categories_via_tags (back-relation), as the frontend requests it.
-		catsOf := map[string][]map[string]any{}
-		if cats, err := app.FindAllRecords("tag_categories"); err == nil {
-			for _, c := range cats {
-				for _, tid := range c.GetStringSlice("tags") {
-					catsOf[tid] = append(catsOf[tid], map[string]any{"id": c.Id, "name": c.GetString("name")})
-				}
-			}
-		}
+		catsOf := tagDict.categoriesByTag()
 		arr := make([]map[string]any, 0, len(tags))
 		for _, t := range tags {
 			// The API sends `expand: {}` for a tag in no category.
@@ -121,9 +112,11 @@ func buildGameInline(app core.App, rec *core.Record, withPreload bool) string {
 		if err != nil {
 			continue
 		}
+		// One batch per direction; never expose the title or slug of a hidden game.
+		app.ExpandRecords(rels, []string{dir.expandField}, nil)
 		for _, r := range rels {
 			item := pickFields(r, gameRelFields)
-			if other, err := app.FindRecordById("games", r.GetString(dir.expandField)); err == nil && !other.GetBool("hidden") {
+			if other := r.ExpandedOne(dir.expandField); other != nil && !other.GetBool("hidden") {
 				item["expand"] = map[string]any{dir.expandField: map[string]any{
 					"id": other.Id, "slug": other.GetString("slug"), "title": other.GetString("title"),
 				}}

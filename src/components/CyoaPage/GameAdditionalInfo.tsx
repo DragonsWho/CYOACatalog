@@ -156,9 +156,10 @@ export default function GameAdditionalInfo({
       .getList(1, 1, {
         filter: `id = "${gameId}" && upvotes ~ "${userID}"`,
         fields: 'id',
+        skipTotal: true,
       })
       .then((res) => {
-        if (!cancelled) setIsUpvoted(res.totalItems > 0);
+        if (!cancelled) setIsUpvoted(res.items.length > 0);
       })
       .catch(() => {
         if (!cancelled) setIsUpvoted(false);

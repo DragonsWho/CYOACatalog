@@ -7,19 +7,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { Link as RouterLink } from 'react-router-dom';
 import { Announcement, announcementsCollectionPublic } from '../../pocketbase/pocketbase';
 import { linkify } from './linkify';
-
-const DISMISSED_KEY = 'dismissed_announcement_id';
-
-// Go inlines the newest announcement into the catalog HTML (main.go buildCatalogScriptTag) so the
-// banner is there on first paint instead of pushing the grid down when a request returns.
-function inlineAnnouncement(): Announcement | null {
-  const a = (window as unknown as { __ANNOUNCEMENT__?: Announcement | null }).__ANNOUNCEMENT__;
-  try {
-    return a && localStorage.getItem(DISMISSED_KEY) !== a.id ? a : null;
-  } catch {
-    return a ?? null;
-  }
-}
+import { DISMISSED_KEY, inlineAnnouncement, longAnnouncement, visibleAnnouncement } from './inlineAnnouncement';
 
 export default function AnnouncementBanner() {
   const [announcement, setAnnouncement] = useState<Announcement | null>(inlineAnnouncement);
@@ -31,10 +19,11 @@ export default function AnnouncementBanner() {
         const res = await announcementsCollectionPublic.getList(1, 1, {
           sort: '-created',
           fields: 'id,title,body',
+          skipTotal: true,
         });
         const latest = res.items[0] ?? null;
         if (!mounted) return;
-        setAnnouncement(latest && localStorage.getItem(DISMISSED_KEY) !== latest.id ? latest : null);
+        setAnnouncement(visibleAnnouncement(latest));
       } catch {
         /* offline: keep the inlined one */
       }
@@ -47,10 +36,10 @@ export default function AnnouncementBanner() {
   if (!announcement) return null;
 
   // a long post reads as a column of left-aligned lines; a one-liner stays centred
-  const long = !!announcement.body && (announcement.body.length > 160 || announcement.body.includes('\n'));
+  const long = longAnnouncement(announcement.body);
 
   const handleDismiss = () => {
-    localStorage.setItem(DISMISSED_KEY, announcement.id);
+    try { localStorage.setItem(DISMISSED_KEY, announcement.id); } catch { /* private browsing */ }
     setAnnouncement(null);
   };
 
@@ -58,6 +47,7 @@ export default function AnnouncementBanner() {
     <Box
       sx={{
         position: 'relative',
+        overflowWrap: 'anywhere',
         // same width as the search panel (~3 cards), so the strip doesn't span the whole grid
         maxWidth: 1080,
         mx: 'auto',

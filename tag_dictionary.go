@@ -44,7 +44,23 @@ type tagDictPayload struct {
 	Extreme string   `json:"extreme"`
 }
 
+type categoryRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type categoryIndex map[string][]categoryRef
+
+// Published with the dictionary and never mutated after publication. A game
+// page can look up its tags without scanning and parsing every category.
+func (d *tagDictionary) categoriesByTag() categoryIndex {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.byTag
+}
+
 type tagDictionary struct {
+	byTag   categoryIndex
 	mu      sync.RWMutex
 	body    []byte
 	version string
@@ -61,17 +77,18 @@ func (d *tagDictionary) get() ([]byte, string, string) {
 
 // On error keep the previous value (the frontend falls back to fetching without a version).
 func (d *tagDictionary) refresh(app core.App) {
-	body, version, script, err := buildTagDictionary(app)
+	byTag := make(categoryIndex)
+	body, version, script, err := buildTagDictionary(app, byTag)
 	if err != nil {
 		log.Printf("Warn: tag dictionary refresh failed: %v", err)
 		return
 	}
 	d.mu.Lock()
-	d.body, d.version, d.script = body, version, script
+	d.body, d.version, d.script, d.byTag = body, version, script, byTag
 	d.mu.Unlock()
 }
 
-func buildTagDictionary(app core.App) ([]byte, string, string, error) {
+func buildTagDictionary(app core.App, byTag categoryIndex) ([]byte, string, string, error) {
 	p := tagDictPayload{Tags: []tagDictTag{}, Categories: []tagDictCategory{}, Used: []string{}}
 
 	tagRecs, err := app.FindRecordsByFilter("tags", "id != ''", "name", 0, 0)
@@ -98,7 +115,11 @@ func buildTagDictionary(app core.App) ([]byte, string, string, error) {
 		if ids == nil {
 			ids = []string{}
 		}
-		p.Categories = append(p.Categories, tagDictCategory{ID: c.Id, Name: c.GetString("name"), Tags: ids})
+		category := categoryRef{ID: c.Id, Name: c.GetString("name")}
+		for _, id := range ids {
+			byTag[id] = append(byTag[id], category)
+		}
+		p.Categories = append(p.Categories, tagDictCategory{ID: c.Id, Name: category.Name, Tags: ids})
 	}
 
 	// Direct DB read bypasses the listRule: exclude soft-hidden games like the public list does.

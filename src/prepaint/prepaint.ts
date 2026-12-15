@@ -16,10 +16,12 @@ import {
   CARD_ASPECT_RATIO, CARD_PAD, CARD_TITLE_FONT, CARD_TEXT_FONT, CARD_META_FONT, CARD_META_ICON,
   CARD_CHIP_FONT, CARD_CHIP_HEIGHT, TAG_SECTION_HEIGHT, TITLE_MARGIN_BOTTOM, DESC_BOX_TOP,
   DESC_BOX_BOTTOM, TAG_BOX_BOTTOM, META_BOX_BOTTOM, OVERLAY_OPACITY, sortCardTags, isFreshOriginal,
-  isFreshBump,
+  isFreshBump, isFreshUpdate,
 } from '../components/cardGeometry';
 import { getTagColor, GOLD_ACCENT } from '../utils/tagColors';
 import { pickFeedSeed, type FeedMode, type SeedGame } from './feedSeed';
+import { RELEASE_SORT, PERIOD_SHORT } from '../components/Home/feedParams';
+import { inlineAnnouncement, longAnnouncement } from '../components/Announcements/inlineAnnouncement';
 import { ICONS } from './icons';
 import { TRANSLATE_VIEWBOX, TRANSLATE_TEXT_PATH, TRANSLATE_ARROW_PATH } from '../components/Header/translateIconPaths';
 import { webpAspect } from '../utils/webpSize';
@@ -59,6 +61,7 @@ const CSS = [
   `.pp-bar{position:sticky;top:0;z-index:2;height:48px;background:#212121;box-shadow:0 2px 4px -1px rgba(0,0,0,.2),0 4px 5px 0 rgba(0,0,0,.14),0 1px 10px 0 rgba(0,0,0,.12)}`,
   `.pp-tb{max-width:${LG}px;margin:0 auto;height:48px;display:flex;align-items:center;gap:2px;padding:0 8px 0 14px}`,
   `.pp-logo{color:${RED};font-weight:800;letter-spacing:.5px;font-size:clamp(0.95rem,4.2vw,1.35rem);line-height:1.5;white-space:nowrap;overflow:hidden;flex:0 1 auto;min-width:0}`,
+  `@media(max-width:359px){.pp-tb{padding:0 4px;gap:0}}`,
   `.pp-grow{flex-grow:1}`,
   `.pp-ib{flex-shrink:0;padding:8px;display:flex;color:${TEXT}}`,
   `.pp-ib svg{width:1.4rem;height:1.4rem}`,
@@ -67,9 +70,9 @@ const CSS = [
   // UserMenu: Button (p 5 / 4 below 400 / 5px 8px from sm) whose startIcon avatar has MUI's -4px
   // margin-left; the username shows from sm.
   `.pp-ub{display:flex;align-items:center;flex-shrink:0;padding:5px;color:${TEXT}}`,
-  `.pp-av{width:28px;height:28px;margin-left:-4px;border-radius:50%;background:#757575 center/cover;color:#101010;font-size:.8rem;font-weight:500;display:flex;align-items:center;justify-content:center}`,
+  `.pp-av{width:28px;height:28px;margin-left:-4px;border-radius:50%;background:#757575 center/cover;color:#101010;font-size:20px;font-weight:400;display:flex;align-items:center;justify-content:center}`,
   `.pp-un{display:none;margin-left:8px;font-size:.875rem;font-weight:500;letter-spacing:.02857em;line-height:1.5;white-space:nowrap}`,
-  `@media(max-width:399px){.pp-ub{padding:4px}.pp-av{width:24px;height:24px;font-size:.7rem}}`,
+  `@media(max-width:399px){.pp-ub{padding:4px}.pp-av{width:24px;height:24px}}`,
   `@media(min-width:${SM}px){.pp-ub{padding:5px 8px}.pp-un{display:inline}}`,
   // Filter switch (FilterSwitch.tsx): phone = 76×26 track with a pill thumb carrying the mode name;
   // <400px = 70×22; ≥600px = "SFW" 70×28 round thumb "NSFW".
@@ -77,16 +80,18 @@ const CSS = [
   `.pp-sw-l{display:none}`,
   `.pp-trk{position:relative;width:76px;height:26px;border-radius:13px;border:1px solid #616161}`,
   `.pp-th{position:absolute;top:2px;height:20px;width:34px;border-radius:10px;font-size:.55rem;font-weight:700;display:flex;align-items:center;justify-content:center;text-transform:uppercase}`,
-  `@media(max-width:399px){.pp-ib svg.pp-tr{width:auto;height:1.45rem}.pp-trk{width:70px;height:22px;border-radius:11px}.pp-th{height:16px;width:30px;border-radius:8px;font-size:.5rem}.pp-ib{padding:6px}.pp-ib svg{width:1.25rem;height:1.25rem}}`,
+  `@media(max-width:399px){.pp-ib svg.pp-tr{width:auto;height:1.45rem}.pp-trk{width:70px;height:22px;border-radius:11px}.pp-trk{--th:2px}.pp-th{top:1px;height:18px;width:30px;border-radius:8px;font-size:.5rem}.pp-ib{padding:6px}.pp-ib svg{width:1.25rem;height:1.25rem}}`,
   `@media(min-width:${SM}px){.pp-sw-l{display:inline}.pp-trk{width:70px;height:28px;border-radius:14px}.pp-th{top:3px;width:20px;height:20px;border-radius:50%;font-size:0;color:transparent}}`,
   // Main = App <Container main> (mt 32, gutters 16/24) › HomePage <Container> (max 2200, px 8/16/24).
   `.pp-main{margin:32px 0;padding:0 16px;flex:1}@media(min-width:${SM}px){.pp-main{padding:0 24px}}`,
   `.pp-home{max-width:2200px;margin:0 auto;padding:0 8px 16px}@media(min-width:${SM}px){.pp-home{padding:0 16px 16px}}@media(min-width:${MD}px){.pp-home{padding:0 24px 16px}}`,
+  `.pp-notice{position:relative;max-width:1080px;margin:0 auto 16px;padding:8px 10px;border:1px solid ${RED};border-radius:10px;background:rgba(252,52,71,.078);text-align:center;font-size:.875rem;line-height:1.43;letter-spacing:.01071em;overflow-wrap:anywhere}`,
+  `.pp-notice b{display:block;padding:0 32px;line-height:1.57;letter-spacing:.00714em}.pp-notice svg{position:absolute;right:9px;top:9px;width:20px;height:20px}.pp-notice p{white-space:pre-line;margin:4px 0 0}.pp-notice span{color:${RED}}@media(min-width:${SM}px){.pp-notice{padding-inline:20px}}`,
   // Search fields (HomePage fieldSx / textFieldSx).
   `.pp-f{display:flex;align-items:center;width:100%;padding:2px 4px;border:1px solid transparent;border-radius:12px;background:rgba(255,255,255,.05);min-height:50px}`,
   `.pp-f svg{width:1.2rem;height:1.2rem;margin:0 8px;color:#fff;flex-shrink:0}`,
   `.pp-f span{padding-left:8px;font-size:.95rem;color:${TEXT};opacity:.6;white-space:nowrap;overflow:hidden}`,
-  `.pp-f.pp-fb{min-height:49px}.pp-f.pp-fb span{padding-left:0;color:${TEXT2}}`,
+  `.pp-f.pp-fb{min-height:0}.pp-f.pp-fb span{padding:10px 8px 10px 0;line-height:1.5;letter-spacing:.00938em}.pp-f.pp-fb span{padding-left:0;color:${TEXT2}}`,
   // Narrow panel (< md): one search button + mode rows. Wide panel (≥ md): 3 fields + meaning field.
   `.pp-pn{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}`,
   `.pp-pw{display:none;flex-direction:column;gap:10px;margin-bottom:12px;align-items:center}`,
@@ -97,11 +102,12 @@ const CSS = [
   `.pp-g{display:flex}`,
   `.pp-b{display:flex;align-items:center;justify-content:center;padding:4px 8.8px;border-radius:10px;background:rgba(252,52,71,.05);color:${TEXT2};font-size:13px;font-weight:500;line-height:23px;min-height:28px}`,
   `.pp-b svg{width:20px;height:20px}`,
-  // ToggleButtonGroup: siblings overlap by 1px; text buttons carry a 1px border (31px tall).
-  `.pp-b+.pp-b{margin-left:-1px}.pp-b.t{border:1px solid transparent;padding:3px 8.8px}`,
+  // Match MUI small ToggleButton and Select so the same groups wrap together.
+  `.pp-b+.pp-b{margin-left:-1px}.pp-my{gap:4px}.pp-my .pp-b{margin-left:0}.pp-b.t{font-size:.8125rem;line-height:1.75;letter-spacing:.02857em}`,
+  `.pp-year{position:relative;min-width:76px;padding:5px 32px 5px 14px;background:rgba(252,52,71,.05);color:${TEXT2};font-size:.875rem;line-height:1.4375;border-radius:10px}.pp-year svg{position:absolute;right:7px;top:50%;margin-top:-12px;width:24px;height:24px;color:white}`,
   `.pp-b.on{background:rgba(252,52,71,.15);color:${TEXT};font-weight:600}`,
   `.pp-dv{display:none;width:1px;height:24px;background:rgba(255,255,255,.12)}`,
-  `@media(min-width:${MD}px){.pp-mc{gap:8px}.pp-b{padding:4px 12px}.pp-b.t{padding:3px 12px}.pp-dv{display:block}}`,
+  `@media(min-width:${MD}px){.pp-mc{gap:8px}.pp-b{padding:4px 12px}.pp-dv{display:block}}`,
   // Grid (GameGrid: Grid2 spacing xs 1 / sm 2; 1/2/3/5 columns).
   `.pp-grid{display:grid;grid-template-columns:1fr;gap:8px}`,
   `@media(min-width:${SM}px){.pp-grid{grid-template-columns:repeat(2,1fr);gap:16px}}`,
@@ -135,6 +141,7 @@ const CSS = [
   `.pp-cn b:first-of-type{margin-right:8px}`,
   `.pp-bd{top:10px;right:10px;z-index:20;height:24px;padding:0 8px;border-radius:4px;display:flex;align-items:center;font-size:.8125rem;font-weight:700}`,
   `.pp-fresh{background:rgba(113,206,109,.95);color:#0b3d12;box-shadow:0 2px 4px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.25)}`,
+  `.pp-bump.updated{background:rgba(25,103,178,.9)}`,
   `.pp-bump{background:rgba(0,0,0,.4);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8)}`,
   `.pp-sk{background:#161616;box-shadow:none}`,
   // Game page (GameDetails.tsx): Container lg (px 8/16) › Paper elevation 3 (p 16, radius 8) › title
@@ -142,9 +149,9 @@ const CSS = [
   // box (xs: full width at the placeholder's aspect, max 80vh; md: half width, 500px tall).
   `.pp-gm{max-width:${LG}px;margin:0 auto;padding:0 8px}@media(min-width:${SM}px){.pp-gm{padding:0 16px}}`,
   `.pp-gp{padding:16px;border-radius:8px;background:#0b0b0b linear-gradient(rgba(255,255,255,.082),rgba(255,255,255,.082));box-shadow:0 3px 3px -2px rgba(0,0,0,.2),0 3px 4px 0 rgba(0,0,0,.14),0 1px 8px 0 rgba(0,0,0,.12)}`,
-  rcss('.pp-gh', { display: 'flex', 'flex-direction': { xs: 'column', md: 'row' }, 'justify-content': 'center', 'align-items': { xs: 'center', md: 'flex-end' }, gap: { xs: '4px', md: '8px' }, 'text-align': { xs: 'center', md: 'left' }, 'margin-bottom': '16px' }),
+  rcss('.pp-gh', { 'overflow-wrap': 'anywhere', display: 'flex', 'flex-direction': { xs: 'column', md: 'row' }, 'justify-content': 'center', 'align-items': { xs: 'center', md: 'flex-end' }, gap: { xs: '4px', md: '8px' }, 'text-align': { xs: 'center', md: 'left' }, 'margin-bottom': '16px' }),
   rcss('.pp-h1', { margin: '0', 'font-weight': '400', 'line-height': '1.2', 'letter-spacing': '0.00735em', color: TEXT, 'font-size': { xs: '1.75rem', md: '2.125rem' } }),
-  rcss('.pp-by', { margin: { xs: '0', md: '0 0 .15em' }, color: '#ff5252', 'font-weight': '600', 'font-size': '1rem', 'line-height': '1.75' }),
+  rcss('.pp-by', { margin: { xs: '0', md: '0 0 .15em' }, 'flex-shrink': { xs: '1', md: '0' }, 'max-width': { xs: 'none', md: '50%' }, color: '#ff5252', 'font-weight': '600', 'font-size': '1rem', 'line-height': '1.75' }),
   `.pp-by i{font-style:normal;font-weight:400;color:${TEXT2}}`,
   rcss('.pp-gc', { width: { xs: '100%', md: 'calc(50% - 12px)' }, height: { xs: 'auto', md: '500px' }, 'max-height': { xs: '80vh', md: 'none' }, 'border-radius': '8px', overflow: 'hidden', position: 'relative', display: 'flex', 'justify-content': 'center', 'align-items': 'center' }),
   `.pp-gc img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.pp-gc img.b{filter:blur(4px)}`,
@@ -209,7 +216,7 @@ function header(mode: FeedMode, user: AuthRecord | null): string {
     nsfw: { bg: '#d32f2f', fg: '#fff', pos: 'r' },
   }[mode];
   // Thumb travel inside the track's padding box (FilterSwitch getThumbStyle); per-variant offsets.
-  const place = thumb.pos === 'l' ? 'left:3px' : thumb.pos === 'r' ? 'right:3px' : 'left:50%;transform:translateX(-50%)';
+  const place = thumb.pos === 'l' ? 'left:var(--th,3px)' : thumb.pos === 'r' ? 'right:var(--th,3px)' : 'left:50%;transform:translateX(-50%)';
   // ShoutboxButton renders only with the cached feature flag '1'.
   let chatOn = false;
   try { chatOn = localStorage.getItem('shoutbox_enabled') === '1'; } catch { /* off */ }
@@ -236,11 +243,22 @@ function modeControls(signedIn: boolean): string {
   const tb = (t: string, on = false) => `<div class="pp-b t${on ? ' on' : ''}">${t}</div>`;
   // Default feed: no order button lit, period "All", release year "Any", format "All formats".
   return `<div class="pp-mc">`
-    + `<div class="pp-g">${ib('newest')}${ib('top')}${ib('comment')}${ib('shuffle')}</div><div class="pp-dv"></div>`
-    + `<div class="pp-g">${tb('Month')}${tb('Year')}${tb('All', true)}</div>${tb('Any')}<div class="pp-dv"></div>`
+    + `<div class="pp-g">${ib('newest')}${RELEASE_SORT ? ib('released') : ''}${ib('top')}${ib('comment')}${ib('shuffle')}</div><div class="pp-dv"></div>`
+    + `<div class="pp-g">${tb(PERIOD_SHORT.month)}${tb(PERIOD_SHORT.year)}${tb(PERIOD_SHORT.all, true)}</div>`
+    + (RELEASE_SORT ? `<div class="pp-year">Any${icon('drop')}</div>` : '')
+    + `<div class="pp-dv"></div>`
     + `<div class="pp-g">${ib('apps', true)}${ib('image')}${ib('touch')}</div>`
-    // "Only what I liked" (signed-in only), standalone after the format group.
-    + (signedIn ? ib('favorite') : '') + `</div>`;
+    // "My games" (Library/lab/MarkControls): all saved, liked (signed-in only), want to play, has a build.
+    + `<div class="pp-dv"></div><div class="pp-g pp-my">${ib('saved')}${signedIn ? ib('favorite') : ''}${ib('want')}${ib('built')}</div></div>`;
+}
+
+function notice(): string {
+  const a = inlineAnnouncement();
+  if (!a) return '';
+  const long = longAnnouncement(a.body);
+  return `<div class="pp-notice">${icon('close')}<b>${esc(a.title)}</b>`
+    + `<p${long ? ' style="text-align:left;margin-bottom:8px"' : ''}>${esc(a.body)}</p>`
+    + '<span>See all updates</span></div>';
 }
 
 function panel(signedIn: boolean): string {
@@ -260,9 +278,10 @@ function card(g: SeedGame, pinned: boolean): string {
     const isGold = gold.includes(t.id);
     return `<span class="pp-ch${isGold ? ' gold' : ''}" style="background:${getTagColor(cat.get(t.id), t.name)}">${esc(t.name)}</span>`;
   }).join('');
-  const meta = g as { original_release?: boolean; created?: string; bumped_at?: string };
+  const meta = g as { original_release?: boolean; created?: string; bumped_at?: string; game_updated_at?: string };
   const badge = isFreshOriginal(meta) || pinned
     ? '<div class="pp-bd pp-fresh">Fresh</div>'
+    : isFreshUpdate(meta) ? '<div class="pp-bd pp-bump updated">Updated</div>'
     : isFreshBump(meta) ? '<div class="pp-bd pp-bump">Bump!</div>' : '';
   return `<div class="pp-c">`
     + (src ? `<img class="pp-cv" src="${src}" alt="">` : '')
@@ -338,7 +357,7 @@ function run(): void {
       // No snapshot (dev, old cache): skeletons hold the grid's height so nothing jumps.
       : '<div class="pp-c pp-sk"></div>'.repeat(10);
     const grid = `<div class="pp-grid">${cards}</div>`;
-    const home = `<div class="pp-home">${panel(!!user)}${grid}</div>`;
+    const home = `<div class="pp-home">${notice()}${panel(!!user)}${grid}</div>`;
     body = `<main class="pp-main">${home}</main>`;
     // React replaces #root before the lazy HomePage chunk arrives; App's route Suspense fallback
     // re-shows this markup instead of a spinner (components/PrepaintFallback.tsx).
@@ -354,6 +373,12 @@ function run(): void {
   }
   root.dataset.prepaint = '1';
   root.innerHTML = `<style>${CSS}</style><div class="pp" aria-hidden="true">${header(mode, user)}${body}</div>`;
+  // Match Header's measured fallback even with a cached chat button or a wide username.
+  const logo = root.querySelector<HTMLElement>('.pp-logo');
+  if (logo && logo.scrollWidth > logo.clientWidth) {
+    logo.style.flex = '0 0 38px';
+    logo.innerHTML = '<img src="/favicon.svg" alt="" width="38" height="38">';
+  }
 }
 
 try {

@@ -1,11 +1,11 @@
-// Lazy: Folders & notes over the plain catalog (heart off) – the floating window on a PC, a drawer on a phone, and a
+// Lazy: Folders & notes over the plain catalog (heart off) – the floating window on a PC, a bottom sheet on a phone, and a
 // round button to bring it back. A folder picked here opens Favorites with that folder.
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { IconButton, Tooltip, useMediaQuery } from '@mui/material';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import type { Game } from '../../pocketbase/pocketbase';
-import { DrawerPanels, NotesWindow } from './lab/Panels';
+import { NotesSheet, NotesWindow } from './lab/Panels';
 import { useLibStore, useLibActions } from './lab/store';
 import { LibraryScope } from './scope';
 
@@ -26,14 +26,14 @@ function Float({ pool }: { pool: Game[] }) {
   }, [S.st.entries]);
   const onShelf = (s: string) => {
     A.setShelf(s);
-    setSp((prev) => { const n = new URLSearchParams(prev); n.set('library', '1'); return n; });
+    setSp((prev) => { const n = new URLSearchParams(prev); n.set('library', '1'); return n; }, { replace: !!window.history.state?.favSheet });  // the phone sheet's own entry
   };
   const props = { folders: true, desk: true, pool, shelf: 'all', counts, onShelf };
   return (
     <>
       {!narrow && open && <NotesWindow {...props} onClose={() => setOpen(false)} />}
-      {narrow && <DrawerPanels {...props} open={!!drawer} tab={drawer ?? 'desk'} onTab={setDrawer} onClose={() => setDrawer(null)} />}
-      {(narrow || !open) && (
+      {narrow && <NotesSheet {...props} open={!!drawer} tab={drawer ?? 'desk'} onTab={setDrawer} onClose={() => setDrawer(null)} />}
+      {(narrow ? !drawer : !open) && (
         <Tooltip title="Folders & notes" placement="left">
           <IconButton aria-label="Folders & notes" onClick={() => (narrow ? setDrawer('desk') : setOpen(true))}
             sx={{ position: 'fixed', right: 20, bottom: 'max(20px, env(safe-area-inset-bottom))', zIndex: 1250, width: 48, height: 48,

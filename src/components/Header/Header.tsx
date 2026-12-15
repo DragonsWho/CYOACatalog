@@ -19,6 +19,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -72,6 +73,7 @@ import { getRatingTagIds } from '../../utils/ratingTags';
 import { inlineRatingTagIds } from '../../utils/tagDictionary';
 import { FORUM_URL } from './externalLinks';
 import TranslateIcon from './TranslateIcon';
+import { findSearchLine, flyBack, flyIn } from './searchFlight';
 import { thinScrollbar } from '../../styles/scrollbar';
 
 // Site mini-chat (Shoutbox), lazy so the drawer stays out of the main bundle; renders null while
@@ -101,8 +103,9 @@ interface HeaderProps {
 type GameFormat = 'img' | 'link';
 interface TitleHit { id: string; slug?: string; title: string; img_or_link?: GameFormat }
 interface NameHit { id: string; name: string }
-interface Suggestions { titles: TitleHit[]; authors: NameHit[]; tags: NameHit[] }
-const EMPTY_SUGGESTIONS: Suggestions = { titles: [], authors: [], tags: [] };
+// `q` = the typed text these matches belong to.
+interface Suggestions { q: string; titles: TitleHit[]; authors: NameHit[]; tags: NameHit[] }
+const EMPTY_SUGGESTIONS: Suggestions = { q: '', titles: [], authors: [], tags: [] };
 
 // slug/img_or_link aren't in the semantic response — filled by a follow-up catalog lookup
 // (runSemantic).
@@ -135,7 +138,9 @@ const Header: React.FC<HeaderProps> = ({
   const titleTextRef = useRef<HTMLSpanElement>(null);
   const titleSpacerRef = useRef<HTMLDivElement>(null);
   const [titleFits, setTitleFits] = useState(true);
-  useEffect(() => {
+  // Layout effect: measured before the first paint, or the text flashed between the pre-paint's logo
+  // and this one on narrow phones.
+  useLayoutEffect(() => {
     const box = titleBoxRef.current;
     const text = titleTextRef.current;
     const spacer = titleSpacerRef.current;
@@ -153,6 +158,7 @@ const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchOpenRef = useRef(false);  // same, readable synchronously inside a tap
   // Filters collected as chips (by name). A game-page tag/author tap or a typeahead pick adds one;
   // "Search" commits them (SearchPage reads ?tags=…&authors=…).
   const [tagFilters, setTagFilters] = useState<string[]>([]);
@@ -166,6 +172,7 @@ const Header: React.FC<HeaderProps> = ({
 
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fieldRef = useRef<HTMLDivElement | null>(null);
   // Monotonic request id — ignore responses older than the newest query.
   const seqRef = useRef(0);
   // Timestamp of the last chip added from a page tap: the tap-outside handler must NOT dismiss the
@@ -202,12 +209,16 @@ const Header: React.FC<HeaderProps> = ({
   // openSearch is the keyboard-critical path (see file header). Keep it synchronous.
   const openSearch = useCallback(() => {
     const ov = overlayRef.current;
+    const homeLine = searchOpenRef.current ? null : findSearchLine();
+    searchOpenRef.current = true;
     if (ov) {
       ov.style.animation = 'none';  // keyboard path: never animate (iOS transform recipe)
       ov.style.display = 'flex';  // make visible NOW (inline beats the sx class)
       void ov.offsetHeight;  // force layout so the field is truly rendered
     }
     inputRef.current?.focus({ preventScroll: true });
+    // Only now, with the field focused: the home line flies into it (searchFlight.ts).
+    if (homeLine && ov && fieldRef.current) flyIn(homeLine, ov, fieldRef.current);
     setSearchOpen(true);
     armHistory();
   }, [armHistory]);
@@ -222,6 +233,7 @@ const Header: React.FC<HeaderProps> = ({
       ov.style.animation = 'mhExpand 240ms ease-out';
       void ov.offsetHeight;
     }
+    searchOpenRef.current = true;
     setSearchOpen(true);
     armHistory();
   }, [armHistory]);
@@ -247,21 +259,23 @@ const Header: React.FC<HeaderProps> = ({
     }
   }, [searchOpen, location.search]);
 
-  // The catalog page asks to open the sheet (phones have no own controls there).
+  // The home search line is a typing gesture, just like the magnifier.
   useEffect(() => {
-    const onOpen = () => openSearchWithFilters();
-    window.addEventListener(SEARCH_OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(SEARCH_OPEN_EVENT, onOpen);
-  }, [openSearchWithFilters]);
+    window.addEventListener(SEARCH_OPEN_EVENT, openSearch);
+    return () => window.removeEventListener(SEARCH_OPEN_EVENT, openSearch);
+  }, [openSearch]);
 
   // Hide the search but REMEMBER everything (← back, Esc, tap outside): query, suggestions,
   // semantic results and chips survive, so reopening restores them; a mis-tap costs nothing. Only
   // resetSearch (on navigation) wipes state.
   const dismissSearch = useCallback(() => {
+    searchOpenRef.current = false;
+    const field = fieldRef.current?.getBoundingClientRect() ?? null;  // while it is still on screen
     if (overlayRef.current) {
       overlayRef.current.style.display = '';  // hand display back to sx
       overlayRef.current.style.animation = '';  // drop any expand animation
     }
+    flyBack(field);
     setSearchOpen(false);
     // UI-driven close: consume the entry armHistory pushed, or the user's NEXT back press would be
     // a dead click.
@@ -450,6 +464,7 @@ const Header: React.FC<HeaderProps> = ({
         const used = usedTagIdsRef.current;
         const tagHits = t.items as unknown as NameHit[];
         setSuggest({
+          q: raw,
           titles: g.items as unknown as TitleHit[],
           authors: a.items as unknown as NameHit[],
           tags: used.size ? tagHits.filter((th) => used.has(th.id)) : tagHits,
@@ -459,11 +474,21 @@ const Header: React.FC<HeaderProps> = ({
   }, [filterMode, gateTags]);
 
   useEffect(() => {
-    if (semActive) return;
-    if (needle.length < 2) { setSuggest(EMPTY_SUGGESTIONS); return; }
-    const t = setTimeout(() => runSuggest(needle, negMode), 280);
-    return () => clearTimeout(t);
-  }, [needle, negMode, semActive, runSuggest]);
+    if (!searchOpen || semActive) return;
+    // The old matches stay on screen until the new ones arrive: clearing them here flashed
+    // "No matches" on every keystroke.
+    if (sanitize(needle).trim().length < 2) { setSuggest(EMPTY_SUGGESTIONS); return; }
+    let pending: number | undefined;
+    const t = setTimeout(() => {
+      runSuggest(needle, negMode);
+      pending = seqRef.current;
+    }, 280);
+    return () => {
+      clearTimeout(t);
+      // Semantic search shares seqRef and may already own a newer request.
+      if (pending === seqRef.current) seqRef.current++;
+    };
+  }, [searchOpen, needle, negMode, semActive, runSuggest]);
 
   const runSemantic = useCallback(() => {
     const q = inputRef.current?.value.trim() ?? trimmed;
@@ -506,6 +531,7 @@ const Header: React.FC<HeaderProps> = ({
   const go = useCallback((to: string) => {
     const replace = historyArmedRef.current;
     historyArmedRef.current = false;
+    if (!to.startsWith('/?')) flyBack(null, false);  // leaving the feed: nothing to fly back to
     resetSearch();
     navigate(to, { replace });
   }, [resetSearch, navigate]);
@@ -553,13 +579,14 @@ const Header: React.FC<HeaderProps> = ({
     if (semActive) { setSemActive(false); setSem(SEM_IDLE); }  // back to typeahead on edit
   };
   const onEnter = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     e.preventDefault();
     // "-something" + Enter adds an exclusion chip (exact name match, else first suggestion);
     // nothing found → do nothing (title search for "-…" is meaningless).
     if (negMode) {
       const low = needle.toLowerCase();
-      const hit = suggest.tags.find((t) => t.name.toLowerCase() === low) ?? suggest.tags[0];
+      const hit = suggest.tags.find((t) => t.name.toLowerCase() === low)
+        ?? (suggest.q === needle ? suggest.tags[0] : undefined);  // matches of older text: exact name only
       if (hit) {
         addTagFilter(`-${hit.name}`);
         setQuery('');
@@ -602,7 +629,9 @@ const Header: React.FC<HeaderProps> = ({
         <Container maxWidth="lg" disableGutters>
         <Toolbar
           disableGutters
-          sx={{ display: 'flex', alignItems: 'center', pl: 1.75, pr: 1, gap: 0.25, minHeight: 54 }}
+          sx={{ display: 'flex', alignItems: 'center', pl: 1.75, pr: 1, gap: 0.25, minHeight: 54,
+            '@media (max-width:359px)': { px: 0.5, gap: 0 },
+          }}
         >
           <Typography
             ref={titleBoxRef}
@@ -806,6 +835,7 @@ const Header: React.FC<HeaderProps> = ({
             <ArrowBackIcon />
           </IconButton>
           <InputBase
+            ref={fieldRef}
             inputRef={inputRef}
             value={query}
             onChange={onInput}
@@ -815,6 +845,7 @@ const Header: React.FC<HeaderProps> = ({
             placeholder="Title, author or tag…"
             inputProps={{
               'aria-label': 'Search',
+              inputMode: 'search',
               enterKeyHint: 'search',
               autoCapitalize: 'none',
               autoCorrect: 'off',

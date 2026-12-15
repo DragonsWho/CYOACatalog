@@ -34,7 +34,7 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import EventIcon from '@mui/icons-material/Event';
 
 import { AuthContext } from '../../pocketbase/pocketbase';
-import { OLD_BEFORE, PERIOD_SHORT, RELEASE_SORT, SORT_TIP, defaultPeriod, readPeriod, readSeed, readYear } from './feedParams';
+import { OLD_BEFORE, PERIOD_SHORT, RELEASE_SORT, SORT_TIP, defaultPeriod, readFormat, readPeriod, readSeed, readSort, readYear } from './feedParams';
 import type { DirKey, FormatKey, PeriodKey, SortKey } from './feedParams';
 
 interface Props {
@@ -57,11 +57,11 @@ export default function FeedModeControls({ variant = 'page', onReroll, randomLoa
   const { user } = useContext(AuthContext);
   const compact = variant === 'panel';
 
-  const sort = (searchParams.get('sort') as SortKey) || 'feed';
+  const sort = readSort(searchParams);
   const dir: DirKey = searchParams.get('dir') === 'asc' ? 'asc' : 'desc';
   const period = allTime && !searchParams.get('period') ? 'all' : readPeriod(searchParams);
   const periodDefault = allTime ? 'all' : defaultPeriod(searchParams);
-  const format = (searchParams.get('format') as FormatKey) || 'all';
+  const format = readFormat(searchParams);
   const liked = searchParams.get('liked') === '1';
   // In favorites semantic results can be re-sorted like any other subset.
   const seed = allTime ? (searchParams.get('seed') === 'random' ? 'random' : 'none') : readSeed(searchParams);

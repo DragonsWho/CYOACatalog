@@ -1,14 +1,14 @@
-// Folders and "My notes" of the favorites: one floating window in the notebook's look (PC), a pull-out drawer
+// Folders and "My notes" of the favorites: one floating window in the notebook's look (PC), a bottom sheet
 // (phones). Folder rows and the notes are drop targets for a dragged card.
 
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, IconButton, Menu, MenuItem, Popover,
-  Stack, Tab, Tabs, TextField, Tooltip, Typography, alpha, useTheme } from '@mui/material';
+  Stack, TextField, Tooltip, Typography, alpha, useTheme } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
-import EditNoteIcon from '@mui/icons-material/EditNote';
 import CloseIcon from '@mui/icons-material/Close';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import RemoveIcon from '@mui/icons-material/Remove';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
@@ -17,6 +17,7 @@ import type { Game } from '../../../pocketbase/pocketbase';
 import { useLibActions, useLibStore } from './store';
 import { useLib } from './flags';
 import { useDrag } from './drag';
+import { useVisibleArea } from '../../Translate/viewport';
 import Desk from './Desk';
 import { ColorPicker } from './ColorPicker';
 import { WANT } from './ui';
@@ -35,7 +36,7 @@ export const AutoFolders = createContext<AutoFolderDef[]>([]);
 
 const autoColor = '#91d7a2';
 
-export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void }) {
+export function FolderList({ shelf, counts, onShelf, startAdding = false }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void; startAdding?: boolean }) {
   const { st } = useLibStore();
   const A = useLibActions();
   const safe = useLib().on('safeFolders');
@@ -48,7 +49,7 @@ export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: 
   const [paint, setPaint] = useState<{ el: HTMLElement; id: string } | null>(null);
   const palette = useLib().on('folderPalette');
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
-  const [adding, setAdding] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(startAdding ? '' : null);
   const autos = useContext(AutoFolders);
   return (
     <Box data-lab="folders safeFolders" data-nb-nograb>
@@ -124,7 +125,9 @@ export function FolderList({ shelf, counts, onShelf }: { shelf: string; counts: 
 }
 
 // winFit, a short window: the folders as one row of chips (pick, drop a card on; manage them in a taller window).
-function FolderChips({ shelf, counts, onShelf }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void }) {
+// touch: finger-sized, for the phone's sheet; onManage: the sheet shows the list itself instead of a dialog.
+function FolderChips({ shelf, counts, onShelf, touch, onManage }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void;
+  touch?: boolean; onManage?: (add: boolean) => void }) {
   const { st } = useLibStore();
   const A = useLibActions();
   const safe = useLib().on('safeFolders');
@@ -134,10 +137,11 @@ function FolderChips({ shelf, counts, onShelf }: { shelf: string; counts: Map<st
   const theme = useTheme();
   const tint = (a: number) => alpha(theme.palette.primary.main, a);
   return (
-    <Stack direction="row" spacing={0.5} data-lab="folders winFit" sx={{ flexShrink: 0, overflowX: 'auto', scrollbarWidth: 'none', cursor: 'auto', pb: 0.25 }}>
+    <Stack direction="row" spacing={touch ? 0.75 : 0.5} data-lab="folders winFit" sx={{ flexShrink: 0, overflowX: 'auto', scrollbarWidth: 'none', cursor: 'auto', pb: 0.25,
+      ...(touch && { '&&& > button': { minHeight: 38, minWidth: 38, px: 1.5, fontSize: 14, borderRadius: '10px' } }) }}>
       {safe && <Tooltip title="Manage folders">
-        <IconButton size="small" data-lab="safeFolders" aria-label="Manage folders" onClick={() => setManage(true)}
-          sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', '&:hover': { bgcolor: '#444' } }}>
+        <IconButton size="small" data-lab="safeFolders" aria-label="Manage folders" onClick={() => (onManage ? onManage(false) : setManage(true))}
+          sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: touch ? DARK.head : 'background.paper', '&:hover': { bgcolor: '#444' } }}>
           <FolderOutlinedIcon sx={{ fontSize: 17 }} />
         </IconButton>
       </Tooltip>}
@@ -162,7 +166,8 @@ function FolderChips({ shelf, counts, onShelf }: { shelf: string; counts: Map<st
         </Stack>
       ))}
       <Tooltip title="New folder">
-        <Stack alignItems="center" justifyContent="center" onClick={() => A.addFolder(`Folder ${st.folders.length + 1}`)}
+        <Stack component="button" type="button" aria-label="New folder" alignItems="center" justifyContent="center"
+          onClick={() => (onManage ? onManage(true) : A.addFolder(`Folder ${st.folders.length + 1}`))}
           sx={{ px: 0.75, borderRadius: '8px', cursor: 'pointer', color: 'text.secondary', flexShrink: 0, '&:hover': { color: 'text.primary', bgcolor: tint(0.05) } }}>
           <AddIcon sx={{ fontSize: 16 }} />
         </Stack>
@@ -192,7 +197,7 @@ const label = (t: string) => (
 );
 
 // The notes with a drop zone: a card dropped here becomes a link at the end of the notes.
-function NotesDrop({ pool, grow, minH }: { pool: Game[]; grow?: boolean; minH?: number }) {
+function NotesDrop({ pool, grow, minH, placeholder }: { pool: Game[]; grow?: boolean; minH?: number; placeholder?: string }) {
   const { over, active } = useDrag();
   return (
     <Box data-drop="notes" sx={{
@@ -200,7 +205,7 @@ function NotesDrop({ pool, grow, minH }: { pool: Game[]; grow?: boolean; minH?: 
       outline: active ? `1px dashed ${over === 'notes' ? WANT : 'rgba(255,255,255,.18)'}` : 'none', outlineOffset: 2,
       bgcolor: over === 'notes' ? 'rgba(79,195,247,.08)' : undefined,
     }}>
-      <Desk pool={pool} minH={minH} />
+      <Desk pool={pool} minH={minH} placeholder={placeholder} />
     </Box>
   );
 }
@@ -386,17 +391,90 @@ export function NotesWindow({ folders, desk, pool, shelf, counts, onShelf, onClo
   );
 }
 
-export function DrawerPanels({ open, tab, onTab, onClose, folders, desk, pool, shelf, counts, onShelf }: PanelProps & { open: boolean; tab: 'folders' | 'desk'; onTab: (t: 'folders' | 'desk') => void; onClose: () => void }) {
-  const t = folders && desk ? tab : folders ? 'folders' : 'desk';
+// The phone's version of the window: a sheet from the bottom in the same dark look. The folders are one row of chips
+// (tab 'desk') or the full list to manage them (tab 'folders'); the notes always take all the height that is left,
+// down to the keyboard. System Back, the cross and pulling the head down close it.
+export function NotesSheet({ open, tab, onTab, onClose, folders, desk, pool, shelf, counts, onShelf }: PanelProps & { open: boolean; tab: 'folders' | 'desk'; onTab: (t: 'folders' | 'desk') => void; onClose: () => void }) {
+  const { st } = useLibStore();
+  const area = useVisibleArea(open);
+  const paper = useRef<HTMLDivElement | null>(null);
+  const [adding, setAdding] = useState(false); // "+" in the chips: the list opens with the name field ready
+  const list = folders && (tab === 'folders' || !desk || !st.folders.length);
+
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; });
+  useEffect(() => {
+    if (!open) return undefined;
+    setAdding(false);
+    let popped = false;
+    if (!window.history.state?.favSheet) window.history.pushState({ ...window.history.state, favSheet: true }, '');
+    const onPop = () => { popped = true; closeRef.current(); };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      // closed by hand: take our history entry back (a folder or a game link has already replaced it)
+      if (!popped && window.history.state?.favSheet) window.history.back();
+    };
+  }, [open]);
+
+  const pull = (e: React.PointerEvent) => {
+    const el = paper.current;
+    if (!el || e.button !== 0 || (e.target as Element).closest('button')) return;
+    const y0 = e.clientY;
+    let dy = 0;
+    const move = (ev: PointerEvent) => { dy = Math.max(0, ev.clientY - y0); el.style.transition = 'none'; el.style.transform = `translateY(${dy}px)`; };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (dy > 90) { onClose(); return; } // the drawer slides out from where the finger left it
+      el.style.transition = 'transform .18s ease-out';
+      el.style.transform = 'none';
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const title = folders && desk ? 'Folders & notes' : folders ? 'Folders' : 'My notes';
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '88vw', sm: 360 }, bgcolor: '#222', p: 1.5 } } }}>
-      {folders && desk && (
-        <Tabs value={t} onChange={(_, v) => onTab(v)} sx={{ mb: 1.5, minHeight: 36, '& .MuiTab-root': { minHeight: 36, textTransform: 'none' } }}>
-          <Tab value="folders" label="Folders" icon={<FolderOutlinedIcon sx={{ fontSize: 16 }} />} iconPosition="start" />
-          <Tab value="desk" label="My notes" icon={<EditNoteIcon sx={{ fontSize: 16 }} />} iconPosition="start" />
-        </Tabs>
-      )}
-      {t === 'folders' ? <FolderList shelf={shelf} counts={counts} onShelf={(s) => { onShelf(s); onClose(); }} /> : <NotesDrop pool={pool} />}
+    <Drawer anchor="bottom" open={open} onClose={onClose} slotProps={{ paper: {
+      ref: paper, 'aria-label': title,
+      style: { bottom: area.bottom, height: area.h - (area.kb ? 8 : 56) },
+      sx: { maxWidth: 640, mx: 'auto', maxHeight: 'none', bgcolor: DARK.bg, backgroundImage: 'none', color: '#dcdcdc', overflow: 'hidden',
+        border: `1px solid ${DARK.bd}`, borderBottom: 0, borderRadius: '16px 16px 0 0', '--nb-field': DARK.field,
+        // 16px: iOS zooms the page into anything smaller when it is focused
+        '--nb-font': '16px' },
+    } }}>
+      <Box onPointerDown={pull} sx={{ flexShrink: 0, position: 'relative', pt: 1.25, borderBottom: `1px solid ${DARK.head}`, touchAction: 'none', userSelect: 'none', cursor: 'grab' }}>
+        <Box aria-hidden sx={{ position: 'absolute', top: 6, left: '50%', ml: '-18px', width: 36, height: 4, borderRadius: 2, bgcolor: 'rgba(255,255,255,.22)' }} />
+        <Stack direction="row" alignItems="center" sx={{ pl: 2, pr: 0.75, height: 46 }}>
+          <Typography noWrap sx={{ fontWeight: 800, fontSize: 16, flex: 1 }}>{title}</Typography>
+          <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44 }}><CloseIcon sx={{ fontSize: 20 }} /></IconButton>
+        </Stack>
+      </Box>
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 1.25, p: 1.25, pb: area.kb ? 1 : 'calc(10px + env(safe-area-inset-bottom))' }}>
+        {folders && (list ? (
+          <Box sx={{ flexShrink: 0, maxHeight: desk ? '50%' : '100%', overflowY: 'auto' }}>
+            {desk && !!st.folders.length && (
+              <Stack component="button" type="button" direction="row" alignItems="center" onClick={() => onTab('desk')} aria-expanded
+                sx={{ width: '100%', minHeight: 32, cursor: 'pointer', textAlign: 'left' }}>
+                <Box sx={{ flex: 1 }}>{label('Folders')}</Box>
+                <ExpandLessIcon sx={{ fontSize: 20, color: 'text.secondary', mr: 0.75 }} />
+              </Stack>
+            )}
+            <FolderList key={adding ? 'add' : 'list'} startAdding={adding} shelf={shelf} counts={counts} onShelf={(s) => { onShelf(s); onClose(); }} />
+          </Box>
+        ) : (
+          <FolderChips touch shelf={shelf} counts={counts} onShelf={(s) => { onShelf(s); onClose(); }}
+            onManage={(add) => { setAdding(add); onTab('folders'); }} />
+        ))}
+        {desk && (
+          <Box onFocusCapture={() => { if (tab !== 'desk') onTab('desk'); }} sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <NotesDrop pool={pool} grow minH={0} placeholder="What to play next, authors to check, build ideas… Type @ and a name to link a game." />
+          </Box>
+        )}
+      </Box>
     </Drawer>
   );
 }

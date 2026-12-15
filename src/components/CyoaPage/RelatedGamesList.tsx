@@ -62,11 +62,11 @@ export default function RelatedGamesList({ relationships, currentGameId }: Relat
     const sortedTypeLabels = Object.keys(groupedRelationships).sort((a, b) => a.localeCompare(b));
 
     return (
-        <Box sx={{ mt: 2 }}>
+        <Box sx={{ mt: 2, overflowWrap: 'anywhere' }}>
             {sortedTypeLabels.map(label => (
                 <Box key={label} sx={{ mb: 0.5 }}>
                     <Typography variant="body2" sx={{ color: 'text.secondary', display: 'inline' }}>
-                        {label}:{' '}
+                        {label || 'Related'}:{' '}
                     </Typography>
                     <Box sx={{ display: 'inline' }}>
                         {groupedRelationships[label].map(({
@@ -89,7 +89,7 @@ export default function RelatedGamesList({ relationships, currentGameId }: Relat
                                     </Typography>
                                 )}
 
-                                {index < arr.length - 1 && <Typography variant="body2" component="span" sx={{ color: 'text.secondary', ml: 0.5 }}>,</Typography>}
+                                {index < arr.length - 1 && <Typography variant="body2" component="span" sx={{ color: 'text.secondary', ml: 0.5 }}>,{' '}</Typography>}
                             </React.Fragment>
                         ))}
                     </Box>

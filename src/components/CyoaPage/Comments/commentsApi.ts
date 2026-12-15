@@ -96,6 +96,7 @@ export async function fetchReplies(gameId: string): Promise<Comment[]> {
     expand: 'author',
     fields: COMMENT_FIELDS,
     sort: 'created',
+    skipTotal: true,
   });
   return res.items;
 }

@@ -62,3 +62,13 @@ export const readPeriod = (params: URLSearchParams): PeriodKey => {
   const p = params.get('period');
   return p === 'all' || p === 'week' || p === 'month' || p === 'year' ? p : defaultPeriod(params);
 };
+
+export const readSort = (params: URLSearchParams): SortKey => {
+  const s = params.get('sort');
+  return s === 'fresh' || s === 'top' || s === 'talk' || (RELEASE_SORT && s === 'released') ? s : 'feed';
+};
+
+export const readFormat = (params: URLSearchParams): FormatKey => {
+  const f = params.get('format');
+  return f === 'img' || f === 'link' ? f : 'all';
+};

@@ -15,11 +15,18 @@ const SETTLE_MS = 30_000;
 // list — exactly the visible disruption we avoid.
 const SCROLL_LIMIT_PX = 1200;
 
+// Use the same entry filename as Go's buildAppBuild. A cached document can
+// already be one deploy behind by the time the first poll runs.
 let baseline: string | null = null;
+let checking = false;
+let lastCheck = 0;
 let pending = false;
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function checkBuild(): Promise<void> {
+  if (checking || pending || document.hidden || Date.now() - lastCheck < 30_000) return;
+  checking = true;
+  lastCheck = Date.now();
   try {
     const res = await fetch('/api/app-build', { cache: 'no-store' });
     if (!res.ok) return;
@@ -31,7 +38,9 @@ async function checkBuild(): Promise<void> {
     }
     if (build !== baseline) pending = true;
   } catch {
-  // Network blip or restart in progress — try next time.
+    // Network blip or restart in progress — try next time.
+  } finally {
+    checking = false;
   }
 }
 
@@ -96,7 +105,9 @@ function onClickCapture(e: MouseEvent): void {
 }
 
 export function initAutoUpdate(): void {
-  void checkBuild();
+  const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src^="/assets/"]');
+  baseline = entry ? new URL(entry.src).pathname.slice('/assets/'.length) : null;
+  if (!baseline) void checkBuild();
   setInterval(() => void checkBuild(), POLL_MS);
   document.addEventListener('visibilitychange', onVisibilityChange);
   document.addEventListener('click', onClickCapture, true);

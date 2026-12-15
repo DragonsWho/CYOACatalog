@@ -117,17 +117,26 @@ export default function Comments({ game }: { game: Game }) {
   // object with the same data, and depending on it reset the thread to a spinner along with open
   // reply/edit forms (typed text lost).
   const userId = user?.id ?? null;
+  // A slower tab or page must not overwrite a newer filter or mutation.
+  const requestId = useRef(0);
 
   // Fetch the streams of the active tab with as many pages as were loaded before. A stream is fetched only once the
   // one before it is complete, so a busy talk thread never downloads the builds hidden below it.
   const loadStreams = useCallback(
-    async (pages: number[]): Promise<RootStream[]> => {
+    async (pages: number[], counts: ReturnType<typeof fetchRootCounts>, request: number): Promise<RootStream[]> => {
       const out: RootStream[] = [];
       for (let i = 0; i < ROOT_STREAMS[filter].length; i++) {
         if (i > 0 && !streamDone(out[i - 1])) {
           out.push({ items: [], total: -1, pages: 0 });
           continue;
         }
+        // All puts pinned builds in its first stream. If that stream already
+        // accounts for every root, there is no second page of builds to fetch.
+        if (i > 0 && (await counts).roots === out[0].total) {
+          out.push({ items: [], total: 0, pages: 0 });
+          continue;
+        }
+        if (request !== requestId.current) return [];
         const n = Math.max(pages[i] ?? 0, 1);
         const res = await fetchTopLevel(game.id, sort, 1, PER_PAGE * n, filter, i);
         out.push({ items: res.items, total: res.totalItems, pages: n });
@@ -141,24 +150,28 @@ export default function Comments({ game }: { game: Game }) {
   // view stays whole.
   const reload = useCallback(
     async (pages: number[]) => {
+      const request = ++requestId.current;
+      setLoadingMore(false);
       setError(null);
       try {
+        const countsRequest = fetchRootCounts(game.id);
         const [rootStreams, repliesRes, liked, rootCounts, mine] = await Promise.all([
-          loadStreams(pages),
+          loadStreams(pages, countsRequest, request),
           fetchReplies(game.id),
           userId ? fetchMyLikedIds(game.id, userId) : Promise.resolve(new Set<string>()),
-          fetchRootCounts(game.id),
+          countsRequest,
           userId ? fetchMyBuilds(game.id).catch(() => [] as Build[]) : Promise.resolve([] as Build[]),
         ]);
+        if (request !== requestId.current) return;
         setStreams(rootStreams);
         setReplies(repliesRes);
         setLikedIds(liked);
         setCounts(rootCounts);
         setMyBuilds(mine);
       } catch {
-        setError('Failed to load comments.');
+        if (request === requestId.current) setError('Failed to load comments.');
       } finally {
-        setLoading(false);
+        if (request === requestId.current) setLoading(false);
       }
     },
     [game.id, loadStreams, userId],
@@ -168,6 +181,7 @@ export default function Comments({ game }: { game: Game }) {
     setLoading(true);
     setExtraRoots([]);
     void reload([]);
+    return () => { requestId.current++; };
   }, [reload]);
 
   // Visible roots: streams in order up to and including the first incomplete one, then deep-link extras.
@@ -274,6 +288,7 @@ export default function Comments({ game }: { game: Game }) {
   // Next page of the first incomplete stream; when that completes it, the next stream's first page comes along so
   // the button never yields an empty step.
   const loadMore = useCallback(async () => {
+    const request = requestId.current;
     setLoadingMore(true);
     try {
       const next = streams.map((st) => ({ ...st }));
@@ -281,6 +296,7 @@ export default function Comments({ game }: { game: Game }) {
       if (i >= 0) {
         const st = next[i];
         const res = await fetchTopLevel(game.id, sort, st.pages + 1, PER_PAGE, filter, i);
+        if (request !== requestId.current) return;
         next[i] = { items: [...st.items, ...res.items], total: res.totalItems, pages: st.pages + 1 };
         const j = i + 1;
         if (j < next.length && streamDone(next[i]) && next[j].total < 0) {
@@ -288,11 +304,11 @@ export default function Comments({ game }: { game: Game }) {
           next[j] = { items: first.items, total: first.totalItems, pages: 1 };
         }
       }
-      setStreams(next);
+      if (request === requestId.current) setStreams(next);
     } catch {
-      setError('Failed to load more comments.');
+      if (request === requestId.current) setError('Failed to load more comments.');
     } finally {
-      setLoadingMore(false);
+      if (request === requestId.current) setLoadingMore(false);
     }
   }, [game.id, sort, filter, streams]);
 
@@ -413,7 +429,7 @@ export default function Comments({ game }: { game: Game }) {
 
       {/* Filter chips shown only once the thread mixes builds and comments. */}
       {buildsCount > 0 && (
-        <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', mb: 2 }}>
           <Chip label="All" size="small" clickable onClick={() => setFilter('all')} sx={chipSx(filter === 'all')} />
           <Chip
             label={`Comments (${commentsCount})`}

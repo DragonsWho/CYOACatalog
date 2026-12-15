@@ -196,12 +196,13 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
 
   // The strip mounts with the page so its skeleton holds the exact height (a fixed placeholder that
   // later grew pushed Comments and the footer down — CLS); the requests wait until it nears the
-  // viewport. No skeleton element (collapsed view) → fetch right away, it's one small row.
+  // viewport. A collapsed strip needs only its toggle until the reader expands it.
+  const collapsed = view === 'collapsed';
   const [skeletonEl, setSkeletonEl] = useState<HTMLElement | null>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
-    if (near) return;
-    if (view === 'collapsed' || typeof IntersectionObserver === 'undefined') {
+    if (near || collapsed) return;
+    if (typeof IntersectionObserver === 'undefined') {
       setNear(true);
       return;
     }
@@ -211,14 +212,14 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
     }, { rootMargin: '300px' });
     io.observe(skeletonEl);
     return () => io.disconnect();
-  }, [skeletonEl, near, view]);
+  }, [skeletonEl, near, collapsed]);
 
   useEffect(() => {
     let cancelled = false;
 
     const cached = readCachedItems(game.id, filterMode);
     setItems(cached);
-    if (cached || !near) return;
+    if (cached || !near || collapsed) return;
 
     (async () => {
       try {
@@ -226,6 +227,7 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
         // most-liked cards, which in sfw mode are mostly adult — the row silently came out 4
         // instead of 6. A registry failure is tolerable: the name filter below remains.
         const ratingIds = await getRatingTagIds();
+        if (cancelled) return;
         const restrictedTagIds = [ratingIds.nsfw, ratingIds.extreme].filter(
           (id): id is string => Boolean(id),
         );
@@ -241,6 +243,7 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
         }
 
         const neighbours = await fetchSemanticNeighbours(game.id, filterMode);
+        if (cancelled) return;
         let found: StripItem[] = [];
 
         if (neighbours.length > 0) {
@@ -273,6 +276,7 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
         // filter: a negation next to a relation condition collapses PB results to empty (see
         // join-trap note). Also exclude already found ones (no duplicate tiles).
         const topUp = async (conds: string[], sort: string) => {
+          if (cancelled) return;
           const res = await gamesCollectionPublic.getList(1, FALLBACK_FETCH_LIMIT, {
             filter: ['hidden != true', ...conds, ...ratingConds].join(' && '),
             sort,
@@ -343,11 +347,9 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
     return () => {
       cancelled = true;
     };
-  }, [game.id, game.expand?.tags, filterMode, near]);
+  }, [game.id, game.expand?.tags, filterMode, near, collapsed]);
 
   // Same section heading as "Description" (GameDetails): h6, centered, opacity .9.
-  const collapsed = view === 'collapsed';
-
   // The heading is the collapse toggle (chevron shows direction). Next to it a size button: larger
   // tiles (covers are hard to see at a third of a phone screen) vs compact row.
   const heading = (
@@ -428,9 +430,7 @@ export default function SimilarGamesStrip({ game, filterMode }: { game: Game; fi
         } as const);
 
   if (items === null) {
-    // Collapsed: no skeleton, and the heading may turn out to title nothing (no similar found) —
-    // stay silent until the response.
-    if (collapsed) return null;
+    if (collapsed) return <Box component="section" sx={{ mt: 1.5 }} aria-label="Similar games">{heading}</Box>;
     return (
       <Box ref={setSkeletonEl} sx={{ mt: 3 }}>
         {heading}

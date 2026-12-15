@@ -186,19 +186,39 @@ var (
 )
 
 type catalogSnapshot struct {
-	mu        sync.RWMutex
-	scriptTag string
-	layoutKey string
+	mu           sync.RWMutex
+	scriptTag    string
+	announcement string
+	layoutKey    string
 }
 
 // Counters change all the time and don't move anything on screen (the live fetch refreshes them in
 // place); everything else in the snapshot decides which cards the pre-paint draws and where.
 var snapshotCountRe = regexp.MustCompile(`"(?:upvotes_count|comments_count)":\d+`)
 
-func (s *catalogSnapshot) get() string {
+func (s *catalogSnapshot) get(withCards bool) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if !withCards {
+		return s.announcement
+	}
 	return s.scriptTag
+}
+
+// Filtered deep links fetch a different list. Keep the small announcement but
+// skip the cards, including every inline cover. Tracking parameters are harmless.
+func needsCatalogCards(path string, q url.Values) bool {
+	if q.Get("q") != "" || q.Get("tags") != "" || q.Get("authors") != "" {
+		return false
+	}
+	if path == "search" {
+		return q.Get("similar") == ""
+	}
+	return (q.Get("sort") == "" || q.Get("sort") == "feed") &&
+		(q.Get("format") == "" || q.Get("format") == "all") &&
+		(q.Get("period") == "" || q.Get("period") == "all") &&
+		q.Get("dir") != "asc" && q.Get("liked") != "1" && q.Get("year") == "" &&
+		q.Get("sem") == "" && q.Get("seed") != "random"
 }
 
 // On error keep the previous value (frontend falls back to its normal fetch).
@@ -209,11 +229,13 @@ func (s *catalogSnapshot) refresh(app core.App) bool {
 		log.Printf("Warn: catalog snapshot refresh failed: %v", err)
 		return false
 	}
+	announcement := buildAnnouncementScript(app)
+	tag += announcement
 	sum := sha256.Sum256([]byte(snapshotCountRe.ReplaceAllString(tag, "")))
 	key := hex.EncodeToString(sum[:])
 	s.mu.Lock()
 	changed := s.layoutKey != "" && s.layoutKey != key
-	s.scriptTag, s.layoutKey = tag, key
+	s.scriptTag, s.announcement, s.layoutKey = tag, announcement, key
 	s.mu.Unlock()
 	return changed
 }
@@ -448,11 +470,11 @@ func badgesFor(app core.App, rec *core.Record) string {
 	return strings.Join(parts, " · ")
 }
 
-// buildSocialMeta: cacheable=true for game pages (safe to edge-cache 1h). notFound=true for phantom
+// Reuse the resolved game and its expanded tags and authors for inline data. notFound=true for phantom
 // URLs (/en…) or a /game/<key> resolving to nothing → caller answers 404 (shell still served;
 // frontend catch-all sends the human home). redirectTo set when reached by a non-canonical key
 // (legacy id, retired slug) → caller answers 301.
-func buildSocialMeta(app core.App, path string) (metaBlock, pageTitle string, cacheable, notFound bool, redirectTo string) {
+func buildSocialMeta(app core.App, path string) (metaBlock, pageTitle string, game *core.Record, notFound bool, redirectTo string) {
 	const socialDescBudget = 155
 
 	pageTitle = defaultOGTitle
@@ -507,7 +529,7 @@ func buildSocialMeta(app core.App, path string) (metaBlock, pageTitle string, ca
 				}
 			}
 			jsonLD = gameJSONLD(app, rec, pageURL, image, gameTitle)
-			cacheable = true
+			game = rec
 		} else {
 			// Deleted game / typo'd slug: SPA shows its own "not found" (no redirect — the reader asked for
 			// a specific game), but the response is 404 + noindex so a dead slug never lingers as a soft
@@ -548,7 +570,7 @@ func buildSocialMeta(app core.App, path string) (metaBlock, pageTitle string, ca
 		b.WriteString(`<meta name="robots" content="noindex">`)
 	}
 	b.WriteString(jsonLD)
-	return b.String(), pageTitle, cacheable, notFound, ""
+	return b.String(), pageTitle, game, notFound, ""
 }
 
 func registerCatalogSnapshotRefresh(app core.App) {
@@ -642,6 +664,13 @@ func buildCatalogScriptTag(app core.App) (string, error) {
 	}
 	sfwJSON, allJSON, sfwPinsJSON, allPinsJSON := arrays[0], arrays[1], arrays[2], arrays[3]
 
+	return "<script>window.__CATALOG__=" + sfwJSON +
+		";window.__CATALOG_ALL__=" + allJSON +
+		";window.__CATALOG_PINS__=" + sfwPinsJSON +
+		";window.__CATALOG_PINS_ALL__=" + allPinsJSON + "</script>", nil
+}
+
+func buildAnnouncementScript(app core.App) string {
 	// Newest announcement: the banner sits above the grid, so fetching it after paint shifted the
 	// whole catalog down (CLS 0.4 on /search). null when there is none.
 	annJSON := "null"
@@ -652,11 +681,7 @@ func buildCatalogScriptTag(app core.App) (string, error) {
 		annJSON = string(b)
 	}
 
-	return "<script>window.__CATALOG__=" + sfwJSON +
-		";window.__CATALOG_ALL__=" + allJSON +
-		";window.__CATALOG_PINS__=" + sfwPinsJSON +
-		";window.__CATALOG_PINS_ALL__=" + allPinsJSON +
-		";window.__ANNOUNCEMENT__=" + annJSON + "</script>", nil
+	return "<script>window.__ANNOUNCEMENT__=" + annJSON + "</script>"
 }
 
 // Mirror PINNED_ORIGINAL_DAYS and the pin query limit in HomePage.
@@ -2016,7 +2041,7 @@ func main() {
 
 			catalogInliningActive = true
 			catalogSnap.refresh(app)
-			if catalogSnap.get() != "" {
+			if catalogSnap.get(true) != "" {
 				log.Println("Info: catalog snapshot inlining active")
 			}
 			_, purgedTagDictV, _ := tagDict.get()
@@ -2075,14 +2100,14 @@ func main() {
 				doc := indexHTML
 				// Only the catalog views read the snapshot (~90 KB gzip); game pages etc. don't carry it.
 				if p == "" || p == "search" {
-					if snippet := catalogSnap.get(); snippet != "" {
+					if snippet := catalogSnap.get(needsCatalogCards(p, c.Request.URL.Query())); snippet != "" {
 						doc = strings.Replace(doc, "</head>", snippet+"</head>", 1)
 					}
 				}
 				if _, _, snippet := tagDict.get(); snippet != "" {
 					doc = strings.Replace(doc, "</head>", snippet+"</head>", 1)
 				}
-				metaBlock, pageTitle, _, notFound, redirectTo := buildSocialMeta(app, p)
+				metaBlock, pageTitle, game, notFound, redirectTo := buildSocialMeta(app, p)
 				if redirectTo != "" {
 					if q := c.Request.URL.RawQuery; q != "" {
 						redirectTo += "?" + q
@@ -2098,12 +2123,10 @@ func main() {
 					doc = strings.Replace(doc, "</head>", routePreloads["game"]+"</head>", 1)
 				}
 				// Game pages: the game's data + cover preload ride along (game_inline.go).
-				if m := gamePathRe.FindStringSubmatch(p); m != nil && !notFound {
-					if rec := findGameByURLKey(app, m[1]); rec != nil {
-						// ?lang= / ?v= may switch the cover to a variant's
-						withPreload := !strings.Contains(c.Request.URL.RawQuery, "lang=") && !c.Request.URL.Query().Has("v")
-						doc = strings.Replace(doc, "</head>", buildGameInline(app, rec, withPreload)+"</head>", 1)
-					}
+				if game != nil && !notFound {
+					query := c.Request.URL.Query()
+					withPreload := !query.Has("lang") && !query.Has("v")
+					doc = strings.Replace(doc, "</head>", buildGameInline(app, game, withPreload)+"</head>", 1)
 				}
 				doc = strings.Replace(doc, "<title>CYOA.CAFE</title>",
 					"<title>"+html.EscapeString(pageTitle)+"</title>", 1)

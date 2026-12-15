@@ -44,7 +44,7 @@ import { EntryMenu, Marks, NoteEditor, RatingControl } from './bits';
 import { PINK, WANT } from './ui';
 import { barButtonSx, barGroupSx } from './bar';
 import { DragProvider, Hit, StripTarget, useDrag, useDragItem, useFlip } from './drag';
-import { AutoFolderDef, AutoFolders, DrawerPanels, FolderList, NotesWindow } from './Panels';
+import { AutoFolderDef, AutoFolders, FolderList, NotesSheet, NotesWindow } from './Panels';
 import { Cover, ShareDialog, TierBoard } from './Tier';
 import { CatalogCards } from './CatalogPreview';
 import HomeSearch from './HomeSearch';
@@ -1073,7 +1073,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
       {reading && on(reading.draw ? 'pickOne' : 'quickLook') &&
         <GameReader reading={reading} rows={rows} onClose={() => setReading(null)} />}
       {panelMode === 'drawer' && hasPanels && (
-        <DrawerPanels {...panelProps} open={!!drawer} tab={drawer ?? 'folders'} onTab={setDrawer} onClose={() => setDrawer(null)} />
+        <NotesSheet {...panelProps} open={!!drawer} tab={drawer ?? 'folders'} onTab={setDrawer} onClose={() => setDrawer(null)} />
       )}
       {panelMode === 'float' && hasPanels && winOpen && (favOn || notesAll) && <NotesWindow {...panelProps} onClose={() => setWinOpen(false)} />}
       {notesAll && !favOn && !(panelMode === 'float' && winOpen) && (

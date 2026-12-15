@@ -178,6 +178,7 @@ export default function TagDisplay({
   const votesLoadedForRef = useRef<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const loadVotes = async () => {
       if (Object.keys(categoryTags).length === 0 || Object.keys(allAvailableTags).length === 0) return;
       const votesKey = `${gameId}:${user?.id ?? ''}`;
@@ -186,8 +187,10 @@ export default function TagDisplay({
       try {
         const votes = await gameTagVotesCollection.getFullList<GameTagVote>({
           filter: `gameId = "${gameId}"`,
-          fields: 'id,tagId,gameId,votes,upVoters,downVoters'
+          // Guests need only the score for chip visibility, gold and progress.
+          fields: user ? 'id,tagId,gameId,votes,upVoters,downVoters' : 'tagId,votes',
         });
+        if (cancelled) return;
 
         const voteMap: Record<string, GameTagVote> = {};
         const userSelectedTagIds: string[] = [];
@@ -211,6 +214,7 @@ export default function TagDisplay({
           const missingIds = votes.map(v => v.tagId).filter(tagId => !resolvedTags[tagId]);
           if (missingIds.length > 0) {
             const fetched = await resolveMissingTags(missingIds);
+            if (cancelled) return;
             Object.assign(resolvedTags, fetched);
             if (Object.keys(fetched).length > 0) {
               setExtraTags(prev => ({ ...prev, ...fetched }));
@@ -247,6 +251,8 @@ export default function TagDisplay({
           });
           
           setSelectedTags(tagsWithCategories);
+        } else {
+          setSelectedTags([]);
         }
 
         votesLoadedForRef.current = votesKey;
@@ -255,7 +261,8 @@ export default function TagDisplay({
       }
     };
 
-    loadVotes();
+    void loadVotes();
+    return () => { cancelled = true; };
   }, [gameId, user, allAvailableTags, categoryTags]);
 
   // Apply the server's authoritative vote result locally: update/add, or remove if the proposal was
@@ -629,7 +636,8 @@ export default function TagDisplay({
                 color: isGold ? GOLD_ACCENT : '#ffffff',
                 textShadow: '0px 1px 2px rgba(0,0,0,0.8)',
                 fontSize: '0.7rem',
-                height: '22px',
+                minHeight: 26,
+                maxWidth: '100%',
                 ...(tagTapToSearch && { cursor: 'pointer' }),
                 ...(isGold && {
                   border: `1.5px solid ${GOLD_ACCENT}`,

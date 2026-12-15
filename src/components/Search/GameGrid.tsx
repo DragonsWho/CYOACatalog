@@ -32,8 +32,8 @@ const GameGrid: React.FC<GameGridProps> = ({ games, scores, lastElementRef, rele
   const isMd = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
   const isSm = useMediaQuery(theme.breakpoints.up('sm'), { noSsr: true });
   const columns = isLg ? 5 : isMd ? 3 : isSm ? 2 : 1;
-  // First 3 rows = first screen: no lazy. First row is LCP → fetchpriority=high.
-  const eagerCount = columns * 3;
+  // A phone card is nearly a screen tall. GameCard observes the rest 200px ahead.
+  const eagerCount = isSm ? columns * 3 : 1;
   const highCount = columns;
 
   return (

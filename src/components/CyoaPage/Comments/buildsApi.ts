@@ -46,6 +46,7 @@ export async function hasAnyBuild(gameId: string, userId: string): Promise<boole
     const r = await buildsCollection.getList(1, 1, {
       filter: pb.filter('game = {:g}', { g: gameId }),
       fields: 'id',
+      skipTotal: true,
     });
     if (r.items.length > 0) return true;
   } catch {
@@ -57,6 +58,7 @@ export async function hasAnyBuild(gameId: string, userId: string): Promise<boole
         { u: userId, g: gameId, m: BUILD_MARKER },
       ),
       fields: 'id',
+      skipTotal: true,
     });
     return r.items.length > 0;
   } catch {
@@ -146,6 +148,7 @@ async function findMyLatestBuildCommentId(gameId: string): Promise<string> {
         { u: uid, g: gameId, m: BUILD_MARKER },
       ),
       fields: 'id',
+      skipTotal: true,
       sort: '-created',
     });
     return r.items[0]?.id ?? '';

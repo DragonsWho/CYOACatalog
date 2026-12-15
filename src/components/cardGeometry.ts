@@ -17,7 +17,7 @@ export const CARD_IMG_WIDTH = 480;
 // Real rendered card width per breakpoint incl. gaps (a hair under measured so the browser rounds
 // down): 5 cols lg ≈ 17vw, 3 md ≈ 31vw, 2 sm ≈ 47vw, 1 xs ≈ 96vw. MUI breakpoints: sm 600 / md 900
 // / lg 1200 (GameGrid.tsx).
-export const CARD_IMG_SIZES = '(max-width: 600px) 96vw, (max-width: 900px) 47vw, (max-width: 1200px) 31vw, 17vw';
+export const CARD_IMG_SIZES = '(min-width: 1200px) 17vw, (min-width: 900px) 31vw, (min-width: 600px) 47vw, calc(100vw - 48px)';
 export const TAG_DISPLAY_LIMIT = 20;
 export const OVERLAY_OPACITY = 0.5;
 

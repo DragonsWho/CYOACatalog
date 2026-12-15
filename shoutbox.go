@@ -673,7 +673,7 @@ func shoutboxNotify(app core.App, actorID, text, replyToID, messageID, channelID
 			}
 			if coalesced {
 				n.Set("actor", actorID)
-				n.Set("created", msg.GetDateTime("created"))
+				n.SetRaw("created", msg.GetDateTime("created")) // Set() is a no-op on an autodate field
 			}
 			read := chatReadCursors(tx, uid)[channelID] >= msg.GetDateTime("created").Time().UnixMilli()
 			n.Set("read", read)

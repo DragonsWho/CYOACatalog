@@ -86,6 +86,7 @@ type trPublishPayload struct {
 	Dst         string `json:"dst"`
 	PlayURL     string `json:"play_url"`
 	Preview     bool   `json:"preview"`
+	Weekly      bool   `json:"weekly"`
 }
 
 func trPublishDone(c trCtx, job *core.Record) error {
@@ -282,9 +283,10 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	}
 	trPruneSlot(app, dst, p.HostingSlug)
 
-	// No catalogue card yet: the worker builds one in the publication queue (tr_card.go).
+	// No catalogue card yet: the worker builds one in the publication queue (tr_card.go). A Publish
+	// pressed on the desk is the release decision: the ready card goes straight to the drip queue.
 	if proj.GetString("game") == "" {
-		if j, err := c.enqueueCard(p.Key, ""); err == nil {
+		if j, err := c.enqueueCard(p.Key, "", !p.Weekly); err == nil {
 			result["card_job"] = j.Id
 		}
 	}

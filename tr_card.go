@@ -4,8 +4,10 @@
 //     catalogue card then gets a tr_card job: the worker rebuilds the original's queue row
 //     (game_pipeline_state, awaiting_review) into the translation's card – title, description,
 //     screenshot of the released copy, desk tags (desk.py card --apply).
-//  2. The moderator previews that card here (/translate/mod), edits title/description/tags/cover and
-//     presses Add to queue (approved: the drip timer publishes it); Publish now is coordinator-only.
+//  2. A card built after a desk Publish goes to the drip queue by itself (trCardDone: approved).
+//     The general review (/moderator/review) hides translation-lane rows, so nothing waits there.
+//     An incomplete card, or one rebuilt with Prepare card, waits here (/translate/mod): edit
+//     title/description/tags/cover, then Add to queue; Publish now is coordinator-only.
 //  3. Whoever publishes the row (button or cron), pqAfterPublish links it back: tr_projects.game,
 //     Fresh (games.original_release) and the original language as a variant of the card.
 
@@ -13,6 +15,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
@@ -52,8 +55,40 @@ func (c trCtx) trCardRow(key string) (*core.Record, *trRelease) {
 	return nil, rel
 }
 
-func (c trCtx) enqueueCard(key, by string) (*core.Record, error) {
-	return workerEnqueue(c.app, "tr_card", map[string]any{"key": key, "by": by}, by, nil)
+// enqueueCard: queue=true → once the worker has built the card, trCardDone puts it in the drip queue.
+func (c trCtx) enqueueCard(key, by string, queue bool) (*core.Record, error) {
+	return workerEnqueue(c.app, "tr_card", map[string]any{"key": key, "by": by, "queue": queue}, by, nil)
+}
+
+// trCardDone: a card built after a desk Publish → approved (drip queue), like Add to queue.
+// A card without a screenshot, description or tags stays awaiting_review on /translate/mod.
+func (c trCtx) trCardDone(job *core.Record) error {
+	var p struct {
+		Key   string `json:"key"`
+		Queue bool   `json:"queue"`
+	}
+	if err := json.Unmarshal([]byte(job.GetString("payload")), &p); err != nil || !p.Queue || p.Key == "" {
+		return nil
+	}
+	row, _ := c.trCardRow(p.Key)
+	if row == nil || row.GetString("state") != "awaiting_review" {
+		return nil
+	}
+	if row.GetString("image") == "" || row.GetString("description") == "" || len(row.GetStringSlice("tags")) == 0 {
+		log.Printf("tr_card %s: card incomplete, left for /translate/mod", p.Key)
+		return nil
+	}
+	if m := row.GetString("publish_mode"); m == "" || m == "skip" {
+		row.Set("publish_mode", "create")
+	}
+	row.Set("state", "approved")
+	row.Set("error", "")
+	row.Set("attempts", 0)
+	if err := c.app.Save(row); err != nil {
+		return err
+	}
+	trNotifyCoordinator(c.app, "Translation card queued: "+row.GetString("title"), "after Publish on the desk", "/moderator/queue")
+	return nil
 }
 
 // trLinkPublished: a freshly published queue row that is a desk release → link the card.
@@ -122,6 +157,7 @@ func trCardJSON(app core.App, r *core.Record) map[string]any {
 func registerTrCardRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 	app := c.app
 	pqAfterPublish = append(pqAfterPublish, c.trLinkPublished)
+	workerDoneHooks["tr_card"] = func(app core.App, job *core.Record) error { return c.trCardDone(job) }
 
 	modOnly := func(e *core.RequestEvent, role string) error {
 		if !trIsMod(role) {
@@ -205,7 +241,7 @@ func registerTrCardRoutes(c trCtx, g trRouteGroup, wrap trWrap) {
 		if row != nil && row.GetString("state") != "awaiting_review" && row.GetString("state") != "uploaded" {
 			return trErr(e, http.StatusConflict, "the card is already "+row.GetString("state"))
 		}
-		job, err := c.enqueueCard(p.key(), trAuthorID(e))
+		job, err := c.enqueueCard(p.key(), trAuthorID(e), false)
 		if err != nil {
 			return trErr(e, http.StatusServiceUnavailable, err.Error())
 		}

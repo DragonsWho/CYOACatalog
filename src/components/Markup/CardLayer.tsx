@@ -13,7 +13,7 @@ import RemoveIcon from '@mui/icons-material/Remove';
 import CheckIcon from '@mui/icons-material/Check';
 import { useGameLab } from '../GameLab/flags';
 import { CardView, givesIn, MkCard, MkRule, pickText, priceText, ruleLine, rulesOf, upName, upsText, viewCard } from './model';
-import { dropTake, dropUp, takeCard, takeUp, upNext, upsOwned } from './play';
+import { dropTake, dropUp, paidWith, switchPay, takeCard, takeUp, upNext, upsOwned } from './play';
 import { cardLook, mkUi, useMk } from './store';
 import { CardStyle, styleCss } from './looks';
 import { GroupIcon, RuleIcon, hasRuleIcon } from './ui';
@@ -161,7 +161,8 @@ export default function CardLayer({ page }: { page: number }) {
         if (poly && !markup) { st.clipPath = `polygon(${poly.map(([x, y]) => `${x}% ${y}%`).join(',')})`; cls.push('mk-shp'); }
         else if (rulesLook === 'dim' && v.state !== 'ok') cls.push('mk-dim');
         if (sel) cls.push('mk-sel');
-        if (markup && gs.length) { cls.push('mk-ing'); (st as Record<string, string>)['--g'] = gs[0].col; }
+        const real = gs.find((g) => !g.tag) ?? gs[0]; // its colour: a group's, a tag's only when it has nothing else
+        if (markup && real) { cls.push('mk-ing'); (st as Record<string, string>)['--g'] = real.col; }
         if (open && !pointing) cls.push(open.includes(c.id) ? 'mk-open' : 'mk-out');
         if (pointed) cls.push('mk-pointed');
         const all = rulesOf(c, mk.ctx.groups).map((x) => x.r); // its own rules and its groups'
@@ -216,6 +217,18 @@ export default function CardLayer({ page }: { page: number }) {
                 <button type="button" aria-label="One more" disabled={full || (prefs.unmet === 'lock' && stuck(v))} onClick={(e) => { e.stopPropagation(); take(c, v, e.clientX, e.clientY); }}><AddIcon /></button>
               </Stepper>
             )}
+            {!markup && t && v.pays.length > 1 && gl('altPrice') && (() => {
+              const at = paidWith(game, c);
+              const next = v.pays[(at + 1) % v.pays.length];
+              return (
+                <Stepper pay>
+                  <button type="button" aria-label={`Pay with ${priceText(next)} instead`} title={`Paid with ${priceText(v.pays[at])} – tap: ${priceText(next)}`}
+                    onClick={(e) => { e.stopPropagation(); switchPay(game, c, { at: { x: e.clientX, y: e.clientY }, floats }); }}>
+                    ⇄ {priceText(v.pays[at])}
+                  </button>
+                </Stepper>
+              );
+            })()}
             {!markup && t && !pill && (pickCss ? prefs.chk : prefs.picked === 'check') && <span className="mk-check"><CheckIcon /></span>}
             {markup && (
               <span className="mk-head">
@@ -245,7 +258,7 @@ export default function CardLayer({ page }: { page: number }) {
           onClick={() => mkUi({ grp: { id: g.id, cards: g.cards }, fix: null, pop: null })}
           title={(g.rules ?? []).length ? `For every card here: ${(g.rules ?? []).map((r) => line(r)).join('; ')}` : undefined}
         >
-          <GroupIcon max={g.max} size={14} /><b>{g.n || 'unnamed group'}</b><i>{pickText(g)} · {g.cards.length}</i>
+          <GroupIcon max={g.max} size={14} /><b>{g.tag ? '# ' : ''}{g.n || 'unnamed group'}</b><i>{g.tag ? 'tag' : pickText(g)} · {g.cards.length}</i>
           {[...new Set((g.rules ?? []).map((r) => r.k))].filter(hasRuleIcon).map((k) => <RuleIcon key={k} k={k} size={13} />)}
         </button>
       ))}
@@ -258,7 +271,7 @@ export default function CardLayer({ page }: { page: number }) {
 }
 
 // − ×2 + on a card: its own taps, not the card's (no toggle, no long press), and not the page's double-tap zoom
-function Stepper({ children }: { children: ReactNode }) {
+function Stepper({ children, pay }: { children: ReactNode; pay?: boolean }) {
   const el = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     const n = el.current;
@@ -269,5 +282,5 @@ function Stepper({ children }: { children: ReactNode }) {
     n.addEventListener('touchend', stop, { passive: true });
     return () => { n.removeEventListener('touchstart', stop); n.removeEventListener('touchend', stop); };
   }, []);
-  return <span ref={el} className="mk-step" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>{children}</span>;
+  return <span ref={el} className={pay ? 'mk-step mk-pay' : 'mk-step'} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>{children}</span>;
 }

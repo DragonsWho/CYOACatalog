@@ -28,6 +28,12 @@ export interface MkRule {
   unit?: string | null;
   most?: boolean;        // requires points: at most n (the stat must not be above it), not at least
   ref?: MkRef;
+  // 2026-12-15 (written by moderators and the agent desk; the player's rule sheet keeps them as they are)
+  per?: number;          // cost_mod / cost_give / grants: once per this many takes of what it points at (1 = each)
+  unless?: string[];     // the rule is off while one of these cards is taken
+  gs?: string[];         // max_groups: the groups, of which at most n may have picks
+  ns?: number[];         // steps: what take 1, 2, … costs (in what the player pays; the last one repeats)
+  c?: Price[];           // alt: another price the player may pay instead of the card's
 }
 
 export type MkField = 'box' | 'name' | 'cost' | 'takes' | 'rules' | 'group' | 'ups';
@@ -74,8 +80,9 @@ export interface MkGroup {
   gone: boolean;          // "not a group": its cards stand alone
   shared?: boolean;       // changed by the shared (accepted) patch
   rules?: MkRule[];       // its own rules (GROUP_RULES): every card of it obeys them, cards that join later too
+  tag?: boolean;          // a tag: a named set of cards for rules to point at – no limit, no heading, keeps other groups
 }
-export type GroupRule = Pick<MkGroup, 'n' | 'max' | 'min' | 'free' | 'pool' | 'by' | 't'>;
+export type GroupRule = Pick<MkGroup, 'n' | 'max' | 'min' | 'free' | 'pool' | 'by' | 't' | 'tag'>;
 
 interface OpBase {
   id: string; at: number;
@@ -120,6 +127,7 @@ export interface RuleDef {
   need?: boolean;          // cards: one of / all / N of
   num?: 'cost' | 'count';  // a price change (mode, number, unit) or a plain number
   old?: boolean;           // written by the auto layer or older edits; shown, not offered (it lives on the group now)
+  staff?: boolean;         // written by moderators (agent desk); shown, not offered on the player's sheet
 }
 export const RULES: RuleDef[] = [
   { k: 'requires', label: 'Requires', hint: 'needs other cards, picks from a group, or points', common: true, about: ['cards', 'group', 'points'], need: true },
@@ -135,9 +143,13 @@ export const RULES: RuleDef[] = [
   { k: 'limit', label: 'Limit', hint: 'words – the number is set on the card’s group', common: false, about: [], old: true },
   { k: 'free_first', label: 'First N free', hint: 'words – set on the card’s group', common: false, about: [], old: true },
   { k: 'budget', label: 'Own budget', hint: 'words – set on the card’s group', common: false, about: [], old: true },
+  { k: 'alt', label: 'Or pay', hint: 'another price the player may pay instead', common: false, about: [], staff: true },
+  { k: 'steps', label: 'Price per take', hint: 'take 1 costs this, take 2 that…', common: false, about: [], staff: true },
+  { k: 'max_groups', label: 'Groups at most', hint: 'picks from at most N of these groups', common: false, about: [], staff: true },
+  { k: 'limit_as', label: 'Limit from a group', hint: 'as many picks here as are taken in another group', common: false, about: ['group'], staff: true },
 ];
 // what a group may hold (mirror of markupGroupRuleKinds on the server): the rest are about one card
-export const GROUP_RULES = ['requires', 'excludes', 'cost_mod', 'note'];
+export const GROUP_RULES = ['requires', 'excludes', 'cost_mod', 'note', 'grants', 'max_groups', 'limit_as'];
 
 // a card's rules and its groups' (g: the group a rule comes from); a group's rule about the group itself is skipped
 export interface CardRule { r: MkRule; g?: MkGroup }
@@ -155,8 +167,11 @@ export function rulesOf(card: MkCard, groups: ReadonlyMap<string, MkGroup> | MkG
 export function ruleKey(r: MkRule): string {
   const cards = [...(r.cards ?? [])].sort().join(',');
   const n = (v: number | undefined) => (v == null ? '' : String(v));
-  const key = [r.k, cards, r.g ?? '', n(r.n), n(r.need), r.mode === 'add' ? '' : r.mode ?? '', (r.unit ?? '').trim().toLowerCase(), String(r.most === true)].join('|');
-  return !cards && !r.g && r.n == null ? `${key}|${(r.t ?? '').trim()}` : key;
+  let key = [r.k, cards, r.g ?? '', n(r.n), n(r.need), r.mode === 'add' ? '' : r.mode ?? '', (r.unit ?? '').trim().toLowerCase(), String(r.most === true)].join('|');
+  // the 2026-12 fields, only when there: keys of older rules stay as they were
+  const extra = [n(r.per), [...(r.unless ?? [])].sort().join(','), [...(r.gs ?? [])].sort().join(','), r.ns ? JSON.stringify(r.ns) : '', r.c ? JSON.stringify(r.c) : ''].join(';');
+  if (extra !== ';;;;') key += `|${extra}`;
+  return !cards && !r.g && r.n == null && !r.gs?.length && !r.ns && !r.c ? `${key}|${(r.t ?? '').trim()}` : key;
 }
 
 export const ruleDef = (k: string): RuleDef => RULES.find((r) => r.k === k) ?? { k, label: k, hint: '', common: false, about: [] };
@@ -206,7 +221,7 @@ export function applyOps(auto: MkCard[], autoGroups: MkGroup[], ops: MkOp[]): { 
   const mark = (c: MkCard, f: MkField) => { if (!c.edited.includes(f)) c.edited.push(f); };
   for (const o of ops) {
     if (o.op === 'sec') {
-      const rule: GroupRule = { n: o.n, max: o.max, min: o.min, free: o.free, pool: o.pool, by: o.by, t: o.t };
+      const rule: GroupRule = { n: o.n, max: o.max, min: o.min, free: o.free, pool: o.pool, by: o.by, t: o.t, tag: o.tag || undefined };
       const g = gs.get(o.g);
       if (g) Object.assign(g, rule, { edited: true, gone: false });
       else gs.set(o.g, { id: o.g, page: o.page, b: null, ...rule, cards: [], col: '', from: 'mine', edited: false, gone: false });
@@ -274,6 +289,7 @@ export interface MkCtx {
   inGroup: ReadonlyMap<string, number>;                 // group → takes of its cards
   spent: ReadonlyMap<string, Map<string, number>>;      // group → unit → what its taken cards cost
   max: ReadonlyMap<string, number>;                     // group → its limit with the taken cards' changes
+  capped: ReadonlySet<string>;                          // groups whose limit comes from another group (limit_as): 0 = none may be taken
   gives: ReadonlyMap<string, Give[]>;                   // card id or 'g:<group>' → price changes from taken cards
 }
 
@@ -303,12 +319,25 @@ export function mkCtx(cards: MkCard[], groups: MkGroup[], times: ReadonlyMap<str
       // a group without a limit stays without one
       if (r.k === 'limit_mod' && r.g && r.n && max.get(r.g)) max.set(r.g, Math.max(1, max.get(r.g)! + r.n * k));
       if (r.k === 'cost_give' && r.n != null) {
-        const give: Give = { by: c.id, mode: r.mode ?? 'add', n: r.n, unit: r.unit ?? null };
+        if (r.unless?.some((i) => (times.get(i) ?? 0) > 0)) continue;
+        // per: the change counts once per that many takes of the giver (add only)
+        const k2 = r.per && (r.mode ?? 'add') === 'add' ? Math.floor(k / r.per) : 1;
+        if (!k2) continue;
+        const give: Give = { by: c.id, mode: r.mode ?? 'add', n: r.n * k2, unit: r.unit ?? null };
         for (const key of r.g ? [`g:${r.g}`] : r.cards ?? []) gives.set(key, [...(gives.get(key) ?? []), give]);
       }
     }
   }
-  return { byId, groups: gs, times, cur, inGroup, spent, max, gives };
+  // "as many as taken in that group" (limit_as, a group's own rule): over its own limit, 0 included
+  const capped = new Set<string>();
+  for (const g of gs.values()) {
+    for (const r of g.rules ?? []) {
+      if (r.k !== 'limit_as' || !r.g || !gs.has(r.g) || r.unless?.some((i) => (times.get(i) ?? 0) > 0)) continue;
+      max.set(g.id, Math.max(0, Math.floor((inGroup.get(r.g) ?? 0) * (r.n ?? 1))));
+      capped.add(g.id);
+    }
+  }
+  return { byId, groups: gs, times, cur, inGroup, spent, max, capped, gives };
 }
 
 export type RuleState = 'ok' | 'unmet' | 'clash';
@@ -320,6 +349,8 @@ export interface CardView {
   price: Price[];         // the price of a take: discounts, free picks, the group's pool
   mods: string[];         // "−2 Staff"
   grps: GrpView[];        // its groups
+  pays: Price[][];        // what it may be paid with: [its price, …the "or pay" ones] (one = no choice)
+  pay: number;            // the one this view is priced in (index in pays)
 }
 
 const modText = (mode: CostMode, n: number) => (mode === 'mul' ? `×${n}` : mode === 'set' ? `=${n}` : `${n > 0 ? '+' : '−'}${Math.abs(n)}`);
@@ -338,15 +369,30 @@ export function modPrice(price: Price[], unit: string | null | undefined, mode: 
   price[at] = [mode === 'mul' ? Math.round(d * n) : mode === 'set' ? -Math.abs(n) : d < 0 ? Math.min(0, d - n) : d - n, p[1]];
 }
 
+// a gain added to a price part (it may turn a cost into a gain – a bonus, not a discount)
+function gain(price: Price[], unit: string | null | undefined, n: number) {
+  const at = price.findIndex((p) => unitKey(p[1]) === unitKey(unit));
+  if (at >= 0) price[at] = [price[at][0] + n, price[at][1]];
+  else if (!unit && price.length) price[0] = [price[0][0] + n, price[0][1]];
+  else price.push([n, unit ?? null]);
+}
+const nth = (k: number) => (k === 1 ? '' : k === 2 ? '2nd ' : k === 3 ? '3rd ' : `${k}th `);
+
+// the prices a card may be paid with: its own, then its "or pay" rules
+export const paysOf = (card: MkCard): Price[][] => [card.c, ...card.rules.filter((r) => r.k === 'alt' && r.c?.length).map((r) => r.c!)];
+
 // What the build says about this card. Only rules that point at something can tell; the rest stay hints.
 // x = the whole build: requirements, limits and discounts look at all of it, whatever the order of taking.
 // before = the takes made earlier than the one being priced: free picks, a group's pool and a growing price go by
 // the order (the first picks are the free ones). Absent = the next take, after everything in the build.
-export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
+// pay = which of its prices (paysOf) the take is paid with; 0 = its own.
+export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x, pay = 0): CardView {
   const why: string[] = [];
   let state: RuleState = 'ok';
   let hard = false;
-  const price: Price[] = card.c.map((p) => [p[0], p[1]]);
+  const pays = paysOf(card);
+  if (!pays[pay]) pay = 0;
+  const price: Price[] = pays[pay].map((p) => [p[0], p[1]]);
   const mods: string[] = [];
   const name = (i: string) => x.byId.get(i)?.n || '?';
   const names = (ids: string[]) => ids.map(name).join(', ');
@@ -365,11 +411,16 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
     if (JSON.stringify(price) !== was) mods.push(`${modText(mode, flip ? -n : n)} ${by}`);
   };
 
-  for (const { r } of rulesOf(card, x.groups)) {
+  for (const { r, g: from } of rulesOf(card, x.groups)) {
+    if (r.unless?.some(has)) continue; // switched off by a taken card
     const ids = (r.cards ?? []).filter((i) => i !== card.id && x.byId.has(i) && !x.byId.get(i)!.gone);
     const got = ids.filter(has);
     const grp = r.g ? x.groups.get(r.g) : undefined;
     const inG = grp ? (x.inGroup.get(grp.id) ?? 0) - (card.gs.includes(grp.id) ? countIn(grp, mine) : 0) : 0; // the other cards' takes there
+    // per: how many times the change counts – once per that many takes of its cards / in its group
+    const count = ids.length ? got.reduce((a, i) => a + (x.times.get(i) ?? 0), 0) : inG;
+    const times = r.per ? Math.floor(count / r.per) : 1;
+    const what = ids.length ? names(got) : grp ? gname(grp.id) : '';
     if (r.k === 'requires') {
       if (ids.length) {
         const want = r.need == null ? 1 : r.need === 0 ? ids.length : Math.min(r.need, ids.length);
@@ -384,16 +435,39 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
       if (got.length) clash(`Not with ${names(got)}`);
       else if (grp && inG > 0) clash(`Not with ${gname(grp.id)}`);
     } else if (r.k === 'cost_mod' && r.n != null) {
-      if (ids.length ? got.length > 0 : !!grp && inG > 0) mod(r.mode ?? 'add', r.n, r.unit, ids.length ? names(got) : gname(grp!.id));
+      const per = r.per && (r.mode ?? 'add') === 'add';
+      if (per ? times > 0 : ids.length ? got.length > 0 : !!grp && inG > 0) mod(r.mode ?? 'add', per ? r.n * times : r.n, r.unit, per ? `for ${count} of ${what}` : what);
     } else if (r.k === 'scale' && r.n && earlier) {
       mod('add', r.n * earlier, r.unit, `take ${earlier + 1}`);
+    } else if (r.k === 'steps' && r.ns?.length && pay === 0) {
+      // the price of this take as the list says (the last one repeats)
+      const v = r.ns[Math.min(earlier, r.ns.length - 1)];
+      const at = partOf(price, r.unit);
+      const was = JSON.stringify(price);
+      if (price[at]) price[at] = [-v, price[at][1]]; else price.push([-v, r.unit ?? null]);
+      if (earlier && JSON.stringify(price) !== was) mods.push(`take ${earlier + 1}`);
+    } else if (r.k === 'grants' && r.n) {
+      if (from && !ids.length && !grp) {
+        // a group's: every per-th pick of the group gives it ("every two give +1")
+        const k = (before.inGroup.get(from.id) ?? 0) + 1;
+        if (k % (r.per ?? 1) === 0) { gain(price, r.unit, r.n); mods.push(`${r.n > 0 ? '+' : '−'}${Math.abs(r.n)}${r.unit ? ` ${r.unit}` : ''} for the ${nth(r.per ?? 1)}pick`); }
+      } else if (ids.length || grp ? times > 0 && (r.per || (ids.length ? got.length > 0 : inG > 0)) : true) {
+        const v = r.n * times;
+        gain(price, r.unit, v);
+        mods.push(`${v > 0 ? '+' : '−'}${Math.abs(v)}${r.unit ? ` ${r.unit}` : ''}${what ? ` ${r.per ? `for ${count} of` : 'with'} ${what}` : ''}`);
+      }
+    } else if (r.k === 'max_groups' && r.gs?.length && r.n) {
+      const used = r.gs.filter((g) => x.groups.has(g) && (x.inGroup.get(g) ?? 0) > 0);
+      const list = r.gs.filter((g) => x.groups.has(g)).map(gname).join(', ');
+      if (mine && used.length > r.n) clash(`Picks from at most ${r.n} of ${list}`);
+      else if (!mine && used.length >= r.n && !card.gs.some((g) => used.includes(g))) unmet(`Picks from at most ${r.n} of ${list} – ${used.length} have picks`);
     }
   }
   // the other side: taken cards that exclude this one, or change its price
   for (const [id, k] of x.times) {
     const t = k > 0 ? x.byId.get(id) : undefined;
     if (!t || t.id === card.id) continue;
-    if (rulesOf(t, x.groups).some(({ r }) => r.k === 'excludes' && (r.cards?.includes(card.id) || (!!r.g && card.gs.includes(r.g))))) clash(`${t.n} is not with this`);
+    if (rulesOf(t, x.groups).some(({ r }) => r.k === 'excludes' && !r.unless?.some(has) && (r.cards?.includes(card.id) || (!!r.g && card.gs.includes(r.g))))) clash(`${t.n} is not with this`);
   }
   for (const gv of [...(x.gives.get(card.id) ?? []), ...card.gs.flatMap((g) => x.gives.get(`g:${g}`) ?? [])]) if (gv.by !== card.id) mod(gv.mode, gv.n, gv.unit, name(gv.by));
 
@@ -402,14 +476,16 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
   const again = !mine || card.takes !== 1; // one more take of it is possible at all
   for (const id of card.gs) {
     const g = x.groups.get(id);
-    if (!g) continue;
+    if (!g || g.tag) continue; // a tag only names cards for rules
     const n = x.inGroup.get(id) ?? 0;
     const max = x.max.get(id) ?? 0;
-    const gv: GrpView = { g, taken: n, max, full: max > 0 && n >= max, over: max > 0 && n > max };
+    const lim = max > 0 || x.capped.has(id); // capped: 0 is a limit too (nothing taken in the other group yet)
+    const gv: GrpView = { g, taken: n, max, full: lim && n >= max, over: lim && n > max };
     grps.push(gv);
     const step = g.by === 'cards' && mine ? 0 : 1; // what one more take of this card adds to the group
     if (gv.over && mine) clash(`${gname(id)}: ${n} taken, the limit is ${max}`);
-    else if (again && max > 0 && n + step > max) {
+    else if (again && lim && max === 0) unmet(`${gname(id)}: as many as taken in the group it follows – none yet`);
+    else if (again && lim && n + step > max) {
       if (max === 1 && !mine) unmet(`Only one of ${gname(id)} – ${names(g.cards.filter(has))} is taken`, true);
       else unmet(`${gname(id)}: ${n} of ${max} taken`);
     }
@@ -428,7 +504,7 @@ export function viewCard(card: MkCard, x: MkCtx, before: MkCtx = x): CardView {
       }
     }
   }
-  return { state, why, hard, price: price.filter((p) => p[0] !== 0), mods, grps };
+  return { state, why, hard, price: price.filter((p) => p[0] !== 0), mods, grps, pays, pay };
 }
 
 // ---------------------------------------------------------------- one currency renamed on many cards
@@ -516,6 +592,17 @@ export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string)
   const what = ids.length ? ids.map(cn).join(', ') : r.g ? `“${gn(r.g)}”` : '';
   const num = r.n == null ? '' : modText(r.mode ?? 'add', r.n);
   const u = r.unit ? ` ${r.unit}` : '';
+  const unless = r.unless?.length ? ` – unless ${r.unless.map(cn).join(', ')}` : '';
+  return ruleWords(r, ids, what, num, u, gn, gives) + unless;
+}
+function ruleWords(r: MkRule, ids: string[], what: string, num: string, u: string, gn: (id: string) => string, gives: boolean): string {
+  const each = r.per ? ` for ${r.per > 1 ? `every ${r.per}` : 'each'} taken of ${what}` : '';
+  if (r.k === 'alt' && r.c?.length) return `Or pay ${priceText(r.c)}`;
+  if (r.k === 'steps' && r.ns?.length) return `Price per take: ${r.ns.map((v) => priceText([[-v, r.unit ?? null]])).join(', ')}${r.ns.length > 1 ? ', then the last again' : ''}`;
+  if (r.k === 'max_groups' && r.gs?.length && r.n) return `Picks from at most ${r.n} of ${r.gs.map((g) => `“${gn(g)}”`).join(', ')}`;
+  if (r.k === 'limit_as' && r.g) return `As many picks as taken in ${what}${r.n != null && r.n !== 1 ? ` ×${r.n}` : ''}`;
+  if (r.k === 'grants' && r.n) return `Gives ${r.n > 0 ? '+' : '−'}${Math.abs(r.n)}${u}${r.per ? (what ? each : ` for every ${nth(r.per)}pick here`) : what ? ` with ${what}` : ''}`;
+  if (r.k === 'cost_mod' && r.n != null && r.per) return `${num}${u}${each}`;
   if (r.k === 'requires') {
     if (ids.length) return `Requires ${ids.length === 1 ? '' : r.need === 0 ? 'all of ' : r.need && r.need > 1 ? `${r.need} of ` : 'one of '}${what}`;
     if (r.g) return `Requires ${r.n ?? 1} from ${what}`;
@@ -523,14 +610,15 @@ export function ruleLine(r: MkRule, cn: (id: string) => string, gn: (id: string)
   }
   if (r.k === 'excludes' && what) return `Not with ${what}`;
   if (r.k === 'cost_mod' && r.n != null) return `${num}${u}${what ? ` with ${what}` : ''}`;
-  if (r.k === 'cost_give' && r.n != null && what) return `${what}: ${num}${u}`;
+  if (r.k === 'cost_give' && r.n != null && what) return `${what}: ${num}${u}${r.per ? ` for ${r.per > 1 ? `every ${r.per} takes` : 'each take'} of this` : ''}`;
   if (r.k === 'limit_mod' && r.n != null && r.g) return `${what}: ${num} picks`;
   if (r.k === 'force' && what) return `Takes ${what}`;
   if (r.k === 'scale' && r.n != null) return `Each next take ${gives ? 'gives' : 'costs'} ${Math.abs(r.n)} ${(gives ? r.n < 0 : r.n > 0) ? 'more' : 'less'}${u}`;
   return `${ruleDef(r.k).label}${r.t ? `: ${r.t}` : ''}`;
 }
 // does the rule point at something (else it is words: a hint only)
-export const ruleLinked = (r: MkRule): boolean => !!r.cards?.length || !!r.g || (r.n != null && (r.k === 'requires' || r.k === 'scale'));
+export const ruleLinked = (r: MkRule): boolean => !!r.cards?.length || !!r.g || (r.n != null && (r.k === 'requires' || r.k === 'scale' || r.k === 'grants'))
+  || !!r.gs?.length || !!r.ns?.length || !!r.c?.length;
 
 // an upgrade's name: the game's, else its place ("second upgrade" – no digits: a build pasted back as text would
 // read a number in a name as a price)

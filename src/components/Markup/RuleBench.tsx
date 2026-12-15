@@ -58,7 +58,7 @@ export function RuleRows({ rules, onEdit, onRemove, gives }: { rules: MkRule[]; 
 // "+ Requires", "+ Not with", … and the rest under More; extra = the sheet's own buttons after them
 export function RuleAdd({ defs, onNew, extra, more: moreExtra }: { defs: RuleDef[]; onNew: (k: string) => void; extra?: React.ReactNode; more?: React.ReactNode }) {
   const [more, setMore] = useState(false);
-  const rest = defs.filter((d) => !d.common && !d.old);
+  const rest = defs.filter((d) => !d.common && !d.old && !d.staff);
   return (
     <>
       <Strip>

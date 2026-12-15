@@ -9,7 +9,7 @@ export type GlFlag =
   | 'panelTop'
   | 'ocrSugg' | 'screenSugg' | 'tabHint' | 'aiNames'
   | 'cards' | 'ptsFloat' | 'cardDtap' | 'cardFixAsk' | 'fixChips' | 'frameTools' | 'frameNav' | 'grpSwap' | 'rePrice' | 'mkCredits'
-  | 'cardStyles' | 'cardShapes' | 'grpLeft'
+  | 'cardStyles' | 'cardShapes' | 'grpLeft' | 'altPrice'
   | 'ownZoom' | 'barCenter' | 'chatLock' | 'zoomCenter' | 'edgeSnap' | 'edgeArc' | 'barHold' | 'arcLog' | 'edgeSticky'
   | 'mdLine' | 'notePins' | 'noteMulti' | 'onceIntro' | 'buildTools';
 
@@ -19,6 +19,7 @@ export const TESTER_FLAGS: ReadonlySet<GlFlag> = new Set<GlFlag>([
   'bundlePages', 'textLayer', 'overlay', 'peek', 'autoLang', 'panelTop', 'ocrSugg', 'screenSugg', 'tabHint', 'aiNames', 'cards', 'ptsFloat', 'cardDtap', 'cardFixAsk', 'fixChips', 'frameTools', 'frameNav', 'grpSwap', 'rePrice', 'mkCredits', 'cardStyles', 'cardShapes', 'grpLeft', 'ownZoom', 'barCenter', 'chatLock', 'zoomCenter', 'edgeArc', 'barHold', 'edgeSticky',
   'mdLine', 'notePins', 'noteMulti', 'onceIntro', // notes as markdown + dots on the page (2026-11-26)
   'buildTools', // find in the build, select several (remove / into a section), fold sections (2026-11-26)
+  'altPrice', // "or pay": a taken card's other price, one tap (2026-12-15)
 ]);
 
 export const GameLabContext = createContext<ReadonlySet<GlFlag> | null>(null);

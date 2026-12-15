@@ -187,6 +187,11 @@ GL_NOTES.push(
     why: 'The author\'s decision 25.11: port from Brew (shapePoints + clip-path there). Round medallions, diamonds, slanted plates.',
   },
   {
+    id: 'altPrice', group: GL_GROUPS[5], title: 'A card with two prices: the player picks which to pay',
+    what: 'A card the markup gives an "or pay" price ("+2 Coins | +2 Gems", "5 CP or 10 GP") is taken with its own price; once taken it has a small ⇄ pill at the bottom left that shows what it is paid with now – a tap pays with the next price. Discounts and free picks still apply; the choice stays when prices recount.',
+    why: 'CafeAgent 15.12 (part 4): such prices could not be written. The author accepted the engine changes. Unticked: the card is always paid with its own price, the other one is only written in its rules.',
+  },
+  {
     id: 'grpLeft', group: GL_GROUPS[5], title: 'Picks left at the group heading',
     what: 'In play mode a group heading with a limit has a small "1/3" plate; group full – a check mark, over the limit – red.',
     why: 'The author\'s decision 25.11 (from Brew: budget badges). Now the limit is visible only in edit mode and in the rules badge (off by default).',

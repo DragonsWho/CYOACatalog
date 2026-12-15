@@ -224,6 +224,9 @@ func (s *markupState) apply(o markupOp) {
 		for _, k := range []string{"n", "max", "min", "free", "pool", "by", "t"} {
 			rule[k] = o[k]
 		}
+		if o["tag"] == true {
+			rule["tag"] = true
+		}
 		if g != nil {
 			g.Rule, g.Gone = rule, false
 		} else {
@@ -343,10 +346,26 @@ func mkRuleKey(r map[string]any) string {
 	}
 	key := strings.Join([]string{str("k"), strings.Join(cards, ","), str("g"), num("n"), num("need"), mode,
 		strings.ToLower(strings.TrimSpace(str("unit"))), fmt.Sprint(r["most"] == true)}, "|")
-	if len(cards) == 0 && str("g") == "" && num("n") == "" {
+	// the 2026-12 fields, only when there: keys of older rules stay as they were
+	unless, gs := mkStrs(r["unless"]), mkStrs(r["gs"])
+	sort.Strings(unless)
+	sort.Strings(gs)
+	if extra := num("per") + ";" + strings.Join(unless, ",") + ";" + strings.Join(gs, ",") + ";" + mkJSON(r["ns"]) + ";" + mkJSON(r["c"]); extra != ";;;;" {
+		key += "|" + extra
+	}
+	if len(cards) == 0 && str("g") == "" && num("n") == "" && len(gs) == 0 && r["ns"] == nil && r["c"] == nil {
 		key += "|" + strings.TrimSpace(str("t"))
 	}
 	return key
+}
+
+// mkJSON: a value as compact JSON ("" for none)
+func mkJSON(v any) string {
+	if v == nil {
+		return ""
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 // card returns a copy of a card with gone groups dropped (as applyOps does at the end).

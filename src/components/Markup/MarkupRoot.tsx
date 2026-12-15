@@ -57,6 +57,8 @@ const CSS = `
 .mk-step button{all:unset;width:30px;height:28px;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:14px;touch-action:manipulation}
 .mk-step button:active{background:rgba(255,255,255,.18)}
 .mk-step button:disabled{opacity:.3;cursor:default}
+.mk-pay{top:auto;right:auto;bottom:4px;left:4px}
+.mk-pay button{width:auto;padding:0 10px;font:700 12px/1 system-ui,sans-serif;color:var(--mk);white-space:nowrap}
 .mk-step svg{font-size:17px}
 .mk-layer .mk-c.mk-dim{background:rgba(8,8,10,.58)}
 .mk-layer .mk-c.mk-off{-webkit-backdrop-filter:grayscale(1) brightness(.8);backdrop-filter:grayscale(1) brightness(.8);background:rgba(110,110,110,.12);cursor:default}

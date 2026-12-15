@@ -580,7 +580,7 @@ func TestMarkupAgentPricesRound4(t *testing.T) {
 		t.Fatalf("if/else: %+v", l.Ops)
 	}
 	l = ok("#3 price 5 CP then 30 CP")
-	if r := rules(l); r[0]["k"] != "scale" || r[0]["n"] != float64(25) || !strings.Contains(l.Warn, "a third would cost 55 CP") {
+	if r := rules(l); r[0]["k"] != "steps" || fmt.Sprint(r[0]["ns"]) != "[5 30]" || r[0]["unit"] != "CP" {
 		t.Fatalf("then: %+v %s", r, l.Warn)
 	}
 	// unit X => Y: prices, rules and the budget
@@ -684,4 +684,103 @@ func TestMarkupAgentRepeatedPage(t *testing.T) {
 	if !strings.Contains(txt, "REPEATED PAGE: p1 repeats p0 (4 of 4 card names the same)") || !strings.Contains(txt, "del") {
 		t.Fatalf("repeated page:\n%s", txt)
 	}
+}
+
+// The engine rules of 2026-12-15 written on the agent desk and taken by the server's checks.
+func TestMarkupAgentEngineRules(t *testing.T) {
+	env := newMkEnv(t)
+	mod := env.user("Moder", true)
+	fresh := func() *markupState { st, _ := env.s.state(mkGameKey, env.s.accepted(mkGameKey), 0); return st }
+	send := func(text string) []agLine {
+		t.Helper()
+		lines, ops, bad := agentCommands(fresh(), text, "")
+		if bad {
+			t.Fatalf("%s: %+v", text, lines)
+		}
+		if _, _, err := env.s.create(mkGameKey, mod, ops); err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		return lines
+	}
+	bad := func(text, want string) {
+		t.Helper()
+		lines, _, b := agentCommands(fresh(), text, "")
+		if !b || !strings.Contains(fmt.Sprint(lines), want) {
+			t.Fatalf("%s: want %q, got %+v", text, want, lines)
+		}
+	}
+	rule := func(card, k string) map[string]any {
+		t.Helper()
+		st := fresh()
+		n := numberState(st)
+		for id, no := range n.cardNo {
+			if fmt.Sprintf("#%d", no) != card {
+				continue
+			}
+			for _, x := range st.Cards[id].Rules {
+				if m, _ := x.(map[string]any); m != nil && m["k"] == k {
+					return m
+				}
+			}
+		}
+		t.Fatalf("%s has no %s rule", card, k)
+		return nil
+	}
+	// or pay; price per take; unless; each
+	send("#1 price 5 CP | 10 GP | +2 Gems")
+	if r := rule("#1", "alt"); fmt.Sprint(r["c"]) != "[[-10 GP]]" {
+		t.Fatalf("alt: %v", r)
+	}
+	send("#1 price 5 CP | 12 GP") // the other "or" prices go
+	if st := fresh(); fmt.Sprint(st.Cards[st.cOrder[0]].Rules) != "[map[id:a0 k:note t:sharp] map[c:[[-12 GP]] id:"+rule("#1", "alt")["id"].(string)+" k:alt t:Or pay 12 GP]]" {
+		t.Fatalf("alt replaced: %v", st.Cards[st.cOrder[0]].Rules)
+	}
+	send("#2 price 5 then 30 then 60")
+	if r := rule("#2", "steps"); fmt.Sprint(r["ns"]) != "[5 30 60]" {
+		t.Fatalf("steps: %v", r)
+	}
+	bad("#2 price 5 CP then 3 GP", "one currency")
+	send("#3 excludes #1 unless #2")
+	if r := rule("#3", "excludes"); fmt.Sprint(r["unless"]) == "[]" || !strings.Contains(r["t"].(string), "unless") {
+		t.Fatalf("unless: %v", r)
+	}
+	send("#3 cost_mod -1 CP with g1 each 2")
+	if r := rule("#3", "cost_mod"); r["per"] != float64(2) {
+		t.Fatalf("each: %v", r)
+	}
+	bad("#3 cost_mod x2 with g1 each", "only a +/- change")
+	send("#3 grants +1 CP with #1 | #2 each")
+	if r := rule("#3", "grants"); r["n"] != float64(1) || r["per"] != float64(1) || r["cards"] == nil {
+		t.Fatalf("grants: %v", r)
+	}
+	bad("#3 grants +1 CP each 2", "count what")
+	// a tag; group rules; max as; at most
+	lines := send("tag new p0 Fire; cards #1,#3")
+	st := fresh()
+	tag := st.gOrder[len(st.gOrder)-1]
+	if st.Groups[tag].Rule["tag"] != true || !contains(st.card(st.cOrder[0]).Gs, st.gOrder[0]) || !contains(st.card(st.cOrder[0]).Gs, tag) {
+		t.Fatalf("tag keeps their group: %+v", lines)
+	}
+	bad("g2 max 2", "is a tag")
+	send("group new p0 Other; cards #1") // a move into another group keeps the tag
+	if !contains(fresh().card(st.cOrder[0]).Gs, tag) {
+		t.Fatal("a move dropped the tag")
+	}
+	send("#2 requires 2 of g2")
+	send("g1 grants +1 CP each 2; requires #1 unless #2")
+	g1 := fresh().Groups[st.gOrder[0]]
+	if len(g1.Rules) != 2 {
+		t.Fatalf("group rules: %v", g1.Rules)
+	}
+	send("group new p0 Extra; cards #2\ng4 max as g1 x2\ng1,g4 at most 1")
+	st = fresh()
+	g3 := st.Groups[st.gOrder[3]]
+	if len(g3.Rules) != 2 || len(fresh().Groups[st.gOrder[0]].Rules) != 3 {
+		t.Fatalf("max as / at most: %v / %v", g3.Rules, st.Groups[st.gOrder[0]].Rules)
+	}
+	if !strings.Contains(numberState(st).groupLine(tag), "TAG") {
+		t.Fatal("state line says tag")
+	}
+	bad("g1,g4 at most 2", "one less than the groups")
+	bad("g4 max as g4", "another group")
 }

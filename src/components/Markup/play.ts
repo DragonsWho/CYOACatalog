@@ -5,7 +5,7 @@ import { Cost, Cur, autoShort, nameForUnit, resolveUnit } from '../Notebook/v2/f
 import { Line, NewEv, State, activeRun, addCurrency, addPick, derive, dropIds, ensureRun as ensureRunNb, livePicks, patchCurrency, push, snapshot } from '../Notebook/v2/store';
 import { nbHost } from '../Notebook/v2/bridge';
 import { PointDelta, floatPoints } from './floats';
-import { CardView, MkCard, Price, mkCtx, priceText, upLabel, viewCard } from './model';
+import { CardView, MkCard, Price, mkCtx, paysOf, priceText, upLabel, viewCard } from './model';
 import { Taken, mkState, secOf } from './store';
 
 const GREEN = '#81c784';
@@ -240,7 +240,38 @@ export function dropUp(game: string, card: MkCard, t: Taken, o: TapOpts = {}) {
 // priced and the player has not touched by hand; typed lines and hand-edited ones stay as they are. Takes are
 // priced in their order (the first picks of a group are the free ones). Returns the number of lines changed.
 let streak = 0;
-export function reprice(game: string, o: TapOpts = {}): number {
+
+// Which of a card's prices (paysOf: its own, then "or pay") a line was paid with: the first "or" price whose
+// currencies hold all of the line's while its own price's do not. Discounts change amounts, never currencies.
+function payOfLine(run: string, card: MkCard, costs: Cost[]): number {
+  const pays = paysOf(card);
+  if (pays.length < 2) return 0;
+  const have = costs.filter((c) => c.delta).map((c) => c.cur);
+  const curs = (p: Price[]) => new Set((costsFor(run, p.map(([d, u]): Price => [d || -1, u]), false) ?? []).map((c) => c.cur));
+  const own = curs(pays[0]);
+  if (!have.length || have.every((c) => own.has(c))) return 0;
+  for (let i = 1; i < pays.length; i++) { const s = curs(pays[i]); if (have.every((c) => s.has(c))) return i; }
+  return 0;
+}
+
+// the price a taken card is paid with now (its last take's line); 0 = its own
+export function paidWith(game: string, card: MkCard): number {
+  const d = snapshot();
+  const run = activeRun(d, game);
+  if (!run) return 0;
+  let at = 0;
+  for (const { pick } of livePicks(d, run)) if (pick.card?.key === card.id && pick.card.up == null) at = payOfLine(run, card, pick.costs);
+  return at;
+}
+
+// "or pay": the card's takes are paid with its next price (lines a tap priced and the player has not touched)
+export function switchPay(game: string, card: MkCard, o: TapOpts = {}): number {
+  const n = paysOf(card).length;
+  if (n < 2) return 0;
+  return reprice(game, o, { card: card.id, pay: (paidWith(game, card) + 1) % n });
+}
+
+export function reprice(game: string, o: TapOpts = {}, force?: { card: string; pay: number }): number {
   const mk = mkState();
   const d = snapshot();
   const run = activeRun(d, game);
@@ -261,15 +292,17 @@ export function reprice(game: string, o: TapOpts = {}): number {
       continue;
     }
     if (pick.src === 'tap' && !hand) {
-      const v = viewCard(card, mk.ctx, mkCtx(mk.cards, mk.groups, seen, mk.cur));
-      const costs = costsFor(run, v.price, false); // a unit the build has no currency for: leave the line alone
+      const pay = force?.card === card.id ? force.pay : payOfLine(run, card, pick.costs);
+      const v = viewCard(card, mk.ctx, mkCtx(mk.cards, mk.groups, seen, mk.cur), pay);
+      // a unit the build has no currency for: leave the line alone – but an "or pay" the player chose makes its own
+      const costs = costsFor(run, v.price, force?.card === card.id);
       const memo = v.mods.join(', ');
       if (costs && (!same(costs, pick.costs) || memo !== (pick.memo ?? ''))) evs.push({ k: 'edit', target: pick.id, costs, memo, x: { auto: 1 } });
     }
     seen.set(card.id, (seen.get(card.id) ?? 0) + 1);
   }
   if (!evs.length) { streak = 0; return 0; }
-  if (++streak > 3) return 0; // prices that never settle would be a loop: stop until they do
+  if (!force && ++streak > 3) return 0; // prices that never settle would be a loop: stop until they do
   push(run, ...evs);
   if (o.floats && (listShown() ? mk.prefs.flOpen : mk.prefs.flBar)) showDiff(before, game, o.at);
   return evs.length;

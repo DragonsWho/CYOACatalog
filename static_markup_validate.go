@@ -24,16 +24,20 @@ var markupLim = struct {
 var markupRuleKinds = map[string]bool{
 	"requires": true, "excludes": true, "cost_mod": true, "cost_give": true, "limit_mod": true, "force": true, "scale": true,
 	"grants": true, "roll": true, "note": true, "limit": true, "free_first": true, "budget": true,
+	// 2026-12-15: another price to pay instead, a price per take, a cap on how many groups get picks, a group's
+	// limit taken from another group's picks
+	"alt": true, "steps": true, "max_groups": true, "limit_as": true,
 }
 
 // the rules a group may hold (mirror of GROUP_RULES in Markup/model.ts): what every card of it obeys
-var markupGroupRuleKinds = map[string]bool{"requires": true, "excludes": true, "cost_mod": true, "note": true}
+var markupGroupRuleKinds = map[string]bool{"requires": true, "excludes": true, "cost_mod": true, "note": true,
+	"grants": true, "max_groups": true, "limit_as": true}
 
 var markupOpFields = map[string][]string{
 	"box": {"b"}, "name": {"n"}, "cost": {"c"}, "takes": {"takes"}, "rule": {"rule"}, "unrule": {"rid"},
 	"ups": {"ups"}, // a card's whole list of upgrades: [{n, c}], [] = none
 	"add": {"b", "n", "c"}, "del": {}, "undel": {}, "group": {"g", "on"},
-	"sec": {"g", "n", "max", "min", "free", "pool", "by", "t"}, "unsec": {"g"}, "ask": {"text"}, "mech": {"text"},
+	"sec": {"g", "n", "max", "min", "free", "pool", "by", "t", "tag"}, "unsec": {"g"}, "ask": {"text"}, "mech": {"text"},
 	// a group's own rule: every card of the group keeps it (cards that join later too); unlike a card's, only
 	// the kinds in markupGroupRuleKinds
 	"grule": {"g", "rule"}, "gunrule": {"g", "rid"},
@@ -47,7 +51,10 @@ var markupOpFields = map[string][]string{
 	"budget": {"n", "unit"},
 }
 var markupCommon = map[string]bool{"id": true, "at": true, "card": true, "page": true, "why": true, "ref": true, "share": true, "batch": true, "op": true}
-var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "most": true, "ref": true}
+var markupRuleFields = map[string]bool{"id": true, "k": true, "t": true, "cards": true, "need": true, "g": true, "n": true, "mode": true, "unit": true, "most": true, "ref": true,
+	// per: the change counts once per this many takes of what it points at; unless: cards that switch the rule off;
+	// gs: groups (max_groups); ns: the price of take 1, 2, … (steps); c: a whole other price (alt)
+	"per": true, "unless": true, "gs": true, "ns": true, "c": true}
 
 // markupGame is what the checks need to know about the game: page sizes and existing keys.
 type markupGame struct {
@@ -304,6 +311,8 @@ func markupRefs(o markupOp) (cards, groups []string) {
 			if s, _ := r["g"].(string); s != "" {
 				groups = append(groups, s)
 			}
+			cards = append(cards, mkStrs(r["unless"])...)
+			groups = append(groups, mkStrs(r["gs"])...)
 		}
 		return cards, groups
 	case "group":
@@ -324,6 +333,8 @@ func markupRefs(o markupOp) (cards, groups []string) {
 			if s, _ := r["g"].(string); s != "" {
 				groups = append(groups, s)
 			}
+			cards = append(cards, mkStrs(r["unless"])...)
+			groups = append(groups, mkStrs(r["gs"])...)
 		}
 		return cards, groups
 	}
@@ -374,7 +385,7 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 		}
 	}
 	for _, k := range allowed {
-		if _, ok := o[k]; !ok && k != "pool" {
+		if _, ok := o[k]; !ok && k != "pool" && k != "tag" {
 			return fmt.Errorf("missing field %q – reload the page and try again", k)
 		}
 	}
@@ -494,12 +505,20 @@ func (g *markupGame) checkOp(o markupOp, newGroups, newCards map[string]bool) er
 		}
 		mx, ok1 := mkInt(o["max"], 0, markupLim.GroupNum)
 		mn, ok2 := mkInt(o["min"], 0, markupLim.GroupNum)
-		_, ok3 := mkInt(o["free"], 0, markupLim.GroupNum)
+		fr, ok3 := mkInt(o["free"], 0, markupLim.GroupNum)
 		if !ok1 || !ok2 || !ok3 || (mx > 0 && mn > mx) {
 			return fmt.Errorf("the group's at most / at least / free numbers are 0–%d, and min ≤ max", markupLim.GroupNum)
 		}
 		if by := o.str("by"); by != "takes" && by != "cards" {
 			return fmt.Errorf("a group counts by is takes or cards")
+		}
+		// a tag: a named set of cards for rules to point at – never a limit, free picks or points of its own
+		if t, ok := o["tag"]; ok && t != nil {
+			if b, ok := t.(bool); !ok {
+				return fmt.Errorf("a group's tag is true or false")
+			} else if b && (mx > 0 || mn > 0 || fr > 0 || o["pool"] != nil) {
+				return fmt.Errorf("a tag has no limit, free picks or points – it only names cards for rules")
+			}
 		}
 		if p, ok := o["pool"]; ok && p != nil {
 			pm, ok := p.(map[string]any)
@@ -658,7 +677,7 @@ func markupStyle(v any) error {
 
 func (g *markupGame) checkRule(r map[string]any, card string, hasCard, hasGroup func(string) bool) error {
 	// an optional field sent as null is a field not set (JSON writers differ), not a broken rule
-	for _, k := range []string{"cards", "need", "g", "n", "mode", "most", "ref"} {
+	for _, k := range []string{"cards", "need", "g", "n", "mode", "most", "ref", "per", "unless", "gs", "ns", "c"} {
 		if v, ok := r[k]; ok && v == nil {
 			delete(r, k)
 		}
@@ -709,6 +728,68 @@ func (g *markupGame) checkRule(r map[string]any, card string, hasCard, hasGroup 
 			return fmt.Errorf("the rule's at most is true or false (most)")
 		}
 	}
+	if v, ok := r["per"]; ok {
+		if _, ok := mkInt(v, 1, 99); !ok {
+			return fmt.Errorf("a rule's “each” counts every 1–99 takes")
+		}
+	}
+	if v, ok := r["unless"]; ok {
+		a, ok := v.([]any)
+		if !ok || len(a) == 0 || len(a) > markupLim.RuleCards {
+			return fmt.Errorf("a rule's “unless” names 1–%d cards", markupLim.RuleCards)
+		}
+		for _, c := range a {
+			if s, _ := c.(string); !hasCard(s) || s == card {
+				return fmt.Errorf("the rule's unless names a card: %w", g.errNoCard(s))
+			}
+		}
+	}
+	if v, ok := r["gs"]; ok {
+		a, ok := v.([]any)
+		if !ok || len(a) < 2 || len(a) > markupLim.RuleCards {
+			return fmt.Errorf("a rule about groups names 2–%d groups", markupLim.RuleCards)
+		}
+		for _, x := range a {
+			if s, _ := x.(string); !hasGroup(s) {
+				return fmt.Errorf("the rule names a group: %w", errNoGroup)
+			}
+		}
+	}
+	if v, ok := r["ns"]; ok {
+		a, ok := v.([]any)
+		if !ok || len(a) < 2 || len(a) > markupLim.Prices {
+			return fmt.Errorf("a price per take lists 2–%d prices", markupLim.Prices)
+		}
+		for _, x := range a {
+			if f, ok := mkNum(x); !ok || math.Abs(f) > markupLim.Delta {
+				return fmt.Errorf("a price per take is a number within ±%g", markupLim.Delta)
+			}
+		}
+	}
+	if v, ok := r["c"]; ok {
+		if err := prices(v); err != nil {
+			return fmt.Errorf("the other price: %w", err)
+		}
+	}
+	// what each new kind can't do without
+	switch r["k"] {
+	case "alt":
+		if a, _ := r["c"].([]any); len(a) == 0 {
+			return fmt.Errorf("“or pay” needs the other price")
+		}
+	case "steps":
+		if r["ns"] == nil {
+			return fmt.Errorf("a price per take needs the prices")
+		}
+	case "max_groups":
+		if n, ok := mkInt(r["n"], 1, 98); !ok || r["gs"] == nil || n >= len(r["gs"].([]any)) {
+			return fmt.Errorf("“picks from at most N groups” needs the groups and N below their count")
+		}
+	case "limit_as":
+		if r["g"] == nil {
+			return fmt.Errorf("“as many as in a group” needs the group")
+		}
+	}
 	if v, ok := r["mode"]; ok && v != "add" && v != "mul" && v != "set" {
 		return fmt.Errorf("the rule's mode is add, mul or set")
 	}
@@ -731,6 +812,18 @@ func (g *markupGame) checkRule(r map[string]any, card string, hasCard, hasGroup 
 		}
 	}
 	return nil
+}
+
+// mkStrs: the strings of a JSON list (anything else: none)
+func mkStrs(v any) []string {
+	a, _ := v.([]any)
+	var out []string
+	for _, x := range a {
+		if s, _ := x.(string); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func contains(a []string, s string) bool {

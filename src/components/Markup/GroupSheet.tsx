@@ -68,8 +68,9 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
   const rule: GroupRule = {
     n: n.trim(), max, min: max ? Math.min(int(minN), max) : int(minN), free: int(freeN),
     pool: int(poolN) ? { n: int(poolN), unit: poolU.trim() || null } : null, by, t: t.trim(),
+    ...(g?.tag ? { tag: true } : {}), // a tag stays a tag (made on the agent desk)
   };
-  const was: GroupRule | null = g ? { n: g.n, max: g.max, min: g.min, free: g.free, pool: g.pool, by: g.by, t: g.t } : null;
+  const was: GroupRule | null = g ? { n: g.n, max: g.max, min: g.min, free: g.free, pool: g.pool, by: g.by, t: g.t, ...(g.tag ? { tag: true } : {}) } : null;
   const chRule = !was || JSON.stringify(rule) !== JSON.stringify(was);
   const had = g?.cards ?? [];
   const added = cards.filter((c) => !had.includes(c));
@@ -82,7 +83,8 @@ function Sheet({ id, fresh, wide }: { id: string; fresh: boolean; wide: boolean 
   const reason = (whyOwn && whyText.trim()) || picked;
   const names = (ids: string[]) => ids.map((i) => mk.byId.get(i)?.n || '?');
   // a card usually has one group: one added here leaves the group it was in – unless asked to stay in both
-  const others = (c: string) => (mk.byId.get(c)?.gs ?? []).filter((x) => x !== id);
+  // tags never take part: a card joins a tag and keeps its group, and leaving for another group keeps its tags
+  const others = (c: string) => (g?.tag ? [] : (mk.byId.get(c)?.gs ?? []).filter((x) => x !== id && !mk.ctx.groups.get(x)?.tag));
   const leaving = added.filter((c) => others(c).length).length;
 
   const close = () => mkUi({ grp: null, point: null });

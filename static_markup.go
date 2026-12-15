@@ -110,7 +110,7 @@ type markupSvc struct {
 	purge  func(key string)
 	push   func(uids []string, title, body, url string)
 	bell   func(uid, ntype, actor, game string) bool // true = a new bell row (then a push goes too)
-	inline bool // tests: bake at once instead of the 10-minute debounce
+	inline bool                                      // tests: bake at once instead of the 10-minute debounce
 
 	files  sync.Map // content-hashed bundle files (page markup) → bytes
 	fbytes atomic.Int64
@@ -727,8 +727,8 @@ func (s *markupSvc) create(game string, a mkActor, ops []markupOp, hold ...bool)
 			}
 			for id, m := range gs {
 				in := false
-				for _, v := range m {
-					in = in || v
+				for x, v := range m {
+					in = in || v && !(st.Groups[x] != nil && st.Groups[x].Rule["tag"] == true) // a tag is not a group
 				}
 				if nm := []rune(""); !in && st.card(id) != nil && len(labels) < 6 { // the risk field is small
 					if nm = []rune(st.card(id).N); len(nm) > 40 {

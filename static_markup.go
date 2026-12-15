@@ -109,7 +109,7 @@ type markupSvc struct {
 	now    func() time.Time
 	purge  func(key string)
 	push   func(uids []string, title, body, url string)
-	bell   func(uid, ntype, actor, game string)
+	bell   func(uid, ntype, actor, game string) bool // true = a new bell row (then a push goes too)
 	inline bool // tests: bake at once instead of the 10-minute debounce
 
 	files  sync.Map // content-hashed bundle files (page markup) → bytes
@@ -144,7 +144,7 @@ type mkBakeSlot struct {
 
 func newMarkupSvc(app core.App, store staticStore) *markupSvc {
 	return &markupSvc{app: app, store: store, now: time.Now, purge: staticPurgeManifest,
-		bell: func(uid, ntype, actor, game string) { mkBellSave(app, uid, ntype, actor, game) },
+		bell: func(uid, ntype, actor, game string) bool { return mkBellSave(app, uid, ntype, actor, game) },
 		push: func(uids []string, title, body, url string) {
 			if pushEnabled() && len(uids) > 0 {
 				pushToUsers(app, uids, pushPayload{Title: title, Body: body, URL: url, Tag: "markup"})
@@ -1689,9 +1689,9 @@ func (s *markupSvc) blockAuthor(a mkActor, user, edit, why string, days int) (st
 }
 
 var mkNotifyTitle = map[string]string{
-	"accepted": "Your markup edit is out",
-	"rejected": "Your markup edit was turned down",
-	"changed":  "Someone changed a card after your markup edit",
+	"accepted": "Your markup is out",
+	"rejected": "Your markup was turned down",
+	"changed":  "Someone changed a card after your markup",
 }
 
 func (s *markupSvc) notifyHead(head *core.Record, kind, actor, why string) {
@@ -1719,12 +1719,15 @@ func (s *markupSvc) notify(uids []string, kind, actor, game, why string) {
 			gameID, page = m.Card, "?v="+url.QueryEscape(m.Version)
 		}
 	}
+	// One unread bell row per player, game and kind: a moderator going through 90 edits of one
+	// player must not ring 90 times. The push goes only with a new row.
+	fresh := uids[:0:0]
 	for _, u := range uids {
-		if s.bell != nil {
-			s.bell(u, "markup_"+kind, actor, gameID)
+		if s.bell == nil || s.bell(u, "markup_"+kind, actor, gameID) {
+			fresh = append(fresh, u)
 		}
 	}
-	if s.push != nil {
+	if s.push != nil && len(fresh) > 0 {
 		body := "Markup of " + game
 		if why != "" {
 			body += ": " + why
@@ -1733,7 +1736,7 @@ func (s *markupSvc) notify(uids []string, kind, actor, game, why string) {
 		if gameID != "" {
 			link = "/game/" + gameID + page
 		}
-		go s.push(uids, mkNotifyTitle[kind], body, link)
+		go s.push(fresh, mkNotifyTitle[kind], body, link)
 	}
 }
 
@@ -1754,11 +1757,32 @@ func (s *markupSvc) listening(uids []string) []string {
 	return out
 }
 
-// mkBellSave writes one bell row; a game id that is not a catalogue card is dropped, not fatal.
-func mkBellSave(app core.App, uid, ntype, actor, game string) {
+var mkBellMu sync.Mutex
+
+// mkBellSave: an unread row of this kind about this game is moved to the top (newest actor and time)
+// instead of a new one; older unread twins (from before the merge) are folded into it. A game id that
+// is not a catalogue card is dropped, not fatal. True = a new row was written.
+func mkBellSave(app core.App, uid, ntype, actor, game string) bool {
 	coll, err := app.FindCollectionByNameOrId("notifications")
 	if err != nil {
-		return
+		return false
+	}
+	mkBellMu.Lock()
+	defer mkBellMu.Unlock()
+	open, _ := app.FindRecordsByFilter("notifications",
+		"recipient = {:u} && type = {:t} && game = {:g} && read = false", "-created", 0, 0,
+		dbx.Params{"u": uid, "t": ntype, "g": game})
+	if len(open) > 0 {
+		n := open[0]
+		n.Set("actor", actor)
+		n.SetRaw("created", types.NowDateTime()) // Set() is a no-op on an autodate field
+		if err := app.Save(n); err != nil {
+			log.Printf("markup: bell %s for %s: %v", ntype, uid, err)
+		}
+		for _, old := range open[1:] {
+			_ = app.Delete(old)
+		}
+		return false
 	}
 	n := core.NewRecord(coll)
 	n.Set("recipient", uid)
@@ -1771,10 +1795,13 @@ func mkBellSave(app core.App, uid, ntype, actor, game string) {
 		err = app.Save(n)
 		if err != nil {
 			log.Printf("markup: bell %s for %s: %v", ntype, uid, err)
+			return false
 		}
 	} else if err != nil {
 		log.Printf("markup: bell %s for %s: %v", ntype, uid, err)
+		return false
 	}
+	return true
 }
 
 // ---------------------------------------------------------------- bake

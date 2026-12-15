@@ -147,10 +147,11 @@ func newMkEnv(t *testing.T) *mkEnv {
 	env.s.inline = true
 	env.s.purge = func(string) {}
 	env.s.push = nil
-	env.s.bell = func(uid, ntype, _, _ string) {
+	env.s.bell = func(uid, ntype, _, _ string) bool {
 		env.mu.Lock()
 		env.pushed = append(env.pushed, uid+":"+ntype)
 		env.mu.Unlock()
+		return true
 	}
 	env.s.now = func() time.Time { return env.now }
 	env.user(mkAgentName, false)
@@ -840,7 +841,9 @@ func TestMarkupGroupRules(t *testing.T) {
 	env := newMkEnv(t)
 	mod := env.user("Moder", true)
 	gid := "0:§spells"
-	rule := func(id, k, text string) map[string]any { return map[string]any{"id": id, "k": k, "t": text, "cards": []any{"0:bow"}} }
+	rule := func(id, k, text string) map[string]any {
+		return map[string]any{"id": id, "k": k, "t": text, "cards": []any{"0:bow"}}
+	}
 	res := env.send(mod,
 		mkOp("sec", "", "g", gid, "n", "Spells", "max", 0, "min", 0, "free", 0, "pool", nil, "by", "takes", "t", "", "batch", "b1"),
 		mkOp("group", "0:shield", "g", gid, "on", true, "batch", "b1"),
@@ -931,5 +934,58 @@ func TestMarkupSheetQueueRound6(t *testing.T) {
 	}
 	if n := env.s.sweepNoops(mkGameKey); n != 1 || env.stateOf(rec.Id) != "withdrawn" {
 		t.Fatalf("swept %d, %s", n, env.stateOf(rec.Id))
+	}
+}
+
+// One unread bell row per player, game and kind; a read row lets the next decision ring again.
+func TestMarkupBellFolds(t *testing.T) {
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Cleanup()
+	c := core.NewBaseCollection("notifications")
+	c.Fields.Add(&core.TextField{Name: "recipient"}, &core.TextField{Name: "type"}, &core.TextField{Name: "actor"},
+		&core.TextField{Name: "game"}, &core.BoolField{Name: "read"},
+		&core.AutodateField{Name: "created", OnCreate: true})
+	if err := app.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	rows := func(typ string) []*core.Record {
+		r, _ := app.FindRecordsByFilter("notifications", "recipient = 'u1' && type = {:t}", "", 0, 0, dbx.Params{"t": typ})
+		return r
+	}
+	// twins left from before the merge fold into one
+	for i := 0; i < 2; i++ {
+		n := core.NewRecord(c)
+		n.Load(map[string]any{"recipient": "u1", "type": "markup_accepted", "game": "g1"})
+		if err := app.Save(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := rows("markup_accepted")[0].GetDateTime("created")
+	time.Sleep(5 * time.Millisecond)
+	if mkBellSave(app, "u1", "markup_accepted", "m1", "g1") {
+		t.Fatal("an unread row exists: no new one")
+	}
+	got := rows("markup_accepted")
+	if len(got) != 1 || got[0].GetString("actor") != "m1" || !got[0].GetDateTime("created").After(first) {
+		t.Fatalf("folded: %d rows", len(got))
+	}
+	if !mkBellSave(app, "u1", "markup_rejected", "m1", "g1") || mkBellSave(app, "u1", "markup_rejected", "m1", "g1") {
+		t.Fatal("rejected: one new row, then folded")
+	}
+	if !mkBellSave(app, "u1", "markup_accepted", "m1", "g2") {
+		t.Fatal("another game: a row of its own")
+	}
+	got[0].Set("read", true)
+	if err := app.Save(got[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !mkBellSave(app, "u1", "markup_accepted", "m1", "g1") {
+		t.Fatal("after reading: a new row")
+	}
+	if n := len(rows("markup_accepted")); n != 3 {
+		t.Fatalf("accepted rows: %d", n)
 	}
 }

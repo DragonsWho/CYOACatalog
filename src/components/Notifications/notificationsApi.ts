@@ -72,9 +72,10 @@ export function notificationText(n: Notification, meId?: string): string {
     // In a DM "replied"/"mentioned" say nothing (only one peer). The row is per conversation, not
     // per message (shoutDMQuiet in shoutbox.go), so it reads as an invitation.
     shout_dm: `${actor} sent you a message`,
-    markup_accepted: `Your markup edit${onGame} is out`,
-    markup_rejected: `Your markup edit${onGame} was turned down`,
-    markup_changed: `${actor} changed a card after your markup edit${onGame}`,
+    // One row per game and kind (folded on the server), so the text fits one edit or ninety.
+    markup_accepted: `Your markup${onGame} is out`,
+    markup_rejected: `Your markup${onGame} was turned down`,
+    markup_changed: `${actor} changed a card after your markup${onGame}`,
   };
   return messages[n.type] ?? `${actor} interacted with you${onGame}`;
 }

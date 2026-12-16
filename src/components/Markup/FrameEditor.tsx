@@ -37,6 +37,8 @@ import PanToolOutlined from '@mui/icons-material/PanToolOutlined';
 import ZoomIn from '@mui/icons-material/ZoomIn';
 import ZoomOut from '@mui/icons-material/ZoomOut';
 import { useGameLab } from '../GameLab/flags';
+import { pageZoomed } from '../../utils/pageZoomed';
+import { useVisualViewportScale } from '../../utils/useVisualViewportScale';
 import { nbHost } from '../Notebook/v2/bridge';
 import { BAR_BG, BTN_BD, BTN_BG, FG, PANEL_BD } from '../Notebook/v2/look';
 import { BundleManifest, fileUrl } from '../StaticViewer/bundle';
@@ -310,6 +312,8 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
   };
 
   // ---- pointers
+  // the page came in zoomed by the browser: let its pinch through on the page area (utils/pageZoomed)
+  const pageScale = useVisualViewportScale();
   const pts = useRef(new Map<number, { x: number; y: number }>());
   type G =
     | { k: 'pan'; x: number; y: number; v: View; moved: boolean; hit: string | null | undefined } // hit undefined: a click changes nothing
@@ -330,6 +334,7 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
     vp.current?.setPointerCapture?.(e.pointerId);
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.current.size === 2) {
+      if (pageZoomed()) { g.current = null; return; } // the browser's pinch zooms the page out first
       const [a, b] = [...pts.current.values()];
       g.current = { k: 'pinch', d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, v: viewRef.current };
       return;
@@ -564,7 +569,7 @@ function Editor({ wide, page, first, draw: draw0 }: { wide: boolean; page: numbe
           onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onContextMenu={(e) => e.preventDefault()}
           data-hand={hand || space ? 1 : undefined} data-pan={panning ? 1 : undefined}
           sx={{
-            position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden', touchAction: 'none', cursor: draw ? 'crosshair' : 'grab',
+            position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden', touchAction: pageScale > 1.01 ? 'pinch-zoom' : 'none', cursor: draw ? 'crosshair' : 'grab',
             '&[data-hand], &[data-hand] *': { cursor: 'grab !important' }, '&[data-pan], &[data-pan] *': { cursor: 'grabbing !important' },
           }}
         >

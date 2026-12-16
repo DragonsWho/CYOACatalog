@@ -12,6 +12,7 @@ import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import CheckIcon from '@mui/icons-material/Check';
 import { useGameLab } from '../GameLab/flags';
+import { pageZoomed } from '../../utils/pageZoomed';
 import { CardView, givesIn, MkCard, MkRule, pickText, priceText, ruleLine, rulesOf, upName, upsText, viewCard } from './model';
 import { dropTake, dropUp, paidWith, switchPay, takeCard, takeUp, upNext, upsOwned } from './play';
 import { cardLook, mkUi, useMk } from './store';
@@ -92,7 +93,7 @@ export default function CardLayer({ page }: { page: number }) {
     if (fired) return; // the long press already answered
     const { clientX: x, clientY: y } = e;
     const el = e.currentTarget as HTMLElement;
-    if (!touch.current || !gl('cardDtap') || !el.closest('[data-lab="ownZoom"]')) { tap(c, x, y); return; }
+    if (!touch.current || !gl('cardDtap') || !el.closest('[data-lab="ownZoom"]') || pageZoomed()) { tap(c, x, y); return; } // page zoomed: own zoom is off
     // own zoom: the second tap of a double tap never clicks (the zoom eats it), so the first must wait for it
     wait.current?.();
     el.classList.add('mk-wait');

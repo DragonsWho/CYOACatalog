@@ -1,5 +1,6 @@
 // Own zoom for a static game (lab: ownZoom). The page itself never zooms (viewport meta, no pinch on the
-// stage, iPhone gesture events blocked), so fixed layers – the points bar, the sheet – stay glued to
+// stage, iPhone gesture events blocked; a page that came in zoomed gets the browser's pinch until it is back at 1),
+// so fixed layers – the points bar, the sheet – stay glued to
 // the screen. With the browser's pinch-zoom they can't: the compositor moves the zoomed page and a layer
 // placed from script follows a frame or more late (≈1 cm on a fast fling, author's phone 2026-11-04).
 // The game sits in a full-screen scroller: one finger scrolls natively (momentum, diagonals). Two
@@ -8,6 +9,7 @@
 
 import { RefObject, useEffect, useRef } from 'react';
 import { alog } from '../../../GameLab/arcLog';
+import { pageZoomed } from '../../../../utils/pageZoomed';
 
 const MAX = 5;
 const DOUBLE = 2.5;
@@ -34,9 +36,15 @@ export function useOwnZoom(
       const keep = prev.split(',').map((x) => x.trim()).filter((x) => x && !/^(maximum-scale|minimum-scale|user-scalable)=/.test(x));
       meta.content = [...keep, 'maximum-scale=1', 'user-scalable=no'].join(', ');
     }
-    const block = (e: Event) => e.preventDefault(); // iPhone ignores user-scalable=no
+    // the page may come in zoomed by the browser (utils/pageZoomed): its pinch stays on until the page is back at 1,
+    // or nothing could zoom it out (the stage is pan-only, gestures are blocked)
+    const block = (e: Event) => { if (!pageZoomed()) e.preventDefault(); }; // iPhone ignores user-scalable=no
     document.addEventListener('gesturestart', block);
     document.addEventListener('gesturechange', block);
+    const vv = window.visualViewport;
+    const syncTouch = () => { st.style.touchAction = pageZoomed() ? 'manipulation' : ''; };
+    syncTouch();
+    vv?.addEventListener('resize', syncTouch);
 
     const width = (z: number) => { cv.style.width = `${Math.round(base() * z)}px`; layout?.(z); };
     width(zoom.current);
@@ -91,6 +99,7 @@ export function useOwnZoom(
       cv.style.transform = `translate(${x - rx - r * (x0 - rx)}px, ${y - ry - r * (y0 - ry)}px) scale(${r})`;
     };
     const start = (e: TouchEvent) => {
+      if (pageZoomed()) { pinch = null; tap = null; return; } // the browser's own zoom first
       if (e.touches.length === 2) {
         const g = two(e.touches);
         const rc = cv.getBoundingClientRect();
@@ -153,6 +162,8 @@ export function useOwnZoom(
       window.removeEventListener('resize', resize);
       document.removeEventListener('gesturestart', block);
       document.removeEventListener('gesturechange', block);
+      vv?.removeEventListener('resize', syncTouch);
+      st.style.touchAction = '';
       if (meta) meta.content = prev;
       cv.style.transform = '';
       cv.style.transition = '';

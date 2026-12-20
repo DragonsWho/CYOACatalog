@@ -118,7 +118,7 @@ export default function AddGamePage() {
           onToggle={toggle}
           icon={<CloudUploadIcon />}
           title="Host your game files"
-          subtitle="Made a game with ICC or similar? Upload a ZIP and get your-name.cyoa.cafe."
+          subtitle="Made a game with ICC or similar? Upload it as an archive (ZIP, 7z, RAR) and get your-name.cyoa.cafe."
         >
           <Suspense
             fallback={

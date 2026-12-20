@@ -38,9 +38,30 @@ const MAX_PAGES = 300;
 const byName = (a: File, b: File) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 
+function PageThumbnail({ page, index }: { page: DraftPage; index: number }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    if (!page.localFile) return;
+    const url = URL.createObjectURL(page.localFile);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [page.localFile]);
+  return (
+    <Box
+      component="img"
+      src={page.localFile ? src || undefined : fileUrl(page, page.preview || page.page)}
+      alt={`Page ${index + 1}`}
+      loading="lazy"
+      decoding="async"
+      sx={{ width: 64, height: 48, objectFit: 'cover', objectPosition: 'top', borderRadius: 0.5, flexShrink: 0, bgcolor: 'background.default' }}
+    />
+  );
+}
+
 export default function DraftPages({
-  pages, setPages, ensureDraft, onBusyChange,
+  guest, pages, setPages, ensureDraft, onBusyChange,
 }: {
+  guest: boolean;
   pages: DraftPage[];
   setPages: React.Dispatch<React.SetStateAction<DraftPage[]>>;
   ensureDraft: () => Promise<string>;
@@ -71,14 +92,15 @@ export default function DraftPages({
     const files = Array.from(list).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|gif|bmp)$/i.test(f.name));
     if (!files.length) return;
     setError(null);
-    const room = MAX_PAGES - pages.length - queue.length;
+    const limit = guest ? 100 : MAX_PAGES;
+    const room = limit - pages.length - queue.length;
     if (room <= 0) {
-      setError(`A game can have at most ${MAX_PAGES} pages.`);
+      setError(`A game can have at most ${limit} pages.`);
       return;
     }
     const top = Math.max(0, ...pages.map((p) => p.pos), ...queue.map((x) => x.pos));
     const picked = files.sort(byName).slice(0, room);
-    if (picked.length < files.length) setError(`Only ${room} more page(s) fit – a game can have at most ${MAX_PAGES}.`);
+    if (picked.length < files.length) setError(`Only ${room} more page(s) fit – a game can have at most ${limit}.`);
     const stamp = Date.now().toString(36);
     const items: QItem[] = await Promise.all(picked.map(async (file, i) => ({
       key: `${stamp}-${Math.random().toString(36).slice(2, 8)}-${i}`,
@@ -86,7 +108,7 @@ export default function DraftPages({
     })));
     setBatch((b) => ({ ...b, total: b.total + items.filter((x) => x.status === 'waiting').length }));
     setQueue((q) => [...q, ...items]);
-  }, [pages, queue]);
+  }, [pages, queue, guest]);
 
   // The splitter returns [top, bottom]; each takes the item's place (bottom between it and the next page)
   // and may need another cut if it is still too tall.
@@ -120,15 +142,19 @@ export default function DraftPages({
       try {
         mark('compressing');
         const [part] = await processPage(item.file);
-        mark('uploading');
-        const draftId = await ensureDraft();
+        if (!guest) mark('uploading');
         let original: File | null = part.converted ? item.file : null;
         let cut = 0;
         if (item.group) {
           cut = (cutNo.current.get(item.group) ?? 0) + 1;
           original = sourced.current.has(item.group) ? null : (item.origin ?? null);
         }
-        const rec = await uploadPage(draftId, part, {
+        const rec: DraftPage = guest ? {
+          id: item.key, collectionId: '', collectionName: '', draft: '', page: '', preview: '', source: '',
+          width: part.width, height: part.height, pos: item.pos, name: item.file.name,
+          group: item.group ?? '', cut, size: part.page.size,
+          localFile: new File([part.page], item.file.name, { type: part.page.type }),
+        } : await uploadPage(await ensureDraft(), part, {
           pos: item.pos, name: (item.origin ?? item.file).name, group: item.group ?? '', cut, original,
         });
         if (item.group) {
@@ -145,12 +171,13 @@ export default function DraftPages({
         setQueue((q) => [...q]); // wake the loop for the next item
       }
     })();
-  }, [queue, ensureDraft, setPages]);
+  }, [queue, ensureDraft, setPages, guest]);
 
   const renumber = async (next: DraftPage[]) => {
     const changed = next.map((p, i) => ({ p, pos: i + 1 })).filter(({ p, pos }) => p.pos !== pos);
     setPages(next.map((p, i) => ({ ...p, pos: i + 1 })));
     try {
+      if (guest) return;
       for (const { p, pos } of changed) await setPagePos(p.id, pos);
     } catch (e) {
       setError(pbErrorText(e, 'Could not save the new order.'));
@@ -168,7 +195,7 @@ export default function DraftPages({
   const remove = async (p: DraftPage) => {
     setPages((ps) => ps.filter((x) => x.id !== p.id));
     try {
-      await deletePage(p.id);
+      if (!guest) await deletePage(p.id);
     } catch (e) {
       setError(pbErrorText(e, 'Could not delete the page.'));
     }
@@ -200,7 +227,7 @@ export default function DraftPages({
           />
         </Button>
         <Typography variant="body2" color="text.secondary">
-          Or drop images here. Pages are sorted by name and can be reordered.
+          Or drop images here. Pages are sorted by name and can be reordered.{guest && ' Up to 100 pages and 90 MB including the cover.'}
         </Typography>
       </Stack>
 
@@ -215,8 +242,7 @@ export default function DraftPages({
             sx={{ mb: 0.75 }}
           />
           <Typography variant="caption" color="text.secondary" component="div">
-            Please don't close this tab while pages are being compressed. Every page that finished is already
-            saved in this card – if you leave, come back and add the rest.
+            Please don't close this tab while pages are being compressed. {!guest && 'Finished pages are saved in this card.'}
           </Typography>
         </Alert>
       )}
@@ -242,14 +268,7 @@ export default function DraftPages({
             sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover', cursor: 'grab' }}
           >
             <DragIndicatorIcon fontSize="small" sx={{ color: 'text.secondary', display: { xs: 'none', sm: 'block' } }} />
-            <Box
-              component="img"
-              src={fileUrl(p, p.preview || p.page)}
-              alt={`Page ${i + 1}`}
-              loading="lazy"
-              decoding="async"
-              sx={{ width: 64, height: 48, objectFit: 'cover', objectPosition: 'top', borderRadius: 0.5, flexShrink: 0, bgcolor: 'background.default' }}
-            />
+            <PageThumbnail page={p} index={i} />
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
                 Page {i + 1}{p.cut ? ` (part ${p.cut})` : ''}
@@ -321,7 +340,7 @@ export default function DraftPages({
 
       {pages.length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-          {pages.length} page(s) uploaded{totalBytes ? ` · ${mb(totalBytes)} incl. originals` : ''}
+          {pages.length} page(s) {guest ? 'ready' : 'uploaded'} · {mb(totalBytes)}{!guest && ' incl. originals'}
         </Typography>
       )}
     </Box>

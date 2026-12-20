@@ -122,6 +122,7 @@ export default function SuggestLink() {
   const isUpload = kind === 'static' && files.length > 0;
   const uploadMB = files.reduce((s, f) => s + f.size, 0) / (1024 * 1024);
   const uploadTooBig =
+    (!signedIn && (files.length > 100 || uploadMB > 90)) ||
     files.length > MAX_UPLOAD_FILES ||
     files.some((f) => f.size > MAX_FILE_MB * 1024 * 1024);
 
@@ -132,7 +133,7 @@ export default function SuggestLink() {
     setResult(null);
     try {
       const batches: File[][] = [];
-      if (isUpload) {
+      if (isUpload && signedIn) {
         let cur: File[] = [];
         let curBytes = 0;
         for (const f of files) {
@@ -148,14 +149,14 @@ export default function SuggestLink() {
       }
 
       let body: FormData | string;
-      if (isUpload) {
+      if (isUpload || !signedIn) {
         const fd = new FormData();
         fd.append('source_url', url.trim());
         fd.append('type', rating);
         fd.append('kind', kind);
         fd.append('note', note.trim());
         fd.append('original', original ? 'true' : 'false');
-        batches[0].forEach((f) => fd.append('pages', f));
+        (signedIn ? batches[0] : files).forEach((f) => fd.append('pages', f));
         body = fd;
       } else {
         body = JSON.stringify({
@@ -167,7 +168,7 @@ export default function SuggestLink() {
         });
       }
       if (batches.length > 1) setUploadProgress(`Uploading batch 1 of ${batches.length}…`);
-      const res = await authedFetch('/api/pipeline/submit', { method: 'POST', body });
+      const res = await authedFetch(signedIn ? '/api/pipeline/submit' : '/api/create/guest', { method: 'POST', body });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.duplicate) {
         if (data.where === 'catalog' && data.game_id) {
@@ -196,7 +197,7 @@ export default function SuggestLink() {
         } else {
           setResult({
             severity: 'info',
-            node: <>This link is already in the queue – it will show up in the catalog once it's processed.</>,
+            node: <>This link is already in the review queue.</>,
           });
         }
       } else if (res.ok) {
@@ -224,7 +225,7 @@ export default function SuggestLink() {
           }
           : {
             severity: 'success',
-            node: <>Thanks! Your suggestion is in. A moderator will take a look, then our script picks it up – usually within a day or two. Track it below.</>,
+            node: <>Thanks! Your suggestion is in. A moderator will review it.{signedIn && ' Track it below.'}</>,
           });
         fetchMine();
         fetchQueue();
@@ -242,17 +243,9 @@ export default function SuggestLink() {
   return (
     <Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Send a game you found. We’ll check it and prepare the catalog card.
+        Send a game you found. We’ll check it and prepare the catalog card.{!signedIn && ' No account needed.'}
       </Typography>
 
-      {!signedIn ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          <Link component={RouterLink} to="/login">
-            Log in
-          </Link>{' '}
-          to suggest a game – it takes one click with Google/Discord.
-        </Alert>
-      ) : (
         <form onSubmit={handleSubmit}>
           <Stack
             spacing={2.5}
@@ -308,9 +301,10 @@ export default function SuggestLink() {
                   <>
                     <Typography variant="caption" color={uploadTooBig ? 'error' : 'text.secondary'}>
                       {files.length} image{files.length > 1 ? 's' : ''}, {uploadMB.toFixed(1)} MB
-                      {uploadTooBig &&
+                      {uploadTooBig && !signedIn && " – guest limit is 100 images and 90 MB total"}
+                      {uploadTooBig && signedIn &&
                         ` – max ${MAX_UPLOAD_FILES} files, ${MAX_FILE_MB} MB per file; upload to imgchest.com and paste the link instead`}
-                      {!uploadTooBig && uploadMB > BATCH_MB && ' – big pack, will upload in several batches'}
+                      {signedIn && !uploadTooBig && uploadMB > BATCH_MB && ' – big pack, will upload in several batches'}
                     </Typography>
                     <Button size="small" onClick={() => setFiles([])}>
                       Clear
@@ -325,6 +319,7 @@ export default function SuggestLink() {
                 Content rating
               </Typography>
               <ToggleButtonGroup
+                sx={{ width: { xs: '100%', sm: 'auto' }, '& button': { flex: { xs: 1, sm: 'initial' }, px: { xs: 0.5, sm: 1.5 } } }}
                 value={rating}
                 exclusive
                 size="small"
@@ -349,7 +344,7 @@ export default function SuggestLink() {
               inputProps={{ maxLength: 500 }}
             />
 
-            <FormControlLabel
+            {signedIn && <FormControlLabel
               control={<Checkbox size="small" checked={original} onChange={(e) => setOriginal(e.target.checked)} />}
               label={
                 <Box>
@@ -360,7 +355,7 @@ export default function SuggestLink() {
                 </Box>
               }
               sx={{ mt: -0.5, alignItems: 'flex-start' }}
-            />
+            />}
 
             <Stack direction="row" spacing={1.5} alignItems="center">
               <Button
@@ -379,7 +374,6 @@ export default function SuggestLink() {
             </Stack>
           </Stack>
         </form>
-      )}
 
       {result && (
         <Alert severity={result.severity} sx={{ mt: 2 }} onClose={() => setResult(null)}>

@@ -67,6 +67,7 @@ export default function AddGamePage() {
 }
 
 function CreatorHome() {
+  const { signedIn } = useContext(AuthContext);
   const [params, setParams] = useSearchParams();
   const tool = params.get('tool') || '';
   const view = Object.hasOwnProperty.call(TITLES, tool) ? tool : '';
@@ -137,7 +138,7 @@ function CreatorHome() {
             </Button>
           </Stack>
           <Typography color="text.secondary" sx={{ mb: 3 }}>
-            Share a find or publish your own CYOA.
+            {signedIn ? 'Share a find or publish your own CYOA.' : 'Suggest a game or submit a catalog card without an account.'}
           </Typography>
           <Stack spacing={1.5}>
             {paths.map((p) => (
@@ -182,7 +183,7 @@ function CreatorHome() {
                     {p.title}
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
-                    {p.text}
+                    {p.text}{p.id === 'host' && !signedIn && ' Sign in required.'}
                   </Typography>
                 </Box>
                 <ArrowForwardIcon sx={{ color: 'text.secondary', fontSize: 20 }} />

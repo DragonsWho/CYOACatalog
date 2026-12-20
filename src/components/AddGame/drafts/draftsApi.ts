@@ -26,6 +26,7 @@ export type Draft = RecordModel & {
 };
 
 export type DraftPage = RecordModel & {
+  localFile?: File;
   draft: string;
   pos: number;
   page: string;

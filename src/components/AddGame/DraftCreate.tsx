@@ -1,11 +1,11 @@
-// "Create a catalog card" with cards in progress. Everything the author types or
+// Guests stage a single submission locally. Everything a signed-in author types or
 // uploads is saved into a game_drafts record as they go – fields with a short debounce, every page
 // as its own upload – so a long static survives a closed tab and can be finished later. Publish asks
 // the server to build the games record (game_drafts.go) and polls until it's done.
 
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Link, Paper, Stack,
+  Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Paper, Stack,
   TextField, ToggleButton, ToggleButtonGroup, Typography, Dialog, DialogTitle, DialogContent, Tabs, Tab, MenuItem,
 } from '@mui/material';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
@@ -151,7 +151,6 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
 
   // ── initial data ──
   useEffect(() => {
-    if (!signedIn || !user?.id) { setLoadingInit(false); return; }
     setLoadingInit(true);
     let alive = true;
     (async () => {
@@ -160,7 +159,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
           authorsCollection.getFullList(),
           tagsCollection.getFullList(),
           tagCategoriesCollection.getFullList({ expand: 'tags' }),
-          listOpenDrafts(user.id),
+          user?.id ? listOpenDrafts(user.id) : [],
         ]);
         if (!alive) return;
         setAvailableAuthors(a);
@@ -247,11 +246,12 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
   }, [ensureDraft]);
 
   const queueSave = useCallback((fields: DraftFields) => {
+    if (!signedIn) return;
     pendingRef.current = { ...pendingRef.current, ...fields };
     setSaveState('saving');
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(flush, SAVE_DELAY);
-  }, [flush]);
+  }, [flush, signedIn]);
 
   // Save what's typed before leaving the page.
   useEffect(() => () => { void flush(); }, [flush]);
@@ -333,9 +333,20 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
     }
   };
 
-  // ── cover ──
+  const [guestCover, setGuestCover] = useState<File | null>(null);
+  const [localPreview, setLocalPreview] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  useEffect(() => {
+    if (!guestCover) { setLocalPreview(''); return; }
+    const src = URL.createObjectURL(guestCover);
+    setLocalPreview(src);
+    return () => URL.revokeObjectURL(src);
+  }, [guestCover]);
+  const coverUrl = draft?.image ? fileUrl(draft, draft.image) : localPreview;
+
   const onCover = async (file: File | null) => {
     if (!file) return;
+    if (!signedIn) { setGuestCover(file); return; }
     setCoverBusy(true);
     writes.current = writes.current.then(async () => {
       try {
@@ -359,7 +370,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
     if (!title.trim()) p.push('Add a title (Details).');
     if (!description.trim()) p.push('Add a description (Details).');
     if (imgOrLink === 'img' && pages.length === 0) p.push('Upload at least one page (Details).');
-    if (imgOrLink === 'img' && pagesBusy) p.push('Wait until all pages are uploaded, and split any page that is too tall (Details).');
+    if (imgOrLink === 'img' && pagesBusy) p.push('Wait until all pages are ready, and split any page that is too tall (Details).');
     if (imgOrLink === 'link') {
       try {
         const url = new URL(iframeUrl);
@@ -368,7 +379,11 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
         p.push('Add a valid http:// or https:// game link in Details.');
       }
     }
-    if (!draft?.image) p.push('Add a card image (Details).');
+    if (!signedIn && imgOrLink === 'img' && (pages.length > 100 ||
+      pages.reduce((n, page) => n + page.size, guestCover?.size ?? 0) > 90 * 1048576)) {
+      p.push('Guest cards can include up to 100 pages and 90 MB total. Sign in for larger games.');
+    }
+    if (!coverUrl) p.push('Add a card image (Details).');
     if (missing.length) p.push('Choose tags for ' + missing.map(c => c.name).join(', ') + '.');
     else if (selectedTags.length === 0 && customTags.length === 0) p.push('Pick at least one tag (Tags).');
     return p;
@@ -407,6 +422,28 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
     const problems = validate();
     if (problems.length) { setError(problems.join('\n')); return; }
     try {
+      if (!signedIn) {
+        if (!guestCover || publishing) return;
+        setPublishing(true);
+        const body = new FormData();
+        body.set('mode', 'card');
+        body.set('kind', imgOrLink === 'img' ? 'static' : 'interactive');
+        body.set('title', title);
+        body.set('description', description);
+        body.set('image', guestCover);
+        for (const id of tagIds(selectedTags, customTags)) body.append('tags', id);
+        for (const author of authors) body.append('authors', author.id);
+        if (imgOrLink === 'link') body.set('source_url', iframeUrl.trim());
+        else for (const page of pages) body.append('pages', page.localFile!);
+        const res = await fetch('/api/create/guest', { method: 'POST', body });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok) throw new Error(data?.message || 'Could not submit your card. Try again.');
+        resetEditor();
+        setGuestCover(null);
+        setSubmitted(true);
+        window.scrollTo(0, 0);
+        return;
+      }
       await flush();
       if (Object.keys(pendingRef.current).length) return;
       const id = await ensureDraft();
@@ -414,12 +451,14 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
       if (res.status === 'published' && res.game) { await finishPublished(res.game); return; }
       await pollPublish(id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Publishing failed.');
+      setError(e instanceof Error ? e.message : 'Submission failed.');
+    } finally {
+      if (!signedIn) setPublishing(false);
     }
   };
 
   // Leaving mid-upload or with unsaved typing loses work: ask first.
-  const unsafe = pagesBusy || coverBusy || saveState === 'saving' || saveState === 'error';
+  const unsafe = (!signedIn && !!(title || description || guestCover || pages.length || iframeUrl || selectedTags.length || authors.length || customTags.length)) || pagesBusy || coverBusy || saveState === 'saving' || saveState === 'error';
   useEffect(() => {
     if (!unsafe) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -428,12 +467,10 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
   }, [unsafe]);
 
   // ── render ──
-  if (!signedIn) {
-    return (
-      <Alert severity="info">
-        <Link component={RouterLink} to="/login">Log in</Link> to add a game to the catalog.
-      </Alert>
-    );
+  if (submitted) {
+    return <Alert severity="success" action={<Button onClick={() => setSubmitted(false)}>Create another</Button>}>
+      Card submitted for review. A moderator will check it before it appears in the catalog.
+    </Alert>;
   }
   if (loadingInit) {
     return <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>;
@@ -495,7 +532,8 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
           {saveState === 'saving' && 'Saving…'}
           {saveState === 'saved' && 'Saved – you can close this page and finish later'}
           {saveState === 'error' && 'Not saved'}
-          {saveState === 'idle' && (draft ? 'Saved draft' : 'Your progress is saved automatically')}
+          {!signedIn && 'Guest card · Changes stay on this page until you submit for review.'}
+          {signedIn && saveState === 'idle' && (draft ? 'Saved draft' : 'Your progress is saved automatically')}
         </Typography>
       </Stack>
 
@@ -536,7 +574,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
                 >
                   <ToggleButton value="img">Image pages</ToggleButton>
                   <ToggleButton value="link">Playable link</ToggleButton>
-                  <ToggleButton value="hosted">My games</ToggleButton>
+                  {signedIn && <ToggleButton value="hosted">My games</ToggleButton>}
                 </ToggleButtonGroup>
                 {source === 'hosted' ? (
                   <Stack spacing={1.5}>
@@ -592,6 +630,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
                   />
                 ) : (
                   <DraftPages
+                    guest={!signedIn}
                     pages={pages}
                     setPages={setPages}
                     ensureDraft={ensureDraft}
@@ -664,13 +703,13 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
                     placeItems: 'center',
                     bgcolor: '#121214',
                     border: '1px dashed',
-                    borderColor: draft?.image ? 'transparent' : '#505054',
+                    borderColor: coverUrl ? 'transparent' : '#505054',
                   }}
                 >
-                  {draft?.image ? (
+                  {coverUrl ? (
                     <Box
                       component="img"
-                      src={fileUrl(draft, draft.image)}
+                      src={coverUrl}
                       alt="Card image"
                       sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
@@ -711,9 +750,9 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
                   </Button>
                 )}
                 <CardImageCropper
-                  key={draft?.image || 'empty'}
+                  key={coverUrl || 'empty'}
                   onImageChange={onCover}
-                  buttonText={draft?.image ? 'Replace cover' : 'Upload cover'}
+                  buttonText={coverUrl ? 'Replace cover' : 'Upload cover'}
                 />
                 {coverBusy && (
                   <Typography variant="caption" role="status">
@@ -728,6 +767,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
           <Step title="Author & tags">
             <Stack spacing={2}>
               <AuthorSelector
+                allowCreate={signedIn}
                 value={authors}
                 onChange={(a) => {
                   setAuthors(a);
@@ -758,7 +798,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
                   }}
                 />
               </Box>
-              <Box>
+              {signedIn && <Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                   Missing a tag? Add your own:
                 </Typography>
@@ -771,18 +811,18 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
                   availableTags={availableTags}
                   onTagsChange={setAvailableTags}
                 />
-              </Box>
+              </Box>}
             </Stack>
           </Step>
         </Box>
         <Box hidden={step !== 2}>
           <Paper variant="outlined" sx={{ p: 2.5, mb: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              {draft?.image && (
+              {coverUrl && (
                 <Box
                   component="img"
                   alt="Catalog cover preview"
-                  src={fileUrl(draft, draft.image)}
+                  src={coverUrl}
                   sx={{ width: 150, aspectRatio: '3 / 4', objectFit: 'cover', borderRadius: 1 }}
                 />
               )}
@@ -805,7 +845,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
             </Stack>
             {problems.length > 0 && (
               <Alert severity="info" sx={{ mt: 2 }}>
-                <Typography variant="body2">Still needed before publishing:</Typography>
+                <Typography variant="body2">Still needed:</Typography>
                 {problems.map((p) => (
                   <Typography variant="body2" key={p}>
                     {p}
@@ -814,7 +854,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
               </Alert>
             )}
           </Paper>
-          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
+          {signedIn && <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
             <FormControlLabel
               control={
                 <Checkbox
@@ -835,7 +875,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
               }
               sx={{ alignItems: 'flex-start', m: 0 }}
             />
-          </Paper>
+          </Paper>}
         </Box>
       </Stack>
 
@@ -866,10 +906,10 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
             {locked ? (
               <>
                 <CircularProgress size={22} sx={{ mr: 1.5 }} color="inherit" />
-                Publishing…
+                {signedIn ? 'Publishing…' : 'Submitting…'}
               </>
             ) : (
-              'Add game to catalog'
+              signedIn ? 'Add game to catalog' : 'Submit for review'
             )}
           </Button>
         )}
@@ -897,7 +937,7 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
       </Dialog>
       {pagesBusy && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, textAlign: 'center' }}>
-          Pages are still uploading or waiting to be split – publishing unlocks when they're done.
+          Finish preparing or splitting your pages before submitting.
         </Typography>
       )}
     </Box>

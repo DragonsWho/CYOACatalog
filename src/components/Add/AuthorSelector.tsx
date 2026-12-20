@@ -12,6 +12,7 @@ interface AuthorSelectorProps {
   value: Author[];
   onChange: (authors: Author[]) => void;
   availableAuthors: Author[];
+  allowCreate?: boolean;
   onAuthorsChange: (authors: Author[]) => void;
 }
 
@@ -74,7 +75,7 @@ async function createNewAuthor(authorName: string): Promise<Author> {
   return await authorsCollection.create({ name: authorName });
 }
 
-export default function AuthorSelector({ value, onChange, availableAuthors, onAuthorsChange }: AuthorSelectorProps) {
+export default function AuthorSelector({ allowCreate = true, value, onChange, availableAuthors, onAuthorsChange }: AuthorSelectorProps) {
   const [inputValue, setInputValue] = useState<string>('');
   const [autocompleteSuggestions, setAutocompleteSuggestions] = useState<Author[]>([]);
   const [similarAuthors, setSimilarAuthors] = useState<AuthorWithDistance[]>([]);
@@ -149,6 +150,7 @@ export default function AuthorSelector({ value, onChange, availableAuthors, onAu
           onChange([...value, existingAuthor]);
       }
     } else {
+      if (!allowCreate) return;
       const created = await handleCreateNewAuthor();
       if (!created) return;
     }
@@ -208,9 +210,9 @@ export default function AuthorSelector({ value, onChange, availableAuthors, onAu
         value={inputValue}
         onChange={handleInputChange}
         onKeyDown={handleKeyDown}
-        placeholder="Add authors..."
+        placeholder={allowCreate ? 'Add authors...' : 'Find an existing author (optional)'}
       />
-      {isNewAuthor && (
+      {allowCreate && isNewAuthor && (
         <Box mt={1}>
           <Button variant="contained" color="primary" onClick={handleCreateOrSelectAuthor} disabled={isCreatingAuthor}>
             Create New Author: {inputValue}

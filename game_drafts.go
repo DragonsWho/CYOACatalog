@@ -75,6 +75,7 @@ func registerGameDrafts(app core.App) {
 	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		se.Router.POST("/api/create/guest", guestSubmission).Bind(apis.BodyLimit(91 << 20))
 		se.Router.POST("/api/game-drafts/{id}/publish", func(e *core.RequestEvent) error {
 			return handleDraftPublish(app, e)
 		}).Bind(apis.RequireAuth("users"))

@@ -144,3 +144,82 @@ test('hosting a folder keeps nested paths in the ZIP and requires index.html', a
   expect(body).not.toContain('sample/images/');
   expect(body).toContain('PK\x05\x06');
 });
+
+test('a guest can suggest a link but cannot promote it or bypass review', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/create?tool=suggest');
+  const url = 'https://example.org/guest-link';
+  await page.getByLabel('Game link').fill(url);
+  await expect(page.getByText(/original releases are pinned/i)).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  const response = page.waitForResponse('**/api/create/guest');
+  await page.getByRole('button', { name: 'Suggest game', exact: true }).click();
+  expect(await (await response).json()).toEqual({ ok: true, state: 'suggested' });
+  await expect(page.getByText(/your suggestion is in/i)).toBeVisible();
+  const duplicate = await page.request.post('/api/create/guest', {
+    multipart: { kind: 'interactive', source_url: url + '/index.html', type: 'SFW', state: 'approved' },
+  });
+  expect(await duplicate.json()).toEqual({ duplicate: true, where: 'queue' });
+  const invalid = await page.request.post('/api/create/guest', {
+    multipart: { kind: 'interactive', source_url: 'http://127.0.0.1/', type: 'SFW' },
+  });
+  expect(invalid.status()).toBe(400);
+});
+
+for (const gameType of ['Static', 'Interactive']) {
+  test(`guest submits a complete ${gameType} card for moderation`, async ({ page }) => {
+    test.setTimeout(45000);
+    const draftWrites: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() !== 'GET' && r.url().includes('game_draft')) draftWrites.push(r.url());
+    });
+    await page.goto('/create?tool=card');
+    await page.getByLabel('Title', { exact: false }).first().fill('Guest sample');
+    await page.getByLabel('Description').first().fill('A game for review.');
+    const image = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 600;
+      c.height = 800;
+      const ctx = c.getContext('2d')!;
+      const gradient = ctx.createLinearGradient(0, 0, 600, 800);
+      gradient.addColorStop(0, 'teal');
+      gradient.addColorStop(1, 'orange');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 600, 800);
+      return c.toDataURL().split(',')[1];
+    });
+    const file = { name: 'one.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') };
+    if (gameType === 'Static') {
+      await page.locator('input[type=file][multiple]').setInputFiles(file);
+      await expect(page.getByText(/1 page\(s\) ready/)).toBeVisible();
+    } else {
+      await page.getByRole('button', { name: 'Playable link' }).click();
+      await page.getByLabel('Link to the playable game').fill('https://example.org/guest-card');
+      await expect(page.getByRole('button', { name: 'Take a game screenshot' })).toBeVisible();
+    }
+    await page.locator('#card-image-upload').setInputFiles(file);
+    await expect(page.locator('.reactEasyCrop_Image')).toBeVisible();
+    await page.getByRole('button', { name: 'Crop', exact: true }).click();
+    await expect(page.getByAltText('Card image')).toBeVisible();
+    await page.getByRole('button', { name: 'Choose tags' }).click();
+    for (const name of [
+      'SFW',
+      gameType,
+      'Male POV',
+      '1min',
+      'Full',
+      'Character Creation',
+      'Playful',
+      'Linear',
+      'Anime',
+    ]) {
+      await page.getByRole('button', { name, exact: true }).first().click();
+    }
+    await page.getByRole('button', { name: 'Review card' }).click();
+    const response = page.waitForResponse('**/api/create/guest');
+    await page.getByRole('button', { name: 'Submit for review' }).click();
+    expect(await (await response).json()).toEqual({ ok: true, state: 'awaiting_review' });
+    await expect(page.getByText(/Card submitted for review/)).toBeVisible();
+    expect(draftWrites).toEqual([]);
+  });
+}

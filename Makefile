@@ -157,9 +157,10 @@ ship:
 	sleep 10
 	# Non-fatal: the deploy is already done; a failed snapshot just means run it again later.
 	-$(MAKE) --no-print-directory schema-snapshot
-	# 4. Keep GitHub in step with prod (committed main only; uncommitted work in the build stays local).
+	# 4. Keep GitHub in step with prod: push what was built (HEAD) to main; uncommitted work stays local.
+	# A branch that diverged from main is refused by GitHub, harmlessly.
 	# Non-fatal: the deploy is done either way.
-	-git push origin main
+	-git push origin HEAD:main
 	$(MAKE) open-incognito
 
 # Maintainer: shell on the server, or edit its .env (the service restarts after nano closes).

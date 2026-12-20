@@ -8,10 +8,9 @@ import ScienceIcon from '@mui/icons-material/Science';
 
 export interface AddLabFlags {
   similar: boolean;
-  drafts: boolean;
 }
 
-const DEFAULTS: AddLabFlags = { similar: false, drafts: false };
+const DEFAULTS: AddLabFlags = { similar: false };
 const KEY = 'addLab.flags';
 
 const NOTES: Record<keyof AddLabFlags, { title: string; what: string }> = {
@@ -19,13 +18,6 @@ const NOTES: Record<keyof AddLabFlags, { title: string; what: string }> = {
     title: 'Similar games while typing the title',
     what: 'Replaces the exact-title warning with a live fuzzy search (typos, "The", "CYOA", versions, aliases) with covers, '
       + 'and tells the uploader how to report a new version instead of adding a second card. Server: /api/games/similar.',
-  },
-  drafts: {
-    title: 'Cards in progress (page-by-page upload)',
-    what: 'The card is saved as a draft while you fill it in: every page is compressed in a background worker and uploaded '
-      + 'on its own, so long statics never hit the ~100 MB single-request limit, the tab stays responsive, and you can '
-      + 'close it and come back to add pages. Publish builds the catalog card on the server. Needs the game_drafts '
-      + 'collections (pb_scripts/2026-12-20_game_drafts.py) and the new server.',
   },
 };
 

@@ -1,9 +1,12 @@
 // Pages of a card in progress. Picked files queue up; one at a time each is compressed in the worker
 // (pages/pageQueue) and uploaded as its own record, so a 300-page static is 300 small requests that
-// survive a closed tab: whatever finished is already in the draft. Taller-than-16383 px pages are
-// cut automatically (the game page stacks parts edge to edge); the uploaded original is kept.
+// survive a closed tab: whatever finished is already in the draft. A page taller than 16383 px (WebP's
+// limit) is never cut automatically: it waits until the uploader picks the cut in the splitter (where
+// to cut is theirs to judge – a cut through a card breaks it). The uncut original is kept with the
+// first part.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Alert, Box, Button, IconButton, LinearProgress, Stack, Tooltip, Typography,
 } from '@mui/material';
@@ -14,13 +17,22 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import ReplayIcon from '@mui/icons-material/Replay';
 import CloseIcon from '@mui/icons-material/Close';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
+import ContentCutIcon from '@mui/icons-material/ContentCut';
+import ImageSplitter from '../../Add/ImageSplitter/ImageSpliter';
 import { processPage } from '../pages/pageQueue';
+import { fileDims } from '../pages/fileDims';
+import { PAGE_MAX_SIDE } from '../pages/pageCore';
 import {
   type DraftPage, uploadPage, setPagePos, deletePage, fileUrl, pbErrorText,
 } from './draftsApi';
 
-type QStatus = 'waiting' | 'compressing' | 'uploading' | 'failed';
-interface QItem { key: string; file: File; pos: number; status: QStatus; error?: string }
+type QStatus = 'needs-split' | 'waiting' | 'compressing' | 'uploading' | 'failed';
+interface QItem {
+  key: string; file: File; pos: number; status: QStatus; error?: string;
+  height?: number;
+  group?: string; // parts cut by hand from one upload share it
+  origin?: File;  // the uncut upload a part came from
+}
 
 const MAX_PAGES = 300;
 const byName = (a: File, b: File) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
@@ -38,14 +50,24 @@ export default function DraftPages({
   const [batch, setBatch] = useState({ total: 0, done: 0 });
   const [error, setError] = useState<string | null>(null);
   const [dragFiles, setDragFiles] = useState(false);
+  const [splitKey, setSplitKey] = useState<string | null>(null);
   const runningRef = useRef(false);
   const dragIndex = useRef<number | null>(null);
+  const cutNo = useRef(new Map<string, number>());   // group → last part number uploaded
+  const sourced = useRef(new Set<string>());          // groups whose original is already stored
 
-  const active = queue.some((q) => q.status !== 'failed');
-  useEffect(() => { onBusyChange(active); }, [active, onBusyChange]);
+  const active = queue.some((q) => q.status === 'waiting' || q.status === 'compressing' || q.status === 'uploading');
+  // a page waiting for its cut is unfinished work too: it blocks publishing and leaving
+  const pending = active || queue.some((q) => q.status === 'needs-split');
+  useEffect(() => { onBusyChange(pending); }, [pending, onBusyChange]);
   useEffect(() => { if (!active) setBatch({ total: 0, done: 0 }); }, [active]);
 
-  const addFiles = useCallback((list: FileList | File[]) => {
+  const classify = async (file: File): Promise<{ status: QStatus; height?: number }> => {
+    const d = await fileDims(file);
+    return d && d[1] > PAGE_MAX_SIDE ? { status: 'needs-split', height: d[1] } : { status: 'waiting', height: d?.[1] };
+  };
+
+  const addFiles = useCallback(async (list: FileList | File[]) => {
     const files = Array.from(list).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|gif|bmp)$/i.test(f.name));
     if (!files.length) return;
     setError(null);
@@ -58,15 +80,35 @@ export default function DraftPages({
     const picked = files.sort(byName).slice(0, room);
     if (picked.length < files.length) setError(`Only ${room} more page(s) fit – a game can have at most ${MAX_PAGES}.`);
     const stamp = Date.now().toString(36);
-    const items = picked.map((file, i) => ({
+    const items: QItem[] = await Promise.all(picked.map(async (file, i) => ({
       key: `${stamp}-${Math.random().toString(36).slice(2, 8)}-${i}`,
-      file, pos: Math.floor(top) + 1 + i, status: 'waiting' as QStatus,
-    }));
-    setBatch((b) => ({ ...b, total: b.total + items.length }));
+      file, pos: Math.floor(top) + 1 + i, ...(await classify(file)),
+    })));
+    setBatch((b) => ({ ...b, total: b.total + items.filter((x) => x.status === 'waiting').length }));
     setQueue((q) => [...q, ...items]);
   }, [pages, queue]);
 
-  // The worker loop: first waiting item → compress → upload every part → drop from the queue.
+  // The splitter returns [top, bottom]; each takes the item's place (bottom between it and the next page)
+  // and may need another cut if it is still too tall.
+  const onSplit = async (parts: File[]) => {
+    const item = queue.find((q) => q.key === splitKey);
+    setSplitKey(null);
+    if (!item || parts.length < 2) return;
+    const later = [...pages.map((p) => p.pos), ...queue.map((q) => q.pos)].filter((x) => x > item.pos);
+    const next = later.length ? Math.min(...later) : item.pos + 1;
+    const group = item.group ?? item.key;
+    const origin = item.origin ?? item.file;
+    const made: QItem[] = await Promise.all(parts.map(async (f, i) => ({
+      key: `${item.key}.${i + 1}`,
+      file: new File([f], origin.name.replace(/(\.[^.]+)?$/, '.png'), { type: f.type || 'image/png' }),
+      pos: i === 0 ? item.pos : (item.pos + next) / 2,
+      group, origin, ...(await classify(f)),
+    })));
+    setBatch((b) => ({ ...b, total: b.total + made.filter((x) => x.status === 'waiting').length }));
+    setQueue((q) => q.flatMap((x) => (x.key === item.key ? made : [x])));
+  };
+
+  // The worker loop: first waiting item → compress → upload → drop from the queue.
   useEffect(() => {
     if (runningRef.current) return;
     const item = queue.find((q) => q.status === 'waiting');
@@ -77,20 +119,23 @@ export default function DraftPages({
     (async () => {
       try {
         mark('compressing');
-        const parts = await processPage(item.file, { split: true });
+        const [part] = await processPage(item.file);
         mark('uploading');
         const draftId = await ensureDraft();
-        const keepOriginal = parts.length > 1 || parts[0].converted;
-        for (const [i, part] of parts.entries()) {
-          const rec = await uploadPage(draftId, part, {
-            pos: item.pos + i / 100,
-            name: item.file.name,
-            group: parts.length > 1 ? item.key : '',
-            cut: parts.length > 1 ? i + 1 : 0,
-            original: i === 0 && keepOriginal ? item.file : null,
-          });
-          setPages((ps) => [...ps, rec].sort((a, b) => a.pos - b.pos));
+        let original: File | null = part.converted ? item.file : null;
+        let cut = 0;
+        if (item.group) {
+          cut = (cutNo.current.get(item.group) ?? 0) + 1;
+          original = sourced.current.has(item.group) ? null : (item.origin ?? null);
         }
+        const rec = await uploadPage(draftId, part, {
+          pos: item.pos, name: (item.origin ?? item.file).name, group: item.group ?? '', cut, original,
+        });
+        if (item.group) {
+          cutNo.current.set(item.group, cut);
+          sourced.current.add(item.group);
+        }
+        setPages((ps) => [...ps, rec].sort((a, b) => a.pos - b.pos));
         setQueue((q) => q.filter((x) => x.key !== item.key));
         setBatch((b) => ({ ...b, done: b.done + 1 }));
       } catch (e) {
@@ -229,13 +274,19 @@ export default function DraftPages({
           <Stack key={q.key} direction="row" spacing={1} alignItems="center" sx={{ p: 0.75, borderRadius: 1, border: 1, borderColor: 'divider' }}>
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="body2" noWrap>{q.file.name}</Typography>
-              <Typography variant="caption" color={q.status === 'failed' ? 'error' : 'text.secondary'} component="div">
+              <Typography variant="caption" color={q.status === 'failed' ? 'error' : q.status === 'needs-split' ? 'warning.main' : 'text.secondary'} component="div">
+                {q.status === 'needs-split' && `${q.height} px tall – pages can be at most ${PAGE_MAX_SIDE} px. Choose where to cut it.`}
                 {q.status === 'waiting' && `Waiting · ${mb(q.file.size)}`}
                 {q.status === 'compressing' && 'Compressing…'}
                 {q.status === 'uploading' && 'Uploading…'}
                 {q.status === 'failed' && (q.error || 'Failed')}
               </Typography>
             </Box>
+            {q.status === 'needs-split' && (
+              <Button size="small" variant="outlined" startIcon={<ContentCutIcon />} onClick={() => setSplitKey(q.key)}>
+                Split
+              </Button>
+            )}
             {q.status === 'failed' && (
               <Tooltip title="Try again">
                 <IconButton size="small" onClick={() => setQueue((qs) => qs.map((x) => (x.key === q.key ? { ...x, status: 'waiting', error: undefined } : x)))}>
@@ -243,7 +294,7 @@ export default function DraftPages({
                 </IconButton>
               </Tooltip>
             )}
-            {(q.status === 'failed' || q.status === 'waiting') && (
+            {(q.status === 'failed' || q.status === 'waiting' || q.status === 'needs-split') && (
               <Tooltip title="Remove">
                 <IconButton
                   size="small"
@@ -259,6 +310,14 @@ export default function DraftPages({
           </Stack>
         ))}
       </Stack>
+
+      {splitKey && (() => {
+        const q = queue.find((x) => x.key === splitKey);
+        return q ? createPortal(
+          <ImageSplitter file={q.file} index={0} returnImages={(files: File[]) => { void onSplit(files); }} close={() => setSplitKey(null)} />,
+          document.body,
+        ) : null;
+      })()}
 
       {pages.length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>

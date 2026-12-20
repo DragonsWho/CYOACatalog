@@ -15,10 +15,10 @@ let workerAnswered = false; // a worker that never answered failed to start, not
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let nextId = 1;
 let chain: Promise<unknown> = Promise.resolve();
-type Waiter = { file: Blob; split: boolean; resolve: (p: PagePart[]) => void; reject: (e: Error) => void };
+type Waiter = { file: Blob; resolve: (p: PagePart[]) => void; reject: (e: Error) => void };
 const waiting = new Map<number, Waiter>();
 
-const inline = (file: Blob, split: boolean) => import('./pageCore').then((m) => m.processPageCore(file, { split }));
+const inline = (file: Blob) => import('./pageCore').then((m) => m.processPageCore(file));
 
 function getWorker(): Worker | null {
   if (workerBroken) return null;
@@ -48,7 +48,7 @@ function getWorker(): Worker | null {
     if (!workerAnswered) {
       workerBroken = true;
       console.warn('[pageQueue] worker failed to start, compressing on the page instead:', e.message);
-      jobs.forEach((w) => inline(w.file, w.split).then(w.resolve, w.reject));
+      jobs.forEach((w) => inline(w.file).then(w.resolve, w.reject));
       return;
     }
     const err = new Error('The browser ran out of memory compressing this page. Try a smaller image, or close other tabs.');
@@ -57,14 +57,14 @@ function getWorker(): Worker | null {
   return worker;
 }
 
-function runOne(file: Blob, split: boolean): Promise<PagePart[]> {
+function runOne(file: Blob): Promise<PagePart[]> {
   clearTimeout(idleTimer);
   const w = getWorker();
-  if (!w) return inline(file, split);
+  if (!w) return inline(file);
   return new Promise<PagePart[]>((resolve, reject) => {
     const id = nextId++;
-    waiting.set(id, { file, split, resolve, reject });
-    w.postMessage({ id, file, split } satisfies PageJob);
+    waiting.set(id, { file, resolve, reject });
+    w.postMessage({ id, file } satisfies PageJob);
   });
 }
 
@@ -79,8 +79,8 @@ function scheduleIdle() {
 }
 
 /** Queue a page for compression; resolves with its part(s) in queue order. */
-export function processPage(file: Blob, opts: { split?: boolean } = {}): Promise<PagePart[]> {
-  const job = chain.then(() => runOne(file, !!opts.split));
+export function processPage(file: Blob): Promise<PagePart[]> {
+  const job = chain.then(() => runOne(file));
   chain = job.catch(() => undefined).finally(scheduleIdle);
   return job;
 }

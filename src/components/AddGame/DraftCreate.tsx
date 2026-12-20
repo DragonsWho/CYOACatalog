@@ -1,4 +1,4 @@
-// "Create a catalog card" with cards in progress (lab flag `drafts`). Everything the author types or
+// "Create a catalog card" with cards in progress. Everything the author types or
 // uploads is saved into a game_drafts record as they go – fields with a short debounce, every page
 // as its own upload – so a long static survives a closed tab and can be finished later. Publish asks
 // the server to build the games record (game_drafts.go) and polls until it's done.
@@ -307,7 +307,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     if (!title.trim()) p.push('Add a title (step 1).');
     if (!description.trim()) p.push('Add a description (step 1).');
     if (imgOrLink === 'img' && pages.length === 0) p.push('Upload at least one page (step 2).');
-    if (imgOrLink === 'img' && pagesBusy) p.push('Wait until all pages are uploaded (step 2).');
+    if (imgOrLink === 'img' && pagesBusy) p.push('Wait until all pages are uploaded, and split any page that is too tall (step 2).');
     if (imgOrLink === 'link' && !iframeUrl.trim()) p.push('Add the link to the playable game (step 2).');
     if (!draft?.image) p.push('Add a card image (step 3).');
     for (const c of tagCategories) {
@@ -535,7 +535,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
       </Button>
       {pagesBusy && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, textAlign: 'center' }}>
-          Pages are still uploading – publishing unlocks when they're done.
+          Pages are still uploading or waiting to be split – publishing unlocks when they're done.
         </Typography>
       )}
     </Box>

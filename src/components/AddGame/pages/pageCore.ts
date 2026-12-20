@@ -5,7 +5,7 @@
 //  - PNG / BMP / single-frame GIF / other: lossless WebP, unless that comes out bigger (PNG pages
 //    shrink to ~0.7×, palette GIFs far more).
 //  - Animated GIF: kept as is – a lossless WebP here would freeze it on the first frame.
-//  - Taller than WebP's 16383 px: cut into equal parts, each a lossless WebP.
+//  - Taller than WebP's 16383 px: refused – the uploader splits it by hand first (never cut automatically).
 // Every part also gets a small blurry WebP preview, shown while the page streams in.
 
 import { encode } from '@jsquash/webp';
@@ -67,27 +67,14 @@ async function makePreview(bitmap: ImageBitmap, sy: number, sh: number): Promise
   }
 }
 
-export async function processPageCore(file: Blob, opts: { split: boolean }): Promise<PagePart[]> {
+export async function processPageCore(file: Blob): Promise<PagePart[]> {
   const bitmap = await createImageBitmap(file);
   try {
     const { width, height } = bitmap;
     if (width > PAGE_MAX_SIDE) throw new Error(`The page is ${width} px wide – the most a page can be is ${PAGE_MAX_SIDE} px.`);
 
-    if (height > PAGE_MAX_SIDE) {
-      if (!opts.split) throw new Error(`The page is ${height} px tall – split it first.`);
-      const n = Math.ceil(height / PAGE_MAX_SIDE);
-      const step = Math.ceil(height / n);
-      const parts: PagePart[] = [];
-      for (let y = 0; y < height; y += step) {
-        const h = Math.min(step, height - y);
-        const c = new OffscreenCanvas(width, h);
-        const ctx = c.getContext('2d');
-        if (!ctx) throw new Error('No 2D canvas');
-        ctx.drawImage(bitmap, 0, y, width, h, 0, 0, width, h);
-        parts.push({ page: await encodeLossless(c, ctx), converted: true, preview: await makePreview(bitmap, y, h), width, height: h });
-      }
-      return parts;
-    }
+    // Never cut here: where a tall page is split is the uploader's call (the form offers the splitter).
+    if (height > PAGE_MAX_SIDE) throw new Error(`The page is ${height} px tall – split it into parts under ${PAGE_MAX_SIDE + 1} px first.`);
 
     let page: Blob = file;
     let converted = false;

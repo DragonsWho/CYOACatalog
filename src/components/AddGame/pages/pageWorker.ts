@@ -4,13 +4,13 @@
 
 import { processPageCore, type PagePart } from './pageCore';
 
-export type PageJob = { id: number; file: Blob; split: boolean };
+export type PageJob = { id: number; file: Blob };
 export type PageReply = { id: number; parts: PagePart[] } | { id: number; error: string };
 
 self.onmessage = async (e: MessageEvent<PageJob>) => {
-  const { id, file, split } = e.data;
+  const { id, file } = e.data;
   try {
-    const parts = await processPageCore(file, { split });
+    const parts = await processPageCore(file);
     (self as DedicatedWorkerGlobalScope).postMessage({ id, parts } satisfies PageReply);
   } catch (err) {
     (self as DedicatedWorkerGlobalScope).postMessage({ id, error: err instanceof Error ? err.message : String(err) } satisfies PageReply);

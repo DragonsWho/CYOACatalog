@@ -2198,6 +2198,8 @@ func main() {
 	registerNameTrim(app)
 
 	registerGameEdits(app)
+	// Catalog cards in progress on /create: per-page uploads + server-side publish (game_drafts.go).
+	registerGameDrafts(app)
 
 	registerGameVariants(app)
 

@@ -4,7 +4,6 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	crand "crypto/rand"
@@ -19,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -263,349 +263,143 @@ func r2VersionPrefix(hostingSlug, gameSlug string, version int) string {
 	return fmt.Sprintf("%s%s/%s/v%d/", r2PathPrefix, hostingSlug, gameSlug, version)
 }
 
-func findCommonPrefix(files []*zip.File) string {
-	prefix := ""
-	initialized := false
-	for _, f := range files {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		parts := strings.SplitN(f.Name, "/", 2)
-		if len(parts) < 2 {
-			return ""
-		}
-		if !initialized {
-			prefix = parts[0]
-			initialized = true
-		} else if parts[0] != prefix {
-			return ""
-		}
-	}
-	if prefix != "" {
-		return prefix + "/"
-	}
-	return ""
-}
-
 type uploadResult struct {
 	totalSize int64
 	fileCount int
 	fileKeys  []string
 }
 
+// processZipToR2 unpacks a whole-game archive (zip / 7z / rar / tar.gz, see hosting_archive.go)
+// into prefix: strips one shared top folder, requires index.html at the root.
 func processZipToR2(zipData []byte, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
-	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	entries, err := openArchive(zipData, sizeLimit)
 	if err != nil {
-		return nil, fmt.Errorf("invalid zip archive")
-	}
-
-	cp := findCommonPrefix(zr.File)
-	result := &uploadResult{}
-	hasIndex := false
-
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		name := f.Name
-		if cp != "" {
-			name = strings.TrimPrefix(name, cp)
-		}
-		if name == "" {
-			continue
-		}
-
-		name = filepath.ToSlash(filepath.Clean(name))
-		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
-			return nil, fmt.Errorf("invalid path: %s", name)
-		}
-
-		ext := strings.ToLower(filepath.Ext(name))
-		if !allowedExtensions[ext] {
-			return nil, fmt.Errorf("file type not allowed: %s (%s)", ext, name)
-		}
-
-		result.fileCount++
-		if result.fileCount > maxFiles {
-			return nil, fmt.Errorf("too many files (max %d)", maxFiles)
-		}
-
-		result.totalSize += int64(f.UncompressedSize64)
-		if result.totalSize > sizeLimit {
-			return nil, fmt.Errorf("total size exceeds %d MB", sizeLimit>>20)
-		}
-
-		if name == "index.html" {
-			hasIndex = true
-		}
-	}
-
-	if !hasIndex {
-		return nil, fmt.Errorf("archive must contain index.html")
-	}
-
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	sem := make(chan struct{}, 25)
-	errCh := make(chan error, 1)
-
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-
-		name := f.Name
-		if cp != "" {
-			name = strings.TrimPrefix(name, cp)
-		}
-		if name == "" {
-			continue
-		}
-		name = filepath.ToSlash(filepath.Clean(name))
-
-		wg.Add(1)
-		sem <- struct{}{}
-
-		go func(file *zip.File, fileName string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			// Another worker already failed → stop.
-			select {
-			case <-errCh:
-				return
-			default:
-			}
-
-			ext := strings.ToLower(filepath.Ext(fileName))
-			ct := mime.TypeByExtension(ext)
-			if ct == "" {
-				switch ext {
-				case ".css":
-					ct = "text/css"
-				case ".js", ".mjs":
-					ct = "application/javascript"
-				case ".json":
-					ct = "application/json"
-				case ".html", ".htm":
-					ct = "text/html"
-				case ".svg":
-					ct = "image/svg+xml"
-				case ".woff2":
-					ct = "font/woff2"
-				case ".wasm":
-					ct = "application/wasm"
-				case ".m4a", ".aac":
-					ct = "audio/mp4"
-				case ".opus":
-					ct = "audio/ogg"
-				case ".flac":
-					ct = "audio/flac"
-				default:
-					ct = "application/octet-stream"
-				}
-			}
-
-			cacheControl := "public, max-age=600, s-maxage=31536000"
-			if ext == ".html" || ext == ".htm" || ext == ".json" {
-				cacheControl = "public, max-age=0, s-maxage=31536000, must-revalidate"
-			}
-
-			rc, err := file.Open()
-			if err != nil {
-				select {
-				case errCh <- fmt.Errorf("open %s: %v", fileName, err):
-				default:
-				}
-				return
-			}
-
-			body, err := io.ReadAll(io.LimitReader(rc, sizeLimit))
-			rc.Close()
-			if err != nil {
-				select {
-				case errCh <- fmt.Errorf("read %s: %v", fileName, err):
-				default:
-				}
-				return
-			}
-
-			_, err = client.PutObject(context.TODO(), &s3.PutObjectInput{
-				Bucket:       aws.String(bucket),
-				Key:          aws.String(prefix + fileName),
-				Body:         bytes.NewReader(body),
-				ContentType:  aws.String(ct),
-				CacheControl: aws.String(cacheControl),
-			})
-
-			if err != nil {
-				select {
-				case errCh <- fmt.Errorf("upload %s: %v", fileName, err):
-				default:
-				}
-				return
-			}
-
-			mu.Lock()
-			result.fileKeys = append(result.fileKeys, fileName)
-			mu.Unlock()
-
-		}(f, name)
-	}
-
-	wg.Wait()
-
-	select {
-	case err := <-errCh:
 		return nil, err
-	default:
-		return result, nil
 	}
+	files, total, err := prepareEntries(entries, true, true, sizeLimit)
+	if err != nil {
+		return nil, err
+	}
+	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit)
 }
 
 // processZipPartToR2 uploads a SUBSET of a game's files — one part of a chunked upload. Unlike
 // processZipToR2: does NOT require index.html in this part (finalize checks the assembled prefix);
-// does NOT strip a common prefix (client sends paths flat from the game root). Everything else as
-// processZipToR2.
+// does NOT strip a common prefix (client sends paths flat from the game root).
 func processZipPartToR2(zipData []byte, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
-	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	entries, err := openArchive(zipData, sizeLimit)
 	if err != nil {
-		return nil, fmt.Errorf("invalid zip archive")
+		return nil, err
 	}
-
-	result := &uploadResult{}
-
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		name := filepath.ToSlash(filepath.Clean(f.Name))
-		if name == "" || name == "." {
-			continue
-		}
-		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
-			return nil, fmt.Errorf("invalid path: %s", name)
-		}
-		ext := strings.ToLower(filepath.Ext(name))
-		if !allowedExtensions[ext] {
-			return nil, fmt.Errorf("file type not allowed: %s (%s)", ext, name)
-		}
-		result.fileCount++
-		result.totalSize += int64(f.UncompressedSize64)
-		if result.totalSize > sizeLimit {
-			return nil, fmt.Errorf("part size exceeds %d MB", sizeLimit>>20)
-		}
+	files, total, err := prepareEntries(entries, false, false, sizeLimit)
+	if err != nil {
+		return nil, err
 	}
+	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit)
+}
 
-	var wg sync.WaitGroup
-	var mu sync.Mutex
+func hostedContentType(ext string) string {
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	switch ext {
+	case ".css":
+		return "text/css"
+	case ".js", ".mjs":
+		return "application/javascript"
+	case ".json":
+		return "application/json"
+	case ".html", ".htm":
+		return "text/html"
+	case ".svg":
+		return "image/svg+xml"
+	case ".woff2":
+		return "font/woff2"
+	case ".wasm":
+		return "application/wasm"
+	case ".m4a", ".aac":
+		return "audio/mp4"
+	case ".opus":
+		return "audio/ogg"
+	case ".flac":
+		return "audio/flac"
+	}
+	return "application/octet-stream"
+}
+
+// uploadFilesToR2 puts files to R2 with 25 workers. The FIRST error wins and stops the rest; it
+// used to sit in a 1-slot channel that the next worker's "already failed?" check drained, so a
+// failed file could end as a "successful" upload with files missing.
+func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
+	result := &uploadResult{totalSize: total, fileCount: len(files)}
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		failed   atomic.Bool
+	)
+	fail := func(err error) {
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		mu.Unlock()
+		failed.Store(true)
+	}
 	sem := make(chan struct{}, 25)
-	errCh := make(chan error, 1)
 
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
+	for _, f := range files {
+		if failed.Load() {
+			break
 		}
-		name := filepath.ToSlash(filepath.Clean(f.Name))
-		if name == "" || name == "." {
-			continue
-		}
-
 		wg.Add(1)
 		sem <- struct{}{}
-
-		go func(file *zip.File, fileName string) {
+		go func(f preparedFile) {
 			defer wg.Done()
 			defer func() { <-sem }()
-
-			select {
-			case <-errCh:
+			if failed.Load() {
 				return
-			default:
 			}
-
-			ext := strings.ToLower(filepath.Ext(fileName))
-			ct := mime.TypeByExtension(ext)
-			if ct == "" {
-				switch ext {
-				case ".css":
-					ct = "text/css"
-				case ".js", ".mjs":
-					ct = "application/javascript"
-				case ".json":
-					ct = "application/json"
-				case ".html", ".htm":
-					ct = "text/html"
-				case ".svg":
-					ct = "image/svg+xml"
-				case ".woff2":
-					ct = "font/woff2"
-				case ".wasm":
-					ct = "application/wasm"
-				case ".m4a", ".aac":
-					ct = "audio/mp4"
-				case ".opus":
-					ct = "audio/ogg"
-				case ".flac":
-					ct = "audio/flac"
-				default:
-					ct = "application/octet-stream"
-				}
-			}
-
+			ext := strings.ToLower(filepath.Ext(f.name))
 			cacheControl := "public, max-age=600, s-maxage=31536000"
 			if ext == ".html" || ext == ".htm" || ext == ".json" {
 				cacheControl = "public, max-age=0, s-maxage=31536000, must-revalidate"
 			}
 
-			rc, err := file.Open()
+			rc, err := f.entry.open()
 			if err != nil {
-				select {
-				case errCh <- fmt.Errorf("open %s: %v", fileName, err):
-				default:
-				}
+				fail(explainUnpackErr(err, f.name, "archive"))
 				return
 			}
-
 			body, err := io.ReadAll(io.LimitReader(rc, sizeLimit))
 			rc.Close()
 			if err != nil {
-				select {
-				case errCh <- fmt.Errorf("read %s: %v", fileName, err):
-				default:
-				}
+				fail(explainUnpackErr(err, f.name, "archive"))
 				return
 			}
 
 			_, err = client.PutObject(context.TODO(), &s3.PutObjectInput{
 				Bucket:       aws.String(bucket),
-				Key:          aws.String(prefix + fileName),
+				Key:          aws.String(prefix + f.name),
 				Body:         bytes.NewReader(body),
-				ContentType:  aws.String(ct),
+				ContentType:  aws.String(hostedContentType(ext)),
 				CacheControl: aws.String(cacheControl),
 			})
 			if err != nil {
-				select {
-				case errCh <- fmt.Errorf("upload %s: %v", fileName, err):
-				default:
-				}
+				fail(fmt.Errorf("storage error while saving %s, please try again: %v", f.name, err))
 				return
 			}
-
 			mu.Lock()
-			result.fileKeys = append(result.fileKeys, fileName)
+			result.fileKeys = append(result.fileKeys, f.name)
 			mu.Unlock()
-		}(f, name)
+		}(f)
 	}
-
 	wg.Wait()
 
-	select {
-	case err := <-errCh:
-		return nil, err
-	default:
-		return result, nil
+	if firstErr != nil {
+		return nil, firstErr
 	}
+	return result, nil
 }
 
 func cleanupR2(client *s3.Client, bucket, prefix string) {
@@ -1764,7 +1558,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			defer file.Close()
 			if header.Size > userMaxZip {
 				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{
-					"error": fmt.Sprintf("zip too large, max %d MB", userMaxZip>>20),
+					"error": fmt.Sprintf("archive too large: max %d MB per upload", userMaxZip>>20),
 				})
 			}
 
@@ -1774,7 +1568,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 
 			zipData, err := io.ReadAll(io.LimitReader(file, userMaxZip+1))
 			if err != nil || int64(len(zipData)) > userMaxZip {
-				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "zip too large"})
+				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "archive too large"})
 			}
 			prefix := r2VersionPrefix(hostingSlug, slug, 1)
 			result, err := processZipToR2(zipData, s3Client, bucket, prefix, userMaxZip)
@@ -1885,13 +1679,13 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 
 			if header.Size > maxZipSize {
 				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{
-					"error": fmt.Sprintf("zip too large, max %d MB", maxZipSize>>20),
+					"error": fmt.Sprintf("archive too large: max %d MB per upload", maxZipSize>>20),
 				})
 			}
 
 			zipData, err := io.ReadAll(io.LimitReader(file, maxZipSize+1))
 			if err != nil || int64(len(zipData)) > maxZipSize {
-				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "zip too large"})
+				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "archive too large"})
 			}
 
 			newVersion := 1

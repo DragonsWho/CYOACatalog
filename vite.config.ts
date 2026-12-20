@@ -118,8 +118,12 @@ export default defineConfig({
     entries: ["index.html", "src/**/*.tsx"],
   },
   plugins: [react(), prepaint(), inlineEntryCss(), glLog(), releaseLabData()],
+  // ES-module workers: the page compressor worker (AddGame/pages) pulls @jsquash/webp, which loads its
+  // wasm build lazily – code-splitting that the default iife worker format can't do.
+  worker: { format: 'es' },
   define: {
-    'global': 'window', 
+    // globalThis, not window: the same object on the page, and it also exists inside Web Workers.
+    'global': 'globalThis',
   },
   
 server: {

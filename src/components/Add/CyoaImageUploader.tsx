@@ -5,6 +5,7 @@ import ContentCutIcon from '@mui/icons-material/ContentCut';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import ImageSplitter from './ImageSplitter/ImageSpliter';
 import { createPortal } from 'react-dom';
+import { fileDims } from '../AddGame/pages/fileDims';
 
 interface CyoaImage {
   file: File;
@@ -29,12 +30,8 @@ export default function CyoaImageUploader({
   }, [needsSplit, onNeedsSplitChange]);
 
   async function getNeedsSplit(file: File): Promise<boolean> {
-    try {
-      const image = await createImageBitmap(file);
-      return image.height > 16383;
-    } catch (e) {
-      return false;
-    }
+    const dims = await fileDims(file);
+    return !!dims && dims[1] > 16383;
   }
 
   // Mirror for unmount cleanup: an effect on [images] would revoke URLs while they're displayed.
@@ -204,6 +201,8 @@ export default function CyoaImageUploader({
               <img
                 src={image.preview}
                 alt={`CYOA page ${index + 1}`}
+                loading="lazy"
+                decoding="async"
                 style={{
                   width: '100%',
                   height: 'auto',

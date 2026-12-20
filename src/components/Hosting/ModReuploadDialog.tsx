@@ -11,6 +11,7 @@ import {
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import { authedFetch } from '../../pocketbase/pocketbase';
+import { HOSTING_ARCHIVE_ACCEPT } from './hostingErrors';
 
 // Cloudflare cuts requests at the edge around 100 MB (plan limit). Larger games can't go from the
 // browser — the author uploads them in chunks from the workstation (./hub → upload-to-hosting).
@@ -175,10 +176,10 @@ export default function ModReuploadDialog({ open, onClose, gameId, gameTitle }: 
 
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Button variant="outlined" component="label" disabled={busy}>
-                {file ? `${file.name} (${formatSize(file.size)})` : 'Choose .zip archive'}
+                {file ? `${file.name} (${formatSize(file.size)})` : 'Choose archive (.zip, .7z, .rar)'}
                 <input
                   type="file"
-                  accept=".zip"
+                  accept={HOSTING_ARCHIVE_ACCEPT}
                   hidden
                   onChange={(e) => {
                     setFile(e.target.files?.[0] ?? null);

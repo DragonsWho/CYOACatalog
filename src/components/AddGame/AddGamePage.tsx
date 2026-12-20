@@ -86,7 +86,8 @@ const Section = ({
 );
 
 export default function AddGamePage() {
-  const [expanded, setExpanded] = useState<SectionId | null>('suggest');
+  // The card form is what most visitors here came for; Suggest a link stays one tap away.
+  const [expanded, setExpanded] = useState<SectionId | null>('manual');
   const toggle = (id: SectionId) => setExpanded((cur) => (cur === id ? null : id));
 
   return (

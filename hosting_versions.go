@@ -63,7 +63,7 @@ func hostingReadArchive(e *core.RequestEvent, maxZip int64, quotaUser *core.Reco
 	defer file.Close()
 
 	if header.Size > maxZip {
-		return nil, hostingErr(http.StatusRequestEntityTooLarge, "zip too large, max %d MB", maxZip>>20)
+		return nil, hostingErr(http.StatusRequestEntityTooLarge, "archive too large: max %d MB per upload", maxZip>>20)
 	}
 	if quotaUser != nil {
 		if err := checkDailyUploadLimit(quotaUser, header.Size); err != nil {
@@ -72,7 +72,7 @@ func hostingReadArchive(e *core.RequestEvent, maxZip int64, quotaUser *core.Reco
 	}
 	zipData, err := io.ReadAll(io.LimitReader(file, maxZip+1))
 	if err != nil || int64(len(zipData)) > maxZip {
-		return nil, hostingErr(http.StatusRequestEntityTooLarge, "zip too large")
+		return nil, hostingErr(http.StatusRequestEntityTooLarge, "archive too large")
 	}
 	return zipData, nil
 }

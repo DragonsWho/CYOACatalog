@@ -5,7 +5,7 @@
 import { useState, useEffect, useRef, ChangeEvent, FormEvent, useContext } from 'react';
 import {
   TextField, Button, Box, Typography, CircularProgress, Alert, Paper, Stack,
-  ToggleButton, ToggleButtonGroup, Link, Checkbox, FormControlLabel,
+  ToggleButton, ToggleButtonGroup, Link, Checkbox, FormControlLabel, LinearProgress,
 } from '@mui/material';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import AuthorSelector from '../Add/AuthorSelector';
@@ -18,83 +18,36 @@ import {
   authorsCollection, gamesCollection, gamesCollectionPublic, tagCategoriesCollection, tagsCollection,
   pbPublic, gameCanonicalKey,
 } from '../../pocketbase/pocketbase';
-import { encode as webpencode } from '@jsquash/webp';
+import { processPage } from './pages/pageQueue';
 import DOMPurify from 'dompurify';
 import SimilarGames from './SimilarGames';
-import { AddLabPanel, useAddLab } from './lab/addLab';
+import { AddLabPanel, useAddLab, type AddLabFlags } from './lab/addLab';
 import { makeBlurPlaceholder } from '../../utils/blurPlaceholder';
-
-const Step = ({ n, title, hint, children }: {
-  n: number; title: string; hint?: string; children: React.ReactNode;
-}) => (
-  <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
-    <Stack direction="row" spacing={1.5} alignItems="baseline" sx={{ mb: hint ? 0.5 : 1.5 }}>
-      <Box sx={{
-        width: 26, height: 26, borderRadius: '50%', flexShrink: 0,
-        bgcolor: 'primary.main', color: 'primary.contrastText',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: '0.85rem', fontWeight: 700, alignSelf: 'center',
-      }}>
-        {n}
-      </Box>
-      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{title}</Typography>
-    </Stack>
-    {hint && (
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{hint}</Typography>
-    )}
-    {children}
-  </Paper>
-);
-
-// Per-page preview: whole page downscaled to a small, intentionally blurry webp shown while the
-// lossless page streams in.
-const PAGE_PREVIEW_W = 480;
-const PAGE_PREVIEW_Q = 35;
+import Step from './Step';
+import DraftCreate from './DraftCreate';
 
 type ProcessedPage = { pageBlob: Blob; previewBlob: Blob | null };
 
-// Expensive work (lossless encode + preview) once per file at upload time, so submit is instant.
-// Pages stay LOSSLESS — CYOA pages carry text and must never be lossy.
+// Compression goes through the shared one-at-a-time worker queue (pages/pageQueue.ts): starting every
+// page at once on the main thread froze the tab on long statics.
 async function processPageFile(file: File): Promise<ProcessedPage> {
-  const bitmap = await createImageBitmap(file);
-  try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('No 2D context');
-    ctx.drawImage(bitmap, 0, 0);
-    const full = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-    const pageBuf = await webpencode(full, { lossless: 1 });
-    const pageBlob = new Blob([pageBuf], { type: 'image/webp' });
-
-    let previewBlob: Blob | null = null;
-    try {
-      const pw = Math.min(PAGE_PREVIEW_W, bitmap.width);
-      const ph = Math.max(1, Math.round((pw * bitmap.height) / bitmap.width));
-      const pcanvas = new OffscreenCanvas(pw, ph);
-      const pctx = pcanvas.getContext('2d', { alpha: false });
-      if (pctx) {
-        pctx.imageSmoothingQuality = 'high';
-        pctx.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height, 0, 0, pw, ph);
-        const pdata = pctx.getImageData(0, 0, pw, ph);
-        const prevBuf = await webpencode(pdata, { quality: PAGE_PREVIEW_Q, lossless: 0 });
-        previewBlob = new Blob([prevBuf], { type: 'image/webp' });
-      }
-    } catch (e) {
-      console.warn('[ManualCreate] preview encode failed', e);
-    }
-    return { pageBlob, previewBlob };
-  } finally {
-    bitmap.close();
-  }
+  const [part] = await processPage(file);
+  return { pageBlob: part.page, previewBlob: part.preview };
 }
 
-export default function ManualCreate() {
+const EXT_BY_TYPE: Record<string, string> = {
+  'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/avif': 'avif',
+};
+
+// One create request carries the whole game; the edge proxy refuses bodies over ~100 MB.
+const SINGLE_UPLOAD_LIMIT = 95 * 1024 * 1024;
+
+function ClassicCreate({ lab }: { lab: AddLabFlags }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [cardImage, setCardImage] = useState<File | null>(null);
   const [cyoaImages, setCyoaImages] = useState<File[]>([]);
   const [imgOrLink, setImgOrLink] = useState<'img' | 'link'>('img');
-  const [lab, setLab] = useAddLab();
   const [iframeUrl, setIframeUrl] = useState('');
   const [authors, setAuthors] = useState<Author[]>([]);
   const [availableAuthors, setAvailableAuthors] = useState<Author[]>([]);
@@ -140,6 +93,15 @@ export default function ManualCreate() {
   }, [cyoaImages, imgOrLink]);
 
   const pagesReady = cyoaImages.filter((f) => doneRef.current.has(f)).length;
+  const busy = loading || (imgOrLink === 'img' && pagesReady < cyoaImages.length);
+
+  // Closing the tab mid-compression or mid-upload loses the work: ask first.
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [busy]);
 
   useEffect(() => {
     const t = title.trim();
@@ -274,6 +236,8 @@ export default function ManualCreate() {
     }
 
     if (imgOrLink === 'img') {
+      const pages: { blob: Blob; name: string }[] = [];
+      const previews: { blob: Blob; name: string }[] = [];
       for (const [index, imageFile] of cyoaImages.entries()) {
         const stem = imageFile.name.split('.').slice(0, -1).join('.') || `page${index + 1}`;
         let processed: ProcessedPage | null = null;
@@ -283,18 +247,26 @@ export default function ManualCreate() {
         } catch (e) {
           console.warn(`[ManualCreate] page ${index} processing failed, using original.`, e);
         }
-        if (processed) {
-          formData.append('cyoa_pages', processed.pageBlob, `${stem}_page${index + 1}.webp`);
-          if (processed.previewBlob) {
-            formData.append(
-              'cyoa_pages_preview',
-              processed.previewBlob,
-              `${stem}_page${index + 1}_preview.webp`,
-            );
-          }
-        } else {
-          formData.append('cyoa_pages', imageFile);
+        const blob = processed?.pageBlob ?? imageFile;
+        const ext = EXT_BY_TYPE[blob.type] || imageFile.name.split('.').pop() || 'png';
+        pages.push({ blob, name: `${stem}_page${index + 1}.${ext}` });
+        if (processed?.previewBlob) {
+          previews.push({ blob: processed.previewBlob, name: `${stem}_page${index + 1}_preview.webp` });
         }
+      }
+      const total = pages.reduce((n, p) => n + p.blob.size, 0);
+      if (total > SINGLE_UPLOAD_LIMIT) {
+        setError(
+          `The pages add up to ${(total / 1048576).toFixed(0)} MB – more than one upload can carry (about 95 MB). `
+          + 'Compress the images (e.g. to WebP or AVIF) and try again, or ask for help in Discord.',
+        );
+        setLoading(false);
+        return;
+      }
+      pages.forEach((p) => formData.append('cyoa_pages', p.blob, p.name));
+      // The game page pairs previews with pages by index: all or none.
+      if (previews.length === pages.length) {
+        previews.forEach((p) => formData.append('cyoa_pages_preview', p.blob, p.name));
       }
     }
 
@@ -394,7 +366,6 @@ export default function ManualCreate() {
 
   return (
     <Box component="form" onSubmit={handleSubmit}>
-      <AddLabPanel flags={lab} onChange={setLab} />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Build the catalog card yourself – works for image-based CYOAs and for
         games already playable somewhere (including your own{' '}
@@ -467,14 +438,17 @@ export default function ManualCreate() {
                 onImagesChange={setCyoaImages}
                 onNeedsSplitChange={setSplitsNeeded}
               />
-              {cyoaImages.length > 0 && (
-                <Typography
-                  variant="caption"
-                  sx={{ display: 'block', mt: 1, color: pagesReady < cyoaImages.length ? 'text.secondary' : 'success.main' }}
-                >
-                  {pagesReady < cyoaImages.length
-                    ? `Optimizing pages in the background… ${pagesReady}/${cyoaImages.length}`
-                    : `All ${cyoaImages.length} page(s) ready — submit will be instant ✓`}
+              {cyoaImages.length > 0 && pagesReady < cyoaImages.length && (
+                <Box sx={{ mt: 1 }}>
+                  <LinearProgress variant="determinate" value={(100 * pagesReady) / cyoaImages.length} />
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                    Compressing pages {pagesReady}/{cyoaImages.length} – please don't close this tab.
+                  </Typography>
+                </Box>
+              )}
+              {cyoaImages.length > 0 && pagesReady >= cyoaImages.length && (
+                <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'success.main' }}>
+                  All {cyoaImages.length} page(s) ready ✓
                 </Typography>
               )}
             </>
@@ -566,5 +540,17 @@ export default function ManualCreate() {
         {loading ? <CircularProgress size={26} /> : 'Add game to catalog'}
       </Button>
     </Box>
+  );
+}
+
+// Lab switch (dev only): "drafts" = page-by-page uploads into a card in progress (DraftCreate);
+// off = the classic one-request form. Production keeps the classic form until the drafts schema is live.
+export default function ManualCreate() {
+  const [lab, setLab] = useAddLab();
+  return (
+    <>
+      <AddLabPanel flags={lab} onChange={setLab} />
+      {lab.drafts ? <DraftCreate lab={lab} /> : <ClassicCreate lab={lab} />}
+    </>
   );
 }

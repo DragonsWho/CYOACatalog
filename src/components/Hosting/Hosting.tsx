@@ -16,6 +16,8 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp'
 import { pb, authedFetch } from '../../pocketbase/pocketbase'
 import { useReloadHold } from '../../utils/appReload'
 
+import { HOSTING_ARCHIVE_ACCEPT, hostingErrorText } from './hostingErrors'
+
 interface VersionMeta {
   v: number
   uploaded_at: string
@@ -155,15 +157,7 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
       // Check status before parsing: on 413/5xx Cloudflare returns HTML, res.json() threw and the
       // user saw "Network error" instead of the real cause.
       if (!res.ok) {
-        const raw = await res.text().catch(() => '')
-        let msg = `Upload failed (${res.status})`
-        try {
-          const parsed = JSON.parse(raw)
-          if (parsed?.error || parsed?.message) msg = parsed.error || parsed.message
-        } catch { }
-        setError(res.status === 413
-          ? 'File too large for the proxy — split it or use the chunked upload.'
-          : msg)
+        setError(await hostingErrorText(res, 'Upload failed'))
         return
       }
       const data = await res.json()
@@ -188,7 +182,7 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
   const handleUpdate = async (game: HostedGame) => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.zip'
+    input.accept = HOSTING_ARCHIVE_ACCEPT
     input.onchange = async () => {
       const zipFile = input.files?.[0]
       if (!zipFile) return
@@ -212,13 +206,13 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
           method: 'POST',
           body: form,
         })
-        const data = await res.json()
-        if (res.ok) {
-          setSuccess(`"${game.title}" updated to v${data.version}`)
-          fetchGames()
-        } else {
-          setError(data.error || 'Update failed')
+        if (!res.ok) {
+          setError(await hostingErrorText(res, 'Update failed'))
+          return
         }
+        const data = await res.json()
+        setSuccess(`"${game.title}" updated to v${data.version}`)
+        fetchGames()
       } catch {
         setError('Network error')
       } finally {
@@ -359,7 +353,7 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
     <Box sx={{ maxWidth: 700, mx: 'auto', p: embedded ? 0 : 3 }}>
       {!embedded && <Typography variant="h4" gutterBottom>CYOA Hosting</Typography>}
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Upload a ZIP with your game files. Must contain index.html.
+        Upload your game folder as an archive – ZIP, 7z, RAR or tar.gz – with index.html inside.
         Max 100 MB per upload, {limits.max_games} active games
         {' '}(need more? ask in <Link href="https://discord.gg/URn6seuvNa" target="_blank" rel="noopener" color="primary">Discord</Link>).
         {' '}Archive too big? Images are usually the culprit – shrink them fast with this{' '}
@@ -414,8 +408,8 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
                 sx={darkInputSx}
               />
               <Button variant="outlined" component="label" startIcon={<CloudUploadIcon />}>
-                {file ? file.name : 'Choose ZIP file'}
-                <input type="file" accept=".zip" hidden
+                {file ? file.name : 'Choose archive (.zip, .7z, .rar)'}
+                <input type="file" accept={HOSTING_ARCHIVE_ACCEPT} hidden
                   onChange={e => setFile(e.target.files?.[0] || null)} />
               </Button>
               {loading && <LinearProgress />}

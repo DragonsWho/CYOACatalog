@@ -95,13 +95,28 @@ func hostingApplyNewVersion(
 	rec, owner *core.Record, hostingSlug string, zipData []byte,
 	title, description, versionNote string, quota bool,
 ) (*versionResult, error) {
+	lock := hostingWriteLock(rec.GetString("owner"))
+	lock.Lock()
+	defer lock.Unlock()
+	fresh, err := app.FindRecordById("hosted_games", rec.Id)
+	if err != nil {
+		return nil, err
+	}
+	rec = fresh
+	if rec.GetString("owner") != owner.Id || (quota && rec.GetString("status") == "blocked") {
+		return nil, hostingErr(403, "game unavailable")
+	}
+	owner, err = app.FindRecordById("users", owner.Id)
+	if err != nil {
+		return nil, err
+	}
 	maxZip := getUserMaxZipSize(owner)
 	slug := rec.GetString("slug")
 	oldVersion := rec.GetInt("version")
 	if oldVersion <= 0 {
 		oldVersion = 1
 	}
-	newVersion := oldVersion + 1
+	newVersion := nextHostingVersion(rec)
 
 	newPrefix := r2VersionPrefix(hostingSlug, slug, newVersion)
 	result, err := processZipToR2(zipData, s3Client, bucket, newPrefix, maxZip)
@@ -152,6 +167,14 @@ func hostingSwitchVersion(
 	app *pocketbase.PocketBase, s3Client *s3.Client, bucket string,
 	rec *core.Record, hostingSlug string, target int,
 ) error {
+	lock := hostingWriteLock(rec.GetString("owner"))
+	lock.Lock()
+	defer lock.Unlock()
+	fresh, err := app.FindRecordById("hosted_games", rec.Id)
+	if err != nil {
+		return err
+	}
+	rec = fresh
 	if target <= 0 {
 		return hostingErr(http.StatusBadRequest, "invalid version number")
 	}

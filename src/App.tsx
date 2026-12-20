@@ -684,6 +684,7 @@ export default function App() {
                 <Route path="/privacy-policy" element={<PrivacyPolicy />} />
                 <Route path="/terms-of-service" element={<TermsOfService />} />
                 <Route path="/hosting" element={<Hosting />} />
+                <Route path="/create/screenshots" element={<ScreenshotStudio />} />
                 <Route path="/roulette" element={<RoulettePage />} />
                 <Route path="/create" element={<AddGamePage />} />
                 <Route path="/add-next" element={<Navigate to="/create" replace />} />
@@ -807,7 +808,7 @@ export default function App() {
                   path="/moderator/screenshots"
                   element={
                     <ModeratorRoute>
-                      <ScreenshotStudio />
+                      <ScreenshotStudio moderator />
                     </ModeratorRoute>
                   }
                 />

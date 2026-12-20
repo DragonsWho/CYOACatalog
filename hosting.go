@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -280,7 +281,7 @@ func processZipToR2(zipData []byte, client *s3.Client, bucket, prefix string, si
 	if err != nil {
 		return nil, err
 	}
-	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit)
+	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit, true)
 }
 
 // processZipPartToR2 uploads a SUBSET of a game's files — one part of a chunked upload. Unlike
@@ -295,7 +296,14 @@ func processZipPartToR2(zipData []byte, client *s3.Client, bucket, prefix string
 	if err != nil {
 		return nil, err
 	}
-	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit)
+	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit, false)
+}
+
+func hostedCacheControl(ext string) string {
+	if ext == ".html" || ext == ".htm" || ext == ".json" {
+		return "public, max-age=0, s-maxage=31536000, must-revalidate"
+	}
+	return "public, max-age=600, s-maxage=31536000"
 }
 
 func hostedContentType(ext string) string {
@@ -330,8 +338,9 @@ func hostedContentType(ext string) string {
 // uploadFilesToR2 puts files to R2 with 25 workers. The FIRST error wins and stops the rest; it
 // used to sit in a 1-slot channel that the next worker's "already failed?" check drained, so a
 // failed file could end as a "successful" upload with files missing.
-func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
+func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucket, prefix string, sizeLimit int64, complete bool) (*uploadResult, error) {
 	result := &uploadResult{totalSize: total, fileCount: len(files)}
+	manifest := make([]hostedFile, 0, len(files))
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
@@ -361,11 +370,7 @@ func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucke
 				return
 			}
 			ext := strings.ToLower(filepath.Ext(f.name))
-			cacheControl := "public, max-age=600, s-maxage=31536000"
-			if ext == ".html" || ext == ".htm" || ext == ".json" {
-				cacheControl = "public, max-age=0, s-maxage=31536000, must-revalidate"
-			}
-
+			cacheControl := hostedCacheControl(ext)
 			rc, err := f.entry.open()
 			if err != nil {
 				fail(explainUnpackErr(err, f.name, "archive"))
@@ -389,8 +394,10 @@ func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucke
 				fail(fmt.Errorf("storage error while saving %s, please try again: %v", f.name, err))
 				return
 			}
+			sum := sha256.Sum256(body)
 			mu.Lock()
 			result.fileKeys = append(result.fileKeys, f.name)
+			manifest = append(manifest, hostedFile{Path: f.name, Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])})
 			mu.Unlock()
 		}(f)
 	}
@@ -399,10 +406,21 @@ func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucke
 	if firstErr != nil {
 		return nil, firstErr
 	}
+	if !complete {
+		return result, nil
+	}
+	if err := saveHostingManifest(context.TODO(), client, bucket, prefix, manifest); err != nil {
+		return nil, fmt.Errorf("could not save the game file list: %w", err)
+	}
 	return result, nil
 }
 
 func cleanupR2(client *s3.Client, bucket, prefix string) {
+	cleanupPrefix(client, bucket, "creator-manifests/"+prefix)
+	cleanupPrefix(client, bucket, prefix)
+}
+
+func cleanupPrefix(client *s3.Client, bucket, prefix string) {
 	p := s3.NewListObjectsV2Paginator(client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket),
 		Prefix: aws.String(prefix),
@@ -560,7 +578,7 @@ func buildPurgeURLs(hostingSlug, gameSlug string, filePaths []string) []string {
 	add(baseURL)
 	add(baseURL + "index.html")
 	for _, fp := range filePaths {
-		add(baseURL + fp)
+		add(baseURL + escapeR2Key(fp))
 	}
 	add(fmt.Sprintf("https://%s.%s/", hostingSlug, baseDomain))
 	return urls
@@ -646,7 +664,7 @@ func checkDailyUploadLimit(user *core.Record, estimatedBytes int64) error {
 	return nil
 }
 
-func trackDailyUpload(app *pocketbase.PocketBase, user *core.Record, uploadedBytes int64) {
+func trackDailyUpload(app core.App, user *core.Record, uploadedBytes int64) {
 	today := time.Now().UTC().Format("2006-01-02")
 	if user.GetString("hosting_daily_reset") != today {
 		user.Set("hosting_daily_uploaded", uploadedBytes)
@@ -766,11 +784,7 @@ func serveFromR2(
 	e.Response.Header().Set("Content-Type", ct)
 
 	// No `immutable`: hosted URLs don't contain content hashes.
-	if strings.HasSuffix(filePath, ".html") || strings.HasSuffix(filePath, ".htm") || strings.HasSuffix(filePath, ".json") {
-		e.Response.Header().Set("Cache-Control", "public, max-age=0, s-maxage=31536000, must-revalidate")
-	} else {
-		e.Response.Header().Set("Cache-Control", "public, max-age=600, s-maxage=31536000")
-	}
+	e.Response.Header().Set("Cache-Control", hostedCacheControl(strings.ToLower(filepath.Ext(filePath))))
 
 	e.Response.Header().Set("X-Content-Type-Options", "nosniff")
 	e.Response.Header().Set("Content-Security-Policy",
@@ -1268,6 +1282,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			return se.Next()
 		}
 		fmt.Println("[hosting] Registering routes...")
+		registerHostingFileRoutes(app, se, s3Client, bucket)
 
 		go func() {
 			ticker := time.NewTicker(10 * time.Minute)
@@ -1519,9 +1534,16 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusUnauthorized, map[string]string{"error": "login required"})
 			}
 			userID := info.Auth.Id
-			gameLimit := getUserGameLimit(info.Auth)
-			userMaxZip := getUserMaxZipSize(info.Auth)
-			hostingSlug, err := ensureHostingSlug(app, info.Auth)
+			lock := hostingWriteLock(userID)
+			lock.Lock()
+			defer lock.Unlock()
+			owner, err := app.FindRecordById("users", userID)
+			if err != nil {
+				return hostingFail(e, err)
+			}
+			gameLimit := getUserGameLimit(owner)
+			userMaxZip := getUserMaxZipSize(owner)
+			hostingSlug, err := ensureHostingSlug(app, owner)
 			if err != nil {
 				return e.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to generate hosting slug"})
 			}
@@ -1562,7 +1584,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				})
 			}
 
-			if err := checkDailyUploadLimit(info.Auth, header.Size); err != nil {
+			if err := checkDailyUploadLimit(owner, header.Size); err != nil {
 				return e.JSON(http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 			}
 
@@ -1577,7 +1599,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			}
 
-			if err := checkDailyUploadLimit(info.Auth, result.totalSize); err != nil {
+			if err := checkDailyUploadLimit(owner, result.totalSize); err != nil {
 				cleanupR2(s3Client, bucket, prefix)
 				return e.JSON(http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 			}
@@ -1607,7 +1629,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			}
 
-			trackDailyUpload(app, info.Auth, result.totalSize)
+			trackDailyUpload(app, owner, result.totalSize)
 
 			lookupCache.drop(hostingSlug + "/" + slug)
 
@@ -1659,6 +1681,9 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 
 			force := strings.ToLower(strings.TrimSpace(e.Request.FormValue("force"))) == "true"
 
+			lock := hostingWriteLock(userID)
+			lock.Lock()
+			defer lock.Unlock()
 			dup, _ := app.FindFirstRecordByFilter("hosted_games",
 				"owner = {:owner} && slug = {:slug}",
 				dbx.Params{"owner": userID, "slug": slug})
@@ -1695,7 +1720,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				if oldVersion <= 0 {
 					oldVersion = 1
 				}
-				newVersion = oldVersion + 1
+				newVersion = nextHostingVersion(dup)
 			}
 
 			prefix := r2VersionPrefix(hostingSlug, slug, newVersion)
@@ -2094,6 +2119,9 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			if owner, err := app.FindRecordById("users", rec.GetString("owner")); err == nil {
 				slug := rec.GetString("slug")
 				hs := owner.GetString("hosting_slug")
+				lock := hostingWriteLock(owner.Id)
+				lock.Lock()
+				defer lock.Unlock()
 				gamePrefix := r2GamePrefix(hs, slug)
 				allR2Paths := listR2RelativePaths(s3Client, bucket, gamePrefix)
 				var publicPaths []string

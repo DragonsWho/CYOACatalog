@@ -242,26 +242,46 @@ export default function SuggestLink() {
   return (
     <Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Found a CYOA somewhere on the internet that's missing from the catalog?
-        Paste the link – we'll download it, host it and publish it for you.
-        Static (image) CYOAs too: paste an imgchest link or attach the pages.
+        Send a game you found. We’ll check it and prepare the catalog card.
       </Typography>
 
       {!signedIn ? (
         <Alert severity="info" sx={{ mb: 2 }}>
-          <Link component={RouterLink} to="/login">Log in</Link> to suggest a game – it takes one click with Google/Discord.
+          <Link component={RouterLink} to="/login">
+            Log in
+          </Link>{' '}
+          to suggest a game – it takes one click with Google/Discord.
         </Alert>
       ) : (
         <form onSubmit={handleSubmit}>
-          <Stack spacing={1.5}>
+          <Stack
+            spacing={2.5}
+            sx={{ bgcolor: '#1b1b1d', border: '1px solid #343437', borderRadius: 2.5, p: { xs: 2, sm: 3 } }}
+          >
+            <ToggleButtonGroup
+              value={kind}
+              exclusive
+              size="small"
+              onChange={(_, v) => {
+                if (v) {
+                  setKind(v);
+                  if (v !== 'static') setFiles([]);
+                }
+              }}
+            >
+              <ToggleButton value="interactive">Interactive</ToggleButton>
+              <ToggleButton value="static">Static (images)</ToggleButton>
+            </ToggleButtonGroup>
             <TextField
               label="Game link"
-              placeholder={kind === 'static'
-                ? 'https://imgchest.com/p/…'
-                : 'https://example.neocities.org/my-favorite-cyoa/'}
-              helperText={kind === 'static'
-                ? 'An imgchest.com link with the pages – or attach the images below instead.'
-                : undefined}
+              placeholder={
+                kind === 'static' ? 'https://imgchest.com/p/…' : 'https://example.neocities.org/my-favorite-cyoa/'
+              }
+              helperText={
+                kind === 'static'
+                  ? 'An imgchest.com link with the pages – or attach the images below instead.'
+                  : undefined
+              }
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               fullWidth
@@ -269,52 +289,6 @@ export default function SuggestLink() {
               type="url"
               inputProps={{ inputMode: 'url' }}
             />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-              <ToggleButtonGroup
-                value={kind}
-                exclusive
-                size="small"
-                onChange={(_, v) => { if (v) { setKind(v); if (v !== 'static') setFiles([]); } }}
-              >
-                <ToggleButton value="interactive">Interactive</ToggleButton>
-                <ToggleButton value="static">Static (images)</ToggleButton>
-              </ToggleButtonGroup>
-              <ToggleButtonGroup
-                value={rating}
-                exclusive
-                size="small"
-                onChange={(_, v) => { if (v) setRating(v); }}
-              >
-                <ToggleButton value="SFW">SFW</ToggleButton>
-                <ToggleButton value="Ecchi">Ecchi</ToggleButton>
-                <ToggleButton value="NSFW">NSFW</ToggleButton>
-                <ToggleButton value="Extreme">Extreme</ToggleButton>
-              </ToggleButtonGroup>
-            </Stack>
-
-            <FormControlLabel
-              control={
-                <Checkbox
-                  size="small"
-                  checked={original}
-                  onChange={(e) => setOriginal(e.target.checked)}
-                />
-              }
-              label={
-                <Box>
-                  <Typography variant="body2">
-                    This is a new game, not a repost
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                    Tick this only if you're the author releasing it here. New
-                    releases get pinned to the top of the front page for 5 days,
-                    so repost floods don't bury them.
-                  </Typography>
-                </Box>
-              }
-              sx={{ mt: -0.5, alignItems: 'flex-start' }}
-            />
-
             {kind === 'static' && (
               <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexWrap: 'wrap' }}>
                 <Button component="label" variant="outlined" size="small">
@@ -334,17 +308,38 @@ export default function SuggestLink() {
                   <>
                     <Typography variant="caption" color={uploadTooBig ? 'error' : 'text.secondary'}>
                       {files.length} image{files.length > 1 ? 's' : ''}, {uploadMB.toFixed(1)} MB
-                      {uploadTooBig && ` – max ${MAX_UPLOAD_FILES} files, ${MAX_FILE_MB} MB per file; upload to imgchest.com and paste the link instead`}
+                      {uploadTooBig &&
+                        ` – max ${MAX_UPLOAD_FILES} files, ${MAX_FILE_MB} MB per file; upload to imgchest.com and paste the link instead`}
                       {!uploadTooBig && uploadMB > BATCH_MB && ' – big pack, will upload in several batches'}
                     </Typography>
-                    <Button size="small" onClick={() => setFiles([])}>Clear</Button>
+                    <Button size="small" onClick={() => setFiles([])}>
+                      Clear
+                    </Button>
                   </>
                 )}
               </Stack>
             )}
 
+            <Box>
+              <Typography variant="subtitle2" mb={1}>
+                Content rating
+              </Typography>
+              <ToggleButtonGroup
+                value={rating}
+                exclusive
+                size="small"
+                onChange={(_, v) => {
+                  if (v) setRating(v);
+                }}
+              >
+                <ToggleButton value="SFW">SFW</ToggleButton>
+                <ToggleButton value="Ecchi">Ecchi</ToggleButton>
+                <ToggleButton value="NSFW">NSFW</ToggleButton>
+                <ToggleButton value="Extreme">Extreme</ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
             <TextField
-              label="Title, other names, author, notes"
+              label="Title, author or notes (optional)"
               placeholder="Game title, any other names it's known by (re-releases, translations, thread nicknames), author, version – anything you know helps us publish it right."
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -352,6 +347,19 @@ export default function SuggestLink() {
               multiline
               rows={2}
               inputProps={{ maxLength: 500 }}
+            />
+
+            <FormControlLabel
+              control={<Checkbox size="small" checked={original} onChange={(e) => setOriginal(e.target.checked)} />}
+              label={
+                <Box>
+                  <Typography variant="body2">I’m the author releasing a new game</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    Original releases are pinned for five days.
+                  </Typography>
+                </Box>
+              }
+              sx={{ mt: -0.5, alignItems: 'flex-start' }}
             />
 
             <Stack direction="row" spacing={1.5} alignItems="center">
@@ -364,7 +372,9 @@ export default function SuggestLink() {
                 {submitting ? <CircularProgress size={22} /> : 'Suggest game'}
               </Button>
               {submitting && uploadProgress && (
-                <Typography variant="caption" color="text.secondary">{uploadProgress}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {uploadProgress}
+                </Typography>
               )}
             </Stack>
           </Stack>
@@ -379,12 +389,17 @@ export default function SuggestLink() {
 
       {signedIn && mine.length > 0 && (
         <Box sx={{ mt: 3 }}>
-          <Typography variant="subtitle2" sx={{ mb: 1 }}>My suggestions</Typography>
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>
+            My suggestions
+          </Typography>
           <List dense disablePadding>
             {mine.map((s) => {
               const chip = STATUS_CHIP[s.status] ?? STATUS_CHIP.processing;
               return (
-                <ListItem key={s.id} disableGutters sx={{ alignItems: 'flex-start' }}
+                <ListItem
+                  key={s.id}
+                  disableGutters
+                  sx={{ alignItems: 'flex-start' }}
                   secondaryAction={
                     s.status === 'published' && s.game_id ? (
                       <Button size="small" component={RouterLink} to={`/game/${s.slug || s.game_id}`}>
@@ -404,12 +419,17 @@ export default function SuggestLink() {
                     }
                     secondary={
                       <>
-                        <Typography variant="caption" color="text.secondary" sx={{ wordBreak: 'break-all', display: 'block' }}>
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ wordBreak: 'break-all', display: 'block' }}
+                        >
                           {s.url}
                         </Typography>
                         {s.status === 'failed' && (
                           <Typography variant="caption" color="text.secondary">
-                            We couldn't process this one automatically{s.detail ? ` – ${s.detail}` : ''}. It stays on our radar for a manual fix.
+                            We couldn't process this one automatically{s.detail ? ` – ${s.detail}` : ''}. It stays
+                            on our radar for a manual fix.
                           </Typography>
                         )}
                         {s.status === 'declined' && s.detail && (
@@ -431,7 +451,9 @@ export default function SuggestLink() {
         <Box sx={{ mt: 3 }}>
           <Divider sx={{ mb: 1.5 }} />
           <Stack
-            direction="row" spacing={0.5} alignItems="center"
+            direction="row"
+            spacing={0.5}
+            alignItems="center"
             onClick={() => setQueueOpen((o) => !o)}
             sx={{ cursor: 'pointer', userSelect: 'none' }}
           >
@@ -440,14 +462,17 @@ export default function SuggestLink() {
                 ? 'Community queue is empty – your find could be next!'
                 : `Community queue: ${queueCount} game${queueCount === 1 ? '' : 's'} waiting`}
             </Typography>
-            {queueCount > 0 && (queueOpen
-              ? <KeyboardArrowUpIcon fontSize="small" />
-              : <KeyboardArrowDownIcon fontSize="small" />)}
+            {queueCount > 0 &&
+              (queueOpen ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />)}
           </Stack>
           <Typography variant="caption" color="text.secondary">
             Suggested games are published in batches – usually within a day or two.
             {pipelineTotal > (queueCount ?? 0) && (
-              <> Our own intake pipeline is working through {pipelineTotal - (queueCount ?? 0)} more games in the background.</>
+              <>
+                {' '}
+                Our own intake pipeline is working through {pipelineTotal - (queueCount ?? 0)} more games in the
+                background.
+              </>
             )}
           </Typography>
           <Collapse in={queueOpen}>

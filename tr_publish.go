@@ -121,11 +121,14 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	}
 	srcPrefix := r2VersionPrefix(p.HostingSlug, p.GameSlug, src.GetInt("version"))
 
+	lock := hostingWriteLock(owner.Id)
+	lock.Lock()
+	defer lock.Unlock()
 	dst, _ := app.FindFirstRecordByFilter("hosted_games", "owner = {:o} && slug = {:s}", dbx.Params{"o": owner.Id, "s": p.NewSlug})
 	version, oldVersion := 1, 0
 	if dst != nil {
 		oldVersion = dst.GetInt("version")
-		version = oldVersion + 1
+		version = nextHostingVersion(dst)
 	}
 	dstPrefix := r2VersionPrefix(p.HostingSlug, p.NewSlug, version)
 
@@ -146,7 +149,7 @@ func trPublishDone(c trCtx, job *core.Record) error {
 			}
 			_, err := hostingR2.CopyObject(context.TODO(), &s3.CopyObjectInput{
 				Bucket:     aws.String(hostingBucket),
-				CopySource: aws.String(hostingBucket + "/" + trEscapeKey(*obj.Key)),
+				CopySource: aws.String(hostingBucket + "/" + escapeR2Key(*obj.Key)),
 				Key:        aws.String(dstPrefix + rel),
 			})
 			if err != nil {
@@ -315,8 +318,8 @@ func mustURLPath(s string) string {
 	return u.Path
 }
 
-// trEscapeKey URL-encodes an R2 key for CopySource segment by segment (slashes stay).
-func trEscapeKey(k string) string {
+// escapeR2Key URL-encodes an R2 key for CopySource segment by segment (slashes stay).
+func escapeR2Key(k string) string {
 	parts := strings.Split(k, "/")
 	for i, p := range parts {
 		parts[i] = url.PathEscape(p)

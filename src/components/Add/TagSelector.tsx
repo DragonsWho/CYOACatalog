@@ -80,8 +80,10 @@ function DelayedTooltip({
 const TagSelector = memo(function TagSelector({
   selectedTags,
   onTagsChange,
-  onLoad,
+  onLoad, grouped = false, categories,
 }: {
+  grouped?: boolean;
+  categories?: TagCategory[];
   selectedTags: string[];
   onTagsChange: (tags: string[]) => void;
   onLoad?: () => void;
@@ -90,6 +92,7 @@ const TagSelector = memo(function TagSelector({
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
+    if (categories) { setTagCategories(categories); setLoading(false); return; }
     (async () => {
       try {
         const categories = await tagCategoriesCollection.getFullList({ expand: 'tags' });
@@ -102,7 +105,7 @@ const TagSelector = memo(function TagSelector({
         setLoading(false);
       }
     })();
-  }, [onLoad]);
+  }, [onLoad, categories]);
 
   const sortedCategories = useMemo(() => {
     const filteredCategories = tagCategories.filter(category => category.name !== 'Custom');
@@ -122,6 +125,7 @@ const TagSelector = memo(function TagSelector({
     if (!category) return;
     const categoryTags = selectedTags.filter((id) => category.tags.some((tag) => tag === id));
     if (selectedTags.includes(tagID)) onTagsChange(selectedTags.filter((id) => id !== tagID));
+    else if (grouped && category.max_tags === 1) onTagsChange([...selectedTags.filter(id=>!category.tags.includes(id)),tagID]);
     else if (categoryTags.length < category.max_tags) onTagsChange([...selectedTags, tagID]);
   }
 
@@ -146,7 +150,7 @@ const TagSelector = memo(function TagSelector({
           return groupTags.map((tag) => {
             const isSelected = selectedTags.includes(tag);
             const isDisabled =
-              !isSelected &&
+              !(grouped && category.max_tags === 1) && !isSelected &&
               selectedTags.filter((id) => category.tags.some((catTag) => catTag === id)).length >= category.max_tags;
             const catTag = category.expand?.tags?.find((catTag) => catTag.id === tag);
 
@@ -183,32 +187,65 @@ const TagSelector = memo(function TagSelector({
 
   if (loading) return <CircularProgress size={24} />;
 
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: SECTION_GAP }}>
-      {sortedCategories.map((category) => { 
-
-        return (
-          <Box key={category.id}>
-            <DelayedTooltip title={category.description || 'No description available'} placement="bottom-start">
-              <Typography
-                variant="subtitle1"
-                sx={{
-                  mb: CATEGORY_TITLE_MARGIN_BOTTOM,
-                  fontWeight: CATEGORY_TITLE_FONT_WEIGHT,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                }}
-              >
-                {category.name}
-                {!isMinimumTagsSelected(category) && <span style={{ color: 'red', marginLeft: '4px' }}>*</span>}
-              </Typography>
-            </DelayedTooltip>
-            {renderTagGroups(category, TAG_GROUPS[category.name])}
-             
-          </Box>
-        );
-      })}
+  const renderCategory = (category: TagCategory) => (
+    <Box
+      key={category.id}
+      sx={
+        grouped
+          ? {
+              py: 1.4,
+              borderTop: '1px solid',
+              borderColor: 'divider',
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', sm: '160px 1fr' },
+              gap: 1,
+              '& .MuiChip-root': { height: 30, borderRadius: 1.25 },
+              '& .MuiChip-label': { fontSize: 14 },
+            }
+          : undefined
+      }
+    >
+      <DelayedTooltip title={category.description || 'No description available'} placement="bottom-start">
+        <Typography
+          variant="subtitle1"
+          sx={{
+            mb: CATEGORY_TITLE_MARGIN_BOTTOM,
+            fontWeight: CATEGORY_TITLE_FONT_WEIGHT,
+            display: 'inline-flex',
+            alignItems: 'center',
+          }}
+        >
+          {category.name}
+          {grouped && category.min_tags > 0 && isMinimumTagsSelected(category) && (
+            <Box component="span" sx={{ color: 'success.main', ml: 0.75 }}>
+              ✓
+            </Box>
+          )}
+          {!grouped && !isMinimumTagsSelected(category) && (
+            <span style={{ color: 'red', marginLeft: '4px' }}>*</span>
+          )}
+        </Typography>
+      </DelayedTooltip>
+      <Box>{renderTagGroups(category, TAG_GROUPS[category.name])}</Box>
     </Box>
+  );
+
+  if (!grouped)
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: SECTION_GAP }}>
+        {sortedCategories.map(renderCategory)}
+      </Box>
+    );
+  const optional = sortedCategories.filter((c) => !c.min_tags);
+  const count = optional.flatMap((c) => c.tags).filter((id) => selectedTags.includes(id)).length;
+  return (
+    <>
+      {sortedCategories.filter((c) => c.min_tags > 0).map(renderCategory)}
+      <Box component="details" sx={{ mt: 1, '& summary': { cursor: 'pointer', py: 1.25, color: '#ff9299' } }}>
+        <summary>More tags · Genre, setting, language & more{count ? ` (${count} selected)` : ''}</summary>
+        {optional.map(renderCategory)}
+      </Box>
+    </>
   );
 });
 

@@ -71,6 +71,9 @@ func uploadPartForUser(app core.App, e *core.RequestEvent, s3Client *s3.Client, 
 		})
 	}
 
+	lock := hostingWriteLock(userID)
+	lock.Lock()
+	defer lock.Unlock()
 	partIndex, _ := strconv.Atoi(e.Request.FormValue("part_index"))
 	final := strings.ToLower(strings.TrimSpace(e.Request.FormValue("final"))) == "true"
 
@@ -106,13 +109,13 @@ func uploadPartForUser(app core.App, e *core.RequestEvent, s3Client *s3.Client, 
 			})
 		}
 		if dup != nil {
-			newVersion = oldVersion + 1
+			newVersion = nextHostingVersion(dup)
 		} else {
 			newVersion = 1
 		}
 	default:
 		newVersion, _ = strconv.Atoi(e.Request.FormValue("version"))
-		if newVersion <= 0 {
+		if (dup != nil && newVersion != nextHostingVersion(dup)) || (dup == nil && newVersion != 1) {
 			return nil, e.JSON(http.StatusBadRequest, map[string]string{
 				"error": "version (returned by part 0) required for part_index > 0",
 			})

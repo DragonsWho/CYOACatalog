@@ -1,194 +1,327 @@
-// The reworked "Add a game" page (canonical /create; /add-next redirects). Mobile-first: three
-// accordion paths (suggest link / host files / build card) + creator resources.
-
-import { lazy, Suspense, useState } from 'react';
+// Creator home keeps forms mounted while switching tools, so selected files survive navigation.
+import { lazy, Suspense, useContext, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Typography, Accordion, AccordionSummary, AccordionDetails,
-  CircularProgress, Paper, Stack, Link, Chip,
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Link,
+  Paper,
+  Stack,
+  Typography,
 } from '@mui/material';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import LinkIcon from '@mui/icons-material/Link';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import EditNoteIcon from '@mui/icons-material/EditNote';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import ImageIcon from '@mui/icons-material/Image';
+import CodeIcon from '@mui/icons-material/Code';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import { AuthContext } from '../../pocketbase/pocketbase';
 import SuggestLink from './SuggestLink';
 import ManualCreate from './ManualCreate';
+import type { HostedGame } from '../Hosting/Hosting';
 
 const Hosting = lazy(() => import('../Hosting/Hosting'));
-
-type SectionId = 'suggest' | 'host' | 'manual';
-
-const RESOURCES: { title: string; url: string; blurb: React.ReactNode }[] = [
+const ScreenshotStudio = lazy(() => import('../ModeratorPanel/ScreenshotStudio'));
+const ImageOptimizer = lazy(() => import('../CreatorTools/ImageOptimizer'));
+const TITLES: Record<string, string> = {
+  suggest: 'Suggest a game',
+  host: 'Host a game',
+  games: 'My games',
+  card: 'Create a catalog card',
+  screenshots: 'Game screenshot',
+  images: 'Optimize images',
+};
+const paths = [
   {
-    title: 'ICC+2 – Interactive CYOA Creator',
-    url: 'https://hikawasisters.neocities.org/ICCPlus2/',
-    blurb: 'Build interactive CYOAs right in your browser. No coding needed – most games in the catalog are made with it.',
+    id: 'suggest',
+    title: 'Suggest a game',
+    text: 'Send a link or image pages. We’ll prepare the listing.',
+    icon: <LinkIcon />,
   },
   {
-    title: 'Brew – static → interactive converter',
-    url: 'https://brew.cyoa.cafe/',
-    blurb: (
-      <>
-        Turn a static (image) CYOA into an interactive one, fast.{' '}
-        <Link href="https://youtu.be/HKLyF1No9E0" target="_blank" rel="noopener">
-          Video walkthrough
-        </Link>
-        .
-      </>
-    ),
+    id: 'host',
+    title: 'Host a game',
+    text: 'Get a playable link on your own cyoa.cafe subdomain.',
+    icon: <CloudUploadIcon />,
   },
   {
-    title: "Beginner's guide to making CYOAs",
-    url: 'https://imgchest.com/p/ej7mkx9qydl',
-    blurb: 'Design basics for first-time CYOA makers: structure, balance, layout.',
-  },
-  {
-    title: 'AVIF image compressor',
-    url: 'https://avif-cyoa-compressor.neocities.org/',
-    blurb: 'Shrink all your images to AVIF in one go – smaller games load faster and fit upload limits.',
+    id: 'card',
+    title: 'Create a catalog card',
+    text: 'Choose the cover, description and tags yourself.',
+    icon: <EditNoteIcon />,
   },
 ];
 
-const Section = ({
-  id, expanded, onToggle, icon, title, subtitle, chip, children,
-}: {
-  id: SectionId;
-  expanded: SectionId | null;
-  onToggle: (id: SectionId) => void;
-  icon: React.ReactNode;
-  title: string;
-  subtitle: string;
-  chip?: string;
-  children: React.ReactNode;
-}) => (
-  <Accordion
-    expanded={expanded === id}
-    onChange={() => onToggle(id)}
-    disableGutters
-    sx={{ '&:before': { display: 'none' }, borderRadius: 1, overflow: 'hidden' }}
-  >
-    <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ minHeight: 64 }}>
-      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ pr: 1, minWidth: 0 }}>
-        <Box sx={{ color: 'primary.main', display: 'flex', flexShrink: 0 }}>{icon}</Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
-            {chip && <Chip label={chip} size="small" color="primary" sx={{ height: 20 }} />}
-          </Stack>
-          <Typography variant="body2" color="text.secondary">
-            {subtitle}
-          </Typography>
-        </Box>
-      </Stack>
-    </AccordionSummary>
-    <AccordionDetails sx={{ pt: 0 }}>{children}</AccordionDetails>
-  </Accordion>
-);
-
 export default function AddGamePage() {
-  // The card form is what most visitors here came for; Suggest a link stays one tap away.
-  const [expanded, setExpanded] = useState<SectionId | null>('manual');
-  const toggle = (id: SectionId) => setExpanded((cur) => (cur === id ? null : id));
+  const { user } = useContext(AuthContext);
+  return <CreatorHome key={user?.id || 'guest'} />;
+}
+
+function CreatorHome() {
+  const [params, setParams] = useSearchParams();
+  const tool = params.get('tool') || '';
+  const view = Object.hasOwnProperty.call(TITLES, tool) ? tool : '';
+  const [visited, setVisited] = useState<Set<string>>(() => new Set(view ? [view] : []));
+  const [editor, setEditor] = useState(false);
+  const [seed, setSeed] = useState<HostedGame | undefined>();
+  const open = (id: string) => {
+    window.scrollTo(0, 0);
+    setVisited((v) => new Set([...v, id]));
+    setParams(id ? { tool: id } : {});
+  };
+  const createCard = (game: HostedGame) => {
+    setSeed(game);
+    open('card');
+  };
+  const active = new Set([...visited, view]);
 
   return (
-    <Box sx={{ maxWidth: 760, mx: 'auto', width: '100%', px: { xs: 0, sm: 1 } }}>
-      <Typography variant="h4" component="h1" sx={{ fontSize: { xs: '1.6rem', sm: '2.1rem' }, mb: 0.5 }}>
-        Add a game
-      </Typography>
-      <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-        Three ways to get a CYOA into the catalog – pick whichever fits.
-      </Typography>
-
-      <Stack spacing={1.5}>
-        <Section
-          id="suggest"
-          expanded={expanded}
-          onToggle={toggle}
-          icon={<LinkIcon />}
-          title="Suggest a link"
-          subtitle="Easiest – paste a link to a game you found, we handle the rest."
-          chip="new"
-        >
-          <SuggestLink />
-        </Section>
-
-        <Section
-          id="host"
-          expanded={expanded}
-          onToggle={toggle}
-          icon={<CloudUploadIcon />}
-          title="Host your game files"
-          subtitle="Made a game with ICC or similar? Upload it as an archive (ZIP, 7z, RAR) and get your-name.cyoa.cafe."
-        >
-          <Suspense
-            fallback={
-              <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-                <CircularProgress />
-              </Box>
-            }
-          >
-            <Hosting embedded />
-          </Suspense>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Once your game is hosted, add it to the catalog with the form below –
-            use your hosting link as the “playable link”.
+    <Box
+      sx={{
+        maxWidth: view === 'card' ? 960 : 840,
+        mx: 'auto',
+        width: '100%',
+        pb: 4,
+        '& .MuiButton-root, & .MuiToggleButton-root, & .MuiTab-root': { textTransform: 'none', letterSpacing: 0 },
+        '& .MuiButton-root': { borderRadius: 1.5 },
+        '& .MuiButton-textPrimary, & .MuiLink-root': { color: '#ff858a' },
+        '& .MuiButton-containedPrimary': {
+          bgcolor: '#d72841',
+          color: '#fff',
+          boxShadow: 'none',
+          '&:hover': { bgcolor: '#b82135' },
+          '&.Mui-disabled': { bgcolor: 'action.disabledBackground', color: 'text.disabled' },
+        },
+        '& .MuiToggleButtonGroup-root': { gap: 0.75, flexWrap: 'wrap' },
+        '& .MuiToggleButtonGroup-root .MuiToggleButton-root': {
+          border: '1px solid',
+          borderColor: 'divider',
+          m: 0,
+          px: 1.5,
+          borderRadius: 1.5,
+          '&.Mui-selected': { color: '#ffafb2', borderColor: '#aa4751', bgcolor: '#3a1e25' },
+        },
+        '& .MuiPaper-outlined': { bgcolor: '#1b1b1d', borderColor: '#343437', borderRadius: 2.5 },
+        '& .MuiOutlinedInput-root': { bgcolor: '#141416', borderRadius: 1.5 },
+        '& h1': { letterSpacing: '-.025em' },
+        '& a': { textUnderlineOffset: '3px' },
+        '& button:focus-visible': { outline: '2px solid #ff858a', outlineOffset: 2 },
+      }}
+    >
+      {view ? (
+        <>
+          <Button startIcon={<ArrowBackIcon />} onClick={() => open('')} sx={{ mb: 1 }}>
+            Add a game
+          </Button>
+          <Typography variant="h4" component="h1" sx={{ mb: 3, fontSize: { xs: 26, sm: 34 } }}>
+            {TITLES[view]}
           </Typography>
-        </Section>
-
-        <Section
-          id="manual"
-          expanded={expanded}
-          onToggle={toggle}
-          icon={<EditNoteIcon />}
-          title="Create a catalog card"
-          subtitle="Full control: upload the CYOA as images, or link a playable version."
-        >
-          <ManualCreate />
-        </Section>
-      </Stack>
-
-      <Typography variant="h6" sx={{ mt: 4, mb: 0.5 }}>
-        Making your own CYOA?
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Everything you need – free, in your browser:
-      </Typography>
-      <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
-          gap: 1.5,
-        }}
-      >
-        {RESOURCES.map((r) => (
-          <Paper
-            key={r.url}
-            variant="outlined"
-            component="a"
-            href={r.url}
-            target="_blank"
-            rel="noopener noreferrer"
+        </>
+      ) : (
+        <>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 1 }}>
+            <Typography variant="h4" component="h1" sx={{ fontSize: { xs: 27, sm: 36 } }}>
+              Add a game
+            </Typography>
+            <Button startIcon={<FolderOpenIcon />} onClick={() => open('games')}>
+              My games
+            </Button>
+          </Stack>
+          <Typography color="text.secondary" sx={{ mb: 3 }}>
+            Share a find or publish your own CYOA.
+          </Typography>
+          <Stack spacing={1.5}>
+            {paths.map((p) => (
+              <Paper
+                key={p.id}
+                variant="outlined"
+                component="button"
+                onClick={() => open(p.id)}
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: { xs: 1.5, sm: 2.5 },
+                  p: { xs: 1.5, sm: 2.25 },
+                  width: '100%',
+                  bgcolor: '#1b1b1d',
+                  color: 'text.primary',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  font: 'inherit',
+                  borderRadius: 2,
+                  '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
+                  '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 3 },
+                }}
+              >
+                <Box
+                  sx={{
+                    display: 'flex',
+                    p: { xs: 1, sm: 1.5 },
+                    borderRadius: 2,
+                    bgcolor: 'rgba(255, 64, 80, 0.10)',
+                    color: 'primary.main',
+                  }}
+                >
+                  {p.icon}
+                </Box>
+                <Box sx={{ flex: 1 }}>
+                  <Typography
+                    variant="h6"
+                    component="span"
+                    sx={{ display: 'block', fontSize: { xs: 17, sm: 19 }, mb: 0.25 }}
+                  >
+                    {p.title}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {p.text}
+                  </Typography>
+                </Box>
+                <ArrowForwardIcon sx={{ color: 'text.secondary', fontSize: 20 }} />
+              </Paper>
+            ))}
+          </Stack>
+          <Typography component="h2" variant="h6" sx={{ mt: 3.5, mb: 1.5 }}>
+            Creator tools
+          </Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1.5 }}>
+            {[
+              {
+                title: 'Game screenshot',
+                text: 'Make a portrait cover from a playable game.',
+                icon: <PhotoCameraIcon />,
+                action: () => open('screenshots'),
+              },
+              {
+                title: 'Optimize images',
+                text: 'Compress images or an ICC project to AVIF.',
+                icon: <ImageIcon />,
+                action: () => open('images'),
+              },
+              {
+                title: 'Open in ICC2+',
+                text: 'Edit and save on cyoa.cafe. Coming soon.',
+                icon: <CodeIcon />,
+                action: () => setEditor(true),
+              },
+            ].map((t) => (
+              <Paper
+                key={t.title}
+                component="button"
+                variant="outlined"
+                onClick={t.action}
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: 'auto 1fr', sm: '1fr' },
+                  columnGap: 1.5,
+                  alignContent: 'start',
+                  p: { xs: 1.5, sm: 2 },
+                  textAlign: 'left',
+                  bgcolor: '#1b1b1d',
+                  borderRadius: 2,
+                  color: 'inherit',
+                  font: 'inherit',
+                  cursor: 'pointer',
+                  '&:hover': { borderColor: 'primary.main' },
+                }}
+              >
+                <Box
+                  sx={{
+                    color: '#ff737b',
+                    mb: { xs: 0, sm: 1 },
+                    gridRow: { xs: '1/3', sm: 'auto' },
+                    alignSelf: 'center',
+                  }}
+                >
+                  {t.icon}
+                </Box>
+                <Typography fontWeight={600}>{t.title}</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                  {t.text}
+                </Typography>
+              </Paper>
+            ))}
+          </Box>
+          <Stack
+            direction="row"
+            flexWrap="wrap"
+            useFlexGap
+            gap={2}
             sx={{
-              p: 1.75,
-              display: 'block',
-              textDecoration: 'none',
-              color: 'inherit',
-              transition: 'border-color 0.15s, background-color 0.15s',
-              '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
+              mt: 2.5,
+              fontSize: 14,
+              '& a.MuiLink-root': {
+                color: 'text.secondary',
+                textDecoration: 'none',
+                '&:hover': { color: 'white' },
+              },
             }}
           >
-            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 0.5 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-                {r.title}
-              </Typography>
-              <OpenInNewIcon sx={{ fontSize: 14, color: 'text.secondary', flexShrink: 0 }} />
-            </Stack>
-            <Typography variant="body2" color="text.secondary">
-              {r.blurb}
-            </Typography>
-          </Paper>
-        ))}
-      </Box>
+            <Link href="https://brew.cyoa.cafe/" target="_blank" rel="noopener noreferrer">
+              Brew converter ↗
+            </Link>
+            <Link href="https://youtu.be/HKLyF1No9E0" target="_blank" rel="noopener noreferrer">
+              Brew walkthrough ↗
+            </Link>
+            <Link href="https://imgchest.com/p/ej7mkx9qydl" target="_blank" rel="noopener noreferrer">
+              Beginner’s guide ↗
+            </Link>
+          </Stack>
+        </>
+      )}
+      <Suspense fallback={<CircularProgress aria-label="Loading creator tool" />}>
+        {active.has('suggest') && (
+          <Box hidden={view !== 'suggest'}>
+            <SuggestLink />
+          </Box>
+        )}
+        {(active.has('host') || active.has('games')) && (
+          <Box hidden={view !== 'host' && view !== 'games'}>
+            <Hosting
+              embedded
+              gamesOnly={view === 'games'}
+              onHost={() => open('host')}
+              onCreateCard={createCard}
+              onOptimize={() => open('images')}
+              onEditor={() => setEditor(true)}
+            />
+          </Box>
+        )}
+        {active.has('card') && (
+          <Box hidden={view !== 'card'}>
+            <ManualCreate initialGame={seed} onSeedUsed={() => setSeed(undefined)} />
+          </Box>
+        )}
+        {/* Capture and image workers release their resources when their tool is closed. */}
+        {view === 'screenshots' && <ScreenshotStudio embedded />}
+        {view === 'images' && <ImageOptimizer />}
+      </Suspense>
+      <Dialog open={editor} onClose={() => setEditor(false)} fullWidth maxWidth="sm">
+        <DialogTitle>ICC2+ for cyoa.cafe</DialogTitle>
+        <DialogContent>
+          <Alert severity="info" sx={{ mb: 2 }}>
+            The integrated editor is not available yet.
+          </Alert>
+          <Typography>
+            You’ll be able to open a saved project, edit it and save it straight to cyoa.cafe. For now, use the
+            current ICC+2 editor and upload the exported game here.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditor(false)}>Close</Button>
+          <Button href="https://hikawasisters.neocities.org/ICCPlus2/" target="_blank" rel="noopener noreferrer">
+            Open current ICC+2 ↗
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

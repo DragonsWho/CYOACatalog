@@ -3,7 +3,7 @@
 // as mirrors of PB/*.py scripts — the site repo must stay self-contained, and prod schema is
 // applied by the author, never by tests.
 
-import { spawn, execSync } from 'child_process';
+import { spawn, execSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { FullConfig } from '@playwright/test';
@@ -433,7 +433,12 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   }
   fs.mkdirSync(ABS_TEST_DIR, { recursive: true });
 
-  fs.copyFileSync(SOURCE_DB, path.join(ABS_TEST_DIR, 'data.db'));
+  // A file copy misses recently applied collections still in SQLite's WAL.
+  execFileSync('python3', ['-c', [
+    'import pathlib, sqlite3, sys',
+    'src = sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True)',
+    'src.backup(sqlite3.connect(sys.argv[2]))',
+  ].join('\n'), SOURCE_DB, path.join(ABS_TEST_DIR, 'data.db')]);
   console.log('  ✓ Database copied');
 
   execSync(

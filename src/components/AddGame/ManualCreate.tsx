@@ -3,14 +3,15 @@
 // statics froze the tab and overran the ~100 MB request limit).
 
 import DraftCreate from './DraftCreate';
+import type { HostedGame } from '../Hosting/Hosting';
 import { AddLabPanel, useAddLab } from './lab/addLab';
 
-export default function ManualCreate() {
+export default function ManualCreate({ initialGame, onSeedUsed }: { initialGame?: HostedGame; onSeedUsed?: () => void }) {
   const [lab, setLab] = useAddLab();
   return (
     <>
       <AddLabPanel flags={lab} onChange={setLab} />
-      <DraftCreate lab={lab} />
+      <DraftCreate lab={lab} initialGame={initialGame} onSeedUsed={onSeedUsed} />
     </>
   );
 }

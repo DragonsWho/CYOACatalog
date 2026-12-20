@@ -191,8 +191,8 @@ export default function DraftPages({
         borderRadius: 1, outline: dragFiles ? '2px dashed' : 'none', outlineColor: 'primary.main', outlineOffset: 4,
       }}
     >
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} sx={{ mb: 1.5 }}>
-        <Button variant="contained" component="label" startIcon={<AddPhotoAlternateIcon />}>
+      <Stack spacing={1} alignItems="center" sx={{p:2,border:'1px dashed',borderColor:'divider',borderRadius:2,bgcolor:'rgba(0,0,0,.12)', textAlign:'center'}}>
+        <Button variant="outlined" component="label" startIcon={<AddPhotoAlternateIcon />}>
           {pages.length || queue.length ? 'Add more pages' : 'Upload page images'}
           <input
             type="file" accept="image/*" multiple hidden
@@ -200,7 +200,7 @@ export default function DraftPages({
           />
         </Button>
         <Typography variant="body2" color="text.secondary">
-          Pick several at once or drop them here; add more any time. They're sorted by file name – reorder below.
+          Or drop images here. Pages are sorted by name and can be reordered.
         </Typography>
       </Stack>
 

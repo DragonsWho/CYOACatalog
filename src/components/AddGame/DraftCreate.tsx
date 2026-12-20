@@ -3,11 +3,15 @@
 // as its own upload – so a long static survives a closed tab and can be finished later. Publish asks
 // the server to build the games record (game_drafts.go) and polls until it's done.
 
-import { useCallback, useContext, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Link, Paper, Stack,
-  TextField, ToggleButton, ToggleButtonGroup, Typography,
+  TextField, ToggleButton, ToggleButtonGroup, Typography, Dialog, DialogTitle, DialogContent, Tabs, Tab, MenuItem,
 } from '@mui/material';
+import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import type { HostedGame } from '../Hosting/Hosting';
+import { authedFetch } from '../../pocketbase/pocketbase';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddIcon from '@mui/icons-material/Add';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
@@ -30,6 +34,8 @@ import {
   listOpenDrafts, countPages, getDraft, createDraft, updateDraft, deleteDraft, setDraftImage,
   listPages, startPublish, fileUrl, pbErrorText,
 } from './drafts/draftsApi';
+
+const ScreenshotStudio = lazy(() => import('../ModeratorPanel/ScreenshotStudio'));
 
 const SAVE_DELAY = 700;
 const POLL_MS = 1500;
@@ -99,10 +105,15 @@ function DraftList({ drafts, counts, onOpen, onNew, onDelete }: {
 
 // ── the editor ───────────────────────────────────────────────────────────────
 
-export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
+export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: AddLabFlags; initialGame?: HostedGame; onSeedUsed?: () => void }) {
   const { user, signedIn } = useContext(AuthContext);
   const navigate = useNavigate();
 
+  const [step, setStep] = useState(0);
+  const [studio, setStudio] = useState(false);
+  const [source, setSource] = useState<'img' | 'link' | 'hosted'>('img');
+  const [hosted, setHosted] = useState<HostedGame[]>([]);
+  const [hostingError, setHostingError] = useState('');
   const [loadingInit, setLoadingInit] = useState(true);
   const [availableAuthors, setAvailableAuthors] = useState<Author[]>([]);
   const [availableTags, setAvailableTags] = useState<Tag[]>([]);
@@ -131,6 +142,8 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
   const [dupGame, setDupGame] = useState<{ id: string; slug?: string; title: string } | null>(null);
 
   const [saveState, setSaveState] = useState<SaveState>('idle');
+  // Cover uploads and text edits both PATCH the draft. Keep their responses in order.
+  const writes = useRef(Promise.resolve());
   const pendingRef = useRef<DraftFields>({});
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -139,6 +152,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
   // ── initial data ──
   useEffect(() => {
     if (!signedIn || !user?.id) { setLoadingInit(false); return; }
+    setLoadingInit(true);
     let alive = true;
     (async () => {
       try {
@@ -165,6 +179,22 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     return () => { alive = false; };
   }, [signedIn, user?.id]);
 
+  useEffect(() => {
+    if (source !== 'hosted' || !signedIn) return;
+    setHostingError('');
+    let alive = true;
+    authedFetch('/api/hosting/my-games').then(async (res) => {
+      if (!res.ok) throw new Error('Hosting is unavailable. You can paste a playable link instead.');
+      const data = await res.json();
+      if (alive) {
+        const activeGames = (data.games || []).filter((g: HostedGame) => g.status === 'active');
+        setHosted(activeGames);
+        if (!activeGames.length) setHostingError('You have no active games. Host a game first or use a playable link.');
+      }
+    }).catch((e) => { if (alive) setHostingError(e.message); });
+    return () => { alive = false; };
+  }, [source, signedIn]);
+
   // ── exact-title duplicate hint (as in the classic form) ──
   useEffect(() => {
     const t = title.trim();
@@ -187,9 +217,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     if (draftRef.current) return draftRef.current.id;
     if (!creating.current) {
       creating.current = (async () => {
-        const fields = { ...pendingRef.current };
-        pendingRef.current = {};
-        const d = await createDraft(user!.id, fields);
+        const d = await createDraft(user!.id, {});
         draftRef.current = d;
         setDraft(d);
         return d.id;
@@ -199,21 +227,23 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     return creating.current;
   }, [user]);
 
-  const flush = useCallback(async () => {
+  const flush = useCallback(() => {
     clearTimeout(timerRef.current);
-    const fields = pendingRef.current;
-    if (!Object.keys(fields).length) return;
-    pendingRef.current = {};
-    setSaveState('saving');
-    try {
-      const id = await ensureDraft();
-      if (Object.keys(fields).length) setDraft(await updateDraft(id, fields));
-      setSaveState('saved');
-    } catch (e) {
-      pendingRef.current = { ...fields, ...pendingRef.current };
-      setSaveState('error');
-      setError(pbErrorText(e, 'Could not save the card.'));
-    }
+    writes.current = writes.current.then(async () => {
+      const fields = pendingRef.current;
+      if (!Object.keys(fields).length) return;
+      pendingRef.current = {};
+      try {
+        const id = await ensureDraft();
+        setDraft(await updateDraft(id, fields));
+        if (!Object.keys(pendingRef.current).length) setSaveState('saved');
+      } catch (e) {
+        pendingRef.current = { ...fields, ...pendingRef.current };
+        setSaveState('error');
+        setError(pbErrorText(e, 'Could not save the card.'));
+      }
+    });
+    return writes.current;
   }, [ensureDraft]);
 
   const queueSave = useCallback((fields: DraftFields) => {
@@ -236,7 +266,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     draftRef.current = null;
     setDraft(null);
     setPages([]);
-    setTitle(''); setDescription(''); setImgOrLink('img'); setIframeUrl('');
+    setTitle(''); setDescription(''); setImgOrLink('img'); setSource('img'); setIframeUrl(''); setStep(0); setStudio(false);
     setAuthors([]); setSelectedTags([]); setCustomTags([]); setOriginal(false);
     setError(null); setSaveState('idle');
   };
@@ -251,6 +281,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
       setTitle(fresh.title || '');
       setDescription(fresh.description || '');
       setImgOrLink(fresh.img_or_link === 'link' ? 'link' : 'img');
+      setSource(fresh.img_or_link === 'link' ? 'link' : 'img');
       setIframeUrl(fresh.iframe_url || '');
       setOriginal(!!fresh.original);
       setAuthors(availableAuthors.filter((a) => fresh.authors?.includes(a.id)));
@@ -265,8 +296,24 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     }
   };
 
+  const useHostedGame = async () => {
+    if (!initialGame || pagesBusy || coverBusy || publishing) return;
+    await flush();
+    if (Object.keys(pendingRef.current).length) return;
+    if (draft) setOpenDrafts(ds => [...ds.filter(d => d.id !== draft.id), draft]);
+    resetEditor();
+    setTitle(initialGame.title); setDescription(initialGame.description || '');
+    setImgOrLink('link'); setSource('link'); setIframeUrl(initialGame.url);
+    queueSave({ title: initialGame.title, description: initialGame.description || '', img_or_link: 'link', iframe_url: initialGame.url });
+    setView('edit');
+    onSeedUsed?.();
+  };
+
+  const seedPrompt = initialGame && <Alert severity="info" sx={{ mb: 2 }} action={<Button onClick={useHostedGame} disabled={publishing || pagesBusy || coverBusy || saveState === 'saving'}>Start card</Button>} onClose={onSeedUsed}>Start a new card for “{initialGame.title}”? Other drafts will be kept.</Alert>;
+
   const backToList = async () => {
     await flush();
+    if (Object.keys(pendingRef.current).length) return;
     if (user?.id) {
       const d = await listOpenDrafts(user.id).catch(() => openDrafts);
       setOpenDrafts(d);
@@ -290,33 +337,40 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
   const onCover = async (file: File | null) => {
     if (!file) return;
     setCoverBusy(true);
-    try {
-      const id = await ensureDraft();
-      const b64 = await makeBlurPlaceholder(file).catch(() => null);
-      setDraft(await setDraftImage(id, file, b64));
-    } catch (e) {
-      setError(pbErrorText(e, 'Could not upload the card image.'));
-    } finally {
-      setCoverBusy(false);
-    }
+    writes.current = writes.current.then(async () => {
+      try {
+        const id = await ensureDraft();
+        const b64 = await makeBlurPlaceholder(file).catch(() => null);
+        setDraft(await setDraftImage(id, file, b64));
+      } catch (e) {
+        setError(pbErrorText(e, 'Could not upload the card image.'));
+      } finally {
+        setCoverBusy(false);
+      }
+    });
+    return writes.current;
   };
 
   // ── publish ──
+  const required = tagCategories.filter(c => c.min_tags > 0);
+  const missing = required.filter(c => selectedTags.filter(id => c.tags.includes(id)).length < c.min_tags);
   const validate = (): string[] => {
     const p: string[] = [];
-    if (!title.trim()) p.push('Add a title (step 1).');
-    if (!description.trim()) p.push('Add a description (step 1).');
-    if (imgOrLink === 'img' && pages.length === 0) p.push('Upload at least one page (step 2).');
-    if (imgOrLink === 'img' && pagesBusy) p.push('Wait until all pages are uploaded, and split any page that is too tall (step 2).');
-    if (imgOrLink === 'link' && !iframeUrl.trim()) p.push('Add the link to the playable game (step 2).');
-    if (!draft?.image) p.push('Add a card image (step 3).');
-    for (const c of tagCategories) {
-      const ids = c.expand?.tags?.map((t) => t.id) || c.tags;
-      if (selectedTags.filter((id) => ids.includes(id)).length < c.min_tags) {
-        p.push(`${c.name} needs at least ${c.min_tags} tag(s) (step 4).`);
+    if (!title.trim()) p.push('Add a title (Details).');
+    if (!description.trim()) p.push('Add a description (Details).');
+    if (imgOrLink === 'img' && pages.length === 0) p.push('Upload at least one page (Details).');
+    if (imgOrLink === 'img' && pagesBusy) p.push('Wait until all pages are uploaded, and split any page that is too tall (Details).');
+    if (imgOrLink === 'link') {
+      try {
+        const url = new URL(iframeUrl);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error();
+      } catch {
+        p.push('Add a valid http:// or https:// game link in Details.');
       }
     }
-    if (selectedTags.length === 0 && customTags.length === 0) p.push('Pick at least one tag (step 4).');
+    if (!draft?.image) p.push('Add a card image (Details).');
+    if (missing.length) p.push('Choose tags for ' + missing.map(c => c.name).join(', ') + '.');
+    else if (selectedTags.length === 0 && customTags.length === 0) p.push('Pick at least one tag (Tags).');
     return p;
   };
 
@@ -354,6 +408,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     if (problems.length) { setError(problems.join('\n')); return; }
     try {
       await flush();
+      if (Object.keys(pendingRef.current).length) return;
       const id = await ensureDraft();
       const res = await startPublish(id);
       if (res.status === 'published' && res.game) { await finishPublished(res.game); return; }
@@ -364,7 +419,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
   };
 
   // Leaving mid-upload or with unsaved typing loses work: ask first.
-  const unsafe = pagesBusy || coverBusy || saveState === 'saving';
+  const unsafe = pagesBusy || coverBusy || saveState === 'saving' || saveState === 'error';
   useEffect(() => {
     if (!unsafe) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -386,6 +441,7 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
   if (view === 'list') {
     return (
       <>
+        {seedPrompt}
         {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
         <DraftList
           drafts={openDrafts}
@@ -398,17 +454,44 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
     );
   }
 
+  const changeStep = (next: number) => {
+    setStep(next);
+    window.scrollTo(0, 0);
+  };
+  const reviewTagIds = new Set(tagIds(selectedTags, customTags));
+  const problems = validate();
   const locked = publishing || draft?.status === 'publishing';
 
   return (
     <Box>
+      {seedPrompt}
+      <Tabs
+        value={step}
+        onChange={(_, v: number) => changeStep(v)}
+        variant="fullWidth"
+        sx={{ mb: 3 }}
+        aria-label="Catalog card steps"
+      >
+        {['Details', 'Tags', 'Review'].map((label, i) => (
+          <Tab key={label} sx={{ minWidth: 0, px: 0.5 }} label={`${i + 1} · ${label}`} />
+        ))}
+      </Tabs>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         {openDrafts.length > 0 && (
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={backToList} disabled={locked}>
+          <Button
+            size="small"
+            startIcon={<ArrowBackIcon />}
+            onClick={backToList}
+            disabled={locked || pagesBusy || coverBusy || saveState === 'saving'}
+          >
             Cards in progress
           </Button>
         )}
-        <Typography variant="caption" color={saveState === 'error' ? 'error' : 'text.secondary'} sx={{ ml: 'auto' }}>
+        <Typography
+          variant="caption"
+          color={saveState === 'error' ? 'error' : 'text.secondary'}
+          sx={{ ml: 'auto' }}
+        >
           {saveState === 'saving' && 'Saving…'}
           {saveState === 'saved' && 'Saved – you can close this page and finish later'}
           {saveState === 'error' && 'Not saved'}
@@ -417,122 +500,401 @@ export default function DraftCreate({ lab }: { lab: AddLabFlags }) {
       </Stack>
 
       <Stack spacing={2} sx={{ pointerEvents: locked ? 'none' : undefined, opacity: locked ? 0.6 : 1 }}>
-        <Step n={1} title="The basics">
-          <Stack spacing={2}>
-            <TextField
-              fullWidth label="Title" value={title} required
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { setTitle(e.target.value); queueSave({ title: e.target.value }); }}
-            />
-            {lab.similar && <SimilarGames title={title} kind={imgOrLink} />}
-            {!lab.similar && dupGame && (
-              <Alert severity="warning" sx={{ mt: -1 }}>
-                A game called “{dupGame.title}” already exists —{' '}
-                <RouterLink to={`/game/${gameCanonicalKey(dupGame)}`} target="_blank" rel="noopener noreferrer">open it</RouterLink>{' '}
-                to make sure this isn’t a duplicate. You can still add it.
-              </Alert>
-            )}
-            <TextField
-              fullWidth label="Description" required multiline rows={3}
-              placeholder="What is this CYOA about? A couple of sentences is plenty."
-              value={description}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { setDescription(e.target.value); queueSave({ description: e.target.value }); }}
-            />
-          </Stack>
-        </Step>
-
-        <Step
-          n={2}
-          title="How do people play it?"
-          hint="Image pages: upload the CYOA as pictures, readable right on the game page. Playable link: the game runs on another site (or your cyoa.cafe hosting) and opens in a frame."
-        >
-          <ToggleButtonGroup
-            value={imgOrLink} exclusive size="small" sx={{ mb: 2 }}
-            onChange={(_, v) => { if (v) { setImgOrLink(v); queueSave({ img_or_link: v }); } }}
+        <Box hidden={step !== 0}>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 304px' },
+              gap: 2,
+              alignItems: 'start',
+            }}
           >
-            <ToggleButton value="img">Image pages</ToggleButton>
-            <ToggleButton value="link">Playable link</ToggleButton>
-          </ToggleButtonGroup>
-          {imgOrLink === 'link' ? (
-            <TextField
-              fullWidth label="Link to the playable game" placeholder="https://yourname.cyoa.cafe/your-game/"
-              value={iframeUrl} type="url" inputProps={{ inputMode: 'url' }}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { setIframeUrl(e.target.value); queueSave({ iframe_url: e.target.value }); }}
-            />
-          ) : (
-            <DraftPages
-              pages={pages}
-              setPages={setPages}
-              ensureDraft={ensureDraft}
-              onBusyChange={setPagesBusy}
-            />
-          )}
-        </Step>
+            <Stack spacing={2} sx={{ minWidth: 0 }}>
+              <Step title="Game source">
+                <ToggleButtonGroup
+                  value={source}
+                  exclusive
+                  size="small"
+                  aria-label="Game source"
+                  sx={{
+                    mb: 2,
+                    width: '100%',
+                    '&.MuiToggleButtonGroup-root .MuiToggleButton-root': {
+                      flex: 1,
+                      px: 0.5,
+                      fontSize: { xs: 12, sm: 14 },
+                      whiteSpace: 'nowrap',
+                    },
+                  }}
+                  onChange={(_, v) => {
+                    if (v) {
+                      setSource(v);
+                      setImgOrLink(v === 'img' ? 'img' : 'link');
+                      queueSave({ img_or_link: v === 'img' ? 'img' : 'link' });
+                    }
+                  }}
+                >
+                  <ToggleButton value="img">Image pages</ToggleButton>
+                  <ToggleButton value="link">Playable link</ToggleButton>
+                  <ToggleButton value="hosted">My games</ToggleButton>
+                </ToggleButtonGroup>
+                {source === 'hosted' ? (
+                  <Stack spacing={1.5}>
+                    {hostingError && <Alert severity="info">{hostingError}</Alert>}
+                    <TextField
+                      select
+                      label="Hosted game"
+                      value={hosted.some((g) => g.url === iframeUrl) ? iframeUrl : ''}
+                      onChange={(e) => {
+                        const g = hosted.find((x) => x.url === e.target.value);
+                        if (!g) return;
+                        setIframeUrl(g.url);
+                        const fields: DraftFields = { iframe_url: g.url, img_or_link: 'link' };
+                        const previous = hosted.find((x) => x.url === iframeUrl);
+                        if (!title.trim() || title === previous?.title) {
+                          setTitle(g.title);
+                          fields.title = g.title;
+                        }
+                        if (!description.trim() || description === previous?.description) {
+                          setDescription(g.description || '');
+                          fields.description = g.description || '';
+                        }
+                        queueSave(fields);
+                      }}
+                    >
+                      <MenuItem value="" disabled>
+                        Choose a hosted game
+                      </MenuItem>
+                      {hosted.map((g) => (
+                        <MenuItem key={g.id} value={g.url}>
+                          {g.title}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    {iframeUrl && (
+                      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                        {iframeUrl}
+                      </Typography>
+                    )}
+                  </Stack>
+                ) : imgOrLink === 'link' ? (
+                  <TextField
+                    fullWidth
+                    label="Link to the playable game"
+                    placeholder="https://yourname.cyoa.cafe/your-game/"
+                    value={iframeUrl}
+                    type="url"
+                    inputProps={{ inputMode: 'url' }}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      setIframeUrl(e.target.value);
+                      queueSave({ iframe_url: e.target.value });
+                    }}
+                  />
+                ) : (
+                  <DraftPages
+                    pages={pages}
+                    setPages={setPages}
+                    ensureDraft={ensureDraft}
+                    onBusyChange={setPagesBusy}
+                  />
+                )}
+              </Step>
 
-        <Step n={3} title="Card image" hint="The cover players see in the catalog. Vertical ~3:4 crops look best.">
-          {draft?.image && (
-            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.5 }}>
-              <Box component="img" src={fileUrl(draft, draft.image)} alt="Card image" sx={{ width: 72, borderRadius: 0.5 }} />
-              <Typography variant="caption" color="text.secondary">Current card image – upload another to replace it.</Typography>
+              <Step title="Catalog details">
+                <Stack spacing={2}>
+                  <TextField
+                    fullWidth
+                    label="Title"
+                    value={title}
+                    required
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      setTitle(e.target.value);
+                      queueSave({ title: e.target.value });
+                    }}
+                  />
+                  {lab.similar && <SimilarGames title={title} kind={imgOrLink} />}
+                  {!lab.similar && dupGame && (
+                    <Alert severity="warning" sx={{ mt: -1 }}>
+                      A game called “{dupGame.title}” already exists —{' '}
+                      <RouterLink
+                        to={`/game/${gameCanonicalKey(dupGame)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        open it
+                      </RouterLink>{' '}
+                      to make sure this isn’t a duplicate. You can still add it.
+                    </Alert>
+                  )}
+                  <TextField
+                    fullWidth
+                    label="Description"
+                    required
+                    multiline
+                    rows={3}
+                    placeholder="What is this CYOA about? A couple of sentences is plenty."
+                    value={description}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      setDescription(e.target.value);
+                      queueSave({ description: e.target.value });
+                    }}
+                  />
+                </Stack>
+              </Step>
             </Stack>
-          )}
-          <CardImageCropper onImageChange={onCover} buttonText={draft?.image ? 'Replace card image' : 'Upload card image'} />
-          {coverBusy && <Typography variant="caption" color="text.secondary">Uploading…</Typography>}
-        </Step>
-
-        <Step n={4} title="Author & tags" hint="Credit the author (even if it's you!) and tag the game so people can find it.">
-          <Stack spacing={2}>
-            <AuthorSelector
-              value={authors}
-              onChange={(a) => { setAuthors(a); queueSave({ authors: a.map((x) => x.id) }); }}
-              availableAuthors={availableAuthors}
-              onAuthorsChange={() => { authorsCollection.getFullList().then(setAvailableAuthors).catch(() => undefined); }}
-            />
-            <Box>
-              <TagSelector
-                selectedTags={selectedTags}
-                onTagsChange={(t) => { setSelectedTags(t); queueSave({ tags: tagIds(t, customTags) }); }}
+            <Paper variant="outlined" sx={{ p: 2.25, position: { md: 'sticky' }, top: 84, minWidth: 0 }}>
+              <Typography variant="subtitle1" fontWeight={600} mb={1.5}>
+                Card preview
+              </Typography>
+              <Stack
+                direction={{ xs: 'row', md: 'column' }}
+                alignItems={{ xs: 'center', md: 'stretch' }}
+                gap={1.5}
+                mb={2}
+              >
+                <Box
+                  sx={{
+                    width: { xs: 86, md: 160 },
+                    flexShrink: 0,
+                    mx: { md: 'auto' },
+                    aspectRatio: '3/4',
+                    borderRadius: 1.5,
+                    overflow: 'hidden',
+                    display: 'grid',
+                    placeItems: 'center',
+                    bgcolor: '#121214',
+                    border: '1px dashed',
+                    borderColor: draft?.image ? 'transparent' : '#505054',
+                  }}
+                >
+                  {draft?.image ? (
+                    <Box
+                      component="img"
+                      src={fileUrl(draft, draft.image)}
+                      alt="Card image"
+                      sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <Stack alignItems="center" color="text.secondary" spacing={0.5}>
+                      <ImageOutlinedIcon sx={{ fontSize: 32 }} />
+                      <Typography variant="caption">Cover · 3:4</Typography>
+                    </Stack>
+                  )}
+                </Box>
+                <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <Typography fontWeight={600} noWrap>
+                    {title || 'Untitled card'}
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{
+                      display: '-webkit-box',
+                      WebkitLineClamp: 3,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {description || 'Your description will appear here.'}
+                  </Typography>
+                </Box>
+              </Stack>
+              <Stack spacing={1} sx={{ '& label .MuiButton-root': { width: '100%' } }}>
+                {imgOrLink === 'link' && (
+                  <Button
+                    startIcon={<PhotoCameraIcon />}
+                    variant="outlined"
+                    disabled={coverBusy}
+                    onClick={() => setStudio(true)}
+                  >
+                    Take a game screenshot
+                  </Button>
+                )}
+                <CardImageCropper
+                  key={draft?.image || 'empty'}
+                  onImageChange={onCover}
+                  buttonText={draft?.image ? 'Replace cover' : 'Upload cover'}
+                />
+                {coverBusy && (
+                  <Typography variant="caption" role="status">
+                    Saving cover…
+                  </Typography>
+                )}
+              </Stack>
+            </Paper>
+          </Box>
+        </Box>
+        <Box hidden={step !== 1}>
+          <Step title="Author & tags">
+            <Stack spacing={2}>
+              <AuthorSelector
+                value={authors}
+                onChange={(a) => {
+                  setAuthors(a);
+                  queueSave({ authors: a.map((x) => x.id) });
+                }}
+                availableAuthors={availableAuthors}
+                onAuthorsChange={() => {
+                  authorsCollection
+                    .getFullList()
+                    .then(setAvailableAuthors)
+                    .catch(() => undefined);
+                }}
               />
-            </Box>
-            <Box>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Missing a tag? Add your own:</Typography>
-              <CustomTagSelector
-                value={customTags}
-                onChange={(t) => { setCustomTags(t); queueSave({ tags: tagIds(selectedTags, t) }); }}
-                availableTags={availableTags}
-                onTagsChange={setAvailableTags}
-              />
-            </Box>
-          </Stack>
-        </Step>
-
-        <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
-          <FormControlLabel
-            control={<Checkbox checked={original} onChange={(e) => { setOriginal(e.target.checked); queueSave({ original: e.target.checked }); }} />}
-            label={
               <Box>
-                <Typography variant="body2">This is a new game, not a repost</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                  Tick this only if you're the author releasing it here. New releases get pinned to the top of the
-                  front page for 5 days, so repost floods don't bury them.
+                <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+                  <Typography fontWeight={600}>Required tags</Typography>
+                  <Typography variant="body2" color={missing.length ? 'text.secondary' : 'success.main'}>
+                    {required.length - missing.length} / {required.length} complete
+                  </Typography>
+                </Stack>
+                <TagSelector
+                  grouped
+                  categories={tagCategories}
+                  selectedTags={selectedTags}
+                  onTagsChange={(t) => {
+                    setSelectedTags(t);
+                    queueSave({ tags: tagIds(t, customTags) });
+                  }}
+                />
+              </Box>
+              <Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                  Missing a tag? Add your own:
+                </Typography>
+                <CustomTagSelector
+                  value={customTags}
+                  onChange={(t) => {
+                    setCustomTags(t);
+                    queueSave({ tags: tagIds(selectedTags, t) });
+                  }}
+                  availableTags={availableTags}
+                  onTagsChange={setAvailableTags}
+                />
+              </Box>
+            </Stack>
+          </Step>
+        </Box>
+        <Box hidden={step !== 2}>
+          <Paper variant="outlined" sx={{ p: 2.5, mb: 2 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              {draft?.image && (
+                <Box
+                  component="img"
+                  alt="Catalog cover preview"
+                  src={fileUrl(draft, draft.image)}
+                  sx={{ width: 150, aspectRatio: '3 / 4', objectFit: 'cover', borderRadius: 1 }}
+                />
+              )}
+              <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                <Typography variant="h5">{title || 'Untitled card'}</Typography>
+                {authors.length > 0 && (
+                  <Typography color="text.secondary">By {authors.map((a) => a.name).join(', ')}</Typography>
+                )}
+                <Typography sx={{ whiteSpace: 'pre-wrap', my: 1 }}>{description}</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                  {imgOrLink === 'link' ? iframeUrl : `${pages.length} image pages`}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                  {availableTags
+                    .filter((t) => reviewTagIds.has(t.id))
+                    .map((t) => t.name)
+                    .join(' · ')}
                 </Typography>
               </Box>
-            }
-            sx={{ alignItems: 'flex-start', m: 0 }}
-          />
-        </Paper>
+            </Stack>
+            {problems.length > 0 && (
+              <Alert severity="info" sx={{ mt: 2 }}>
+                <Typography variant="body2">Still needed before publishing:</Typography>
+                {problems.map((p) => (
+                  <Typography variant="body2" key={p}>
+                    {p}
+                  </Typography>
+                ))}
+              </Alert>
+            )}
+          </Paper>
+          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={original}
+                  onChange={(e) => {
+                    setOriginal(e.target.checked);
+                    queueSave({ original: e.target.checked });
+                  }}
+                />
+              }
+              label={
+                <Box>
+                  <Typography variant="body2">I’m the author releasing a new game</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    Original releases are pinned for five days.
+                  </Typography>
+                </Box>
+              }
+              sx={{ alignItems: 'flex-start', m: 0 }}
+            />
+          </Paper>
+        </Box>
       </Stack>
 
       {error && (
-        <Alert severity="error" sx={{ mt: 2, whiteSpace: 'pre-wrap' }} onClose={() => setError(null)}>{error}</Alert>
+        <Alert severity="error" sx={{ mt: 2, whiteSpace: 'pre-wrap' }} onClose={() => setError(null)}>
+          {error}
+        </Alert>
       )}
 
-      <Button
-        variant="contained" size="large" fullWidth sx={{ mt: 2 }}
-        disabled={locked || pagesBusy || coverBusy}
-        onClick={publish}
-      >
-        {locked ? <><CircularProgress size={22} sx={{ mr: 1.5 }} color="inherit" />Publishing…</> : 'Add game to catalog'}
-      </Button>
+      {saveState === 'error' && <Button onClick={flush}>Retry save</Button>}
+      <Stack direction="row" justifyContent="flex-end" gap={1.5} mt={2.5}>
+        {step > 0 && (
+          <Button color="inherit" onClick={() => changeStep(step - 1)}>
+            Back
+          </Button>
+        )}
+        {step < 2 ? (
+          <Button variant="contained" sx={{ px: 3 }} onClick={() => changeStep(step + 1)} disabled={locked}>
+            {step === 0 ? 'Choose tags' : 'Review card'}
+          </Button>
+        ) : (
+          <Button
+            variant="contained"
+            size="large"
+            disabled={locked || pagesBusy || coverBusy || saveState === 'saving' || problems.length > 0}
+            onClick={publish}
+          >
+            {locked ? (
+              <>
+                <CircularProgress size={22} sx={{ mr: 1.5 }} color="inherit" />
+                Publishing…
+              </>
+            ) : (
+              'Add game to catalog'
+            )}
+          </Button>
+        )}
+      </Stack>
+      <Dialog open={studio} onClose={() => setStudio(false)} fullScreen>
+        <DialogTitle>
+          <Stack direction="row" justifyContent="space-between">
+            Game screenshot<Button onClick={() => setStudio(false)}>Back to card</Button>
+          </Stack>
+        </DialogTitle>
+        <DialogContent>
+          <Suspense fallback={<CircularProgress />}>
+            {studio && (
+              <ScreenshotStudio
+                embedded
+                initialUrl={iframeUrl}
+                onUseCover={(file) => {
+                  void onCover(file);
+                  setStudio(false);
+                }}
+              />
+            )}
+          </Suspense>
+        </DialogContent>
+      </Dialog>
       {pagesBusy && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, textAlign: 'center' }}>
           Pages are still uploading or waiting to be split – publishing unlocks when they're done.

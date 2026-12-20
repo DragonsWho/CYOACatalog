@@ -1,21 +1,20 @@
-import { useState, useEffect, useCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useCallback } from 'react'
 import {
   Box, Button, TextField, Typography, Card, CardContent,
   IconButton, Alert, LinearProgress, Stack, Link, Tooltip, Chip,
-  Collapse, Divider, FormControlLabel, Checkbox
+  Collapse, Divider, FormControlLabel, Checkbox, Menu, MenuItem
 } from '@mui/material'
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
-import VisibilityIcon from '@mui/icons-material/Visibility'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
 import RefreshIcon from '@mui/icons-material/Refresh'
-import SystemUpdateAltIcon from '@mui/icons-material/SystemUpdateAlt'
-import HistoryIcon from '@mui/icons-material/History'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown'
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp'
 import { pb, authedFetch } from '../../pocketbase/pocketbase'
 import { useReloadHold } from '../../utils/appReload'
 
+import { zipFiles } from '../CreatorTools/zip'
 import { HOSTING_ARCHIVE_ACCEPT, hostingErrorText } from './hostingErrors'
 
 interface VersionMeta {
@@ -26,7 +25,7 @@ interface VersionMeta {
   note?: string
 }
 
-interface HostedGame {
+export interface HostedGame {
   id: string
   slug: string
   title: string
@@ -49,7 +48,7 @@ interface Limits {
 }
 
 const DEFAULT_LIMITS: Limits = {
-  max_games: 10,
+  max_games: 20,
   max_upload_mb: 200,
   daily_limit_mb: 500,
   daily_used_mb: 0,
@@ -63,7 +62,15 @@ const darkInputSx = {
 
 // `embedded` = compact inset inside /add-next (no page title/outer padding), same logic. Standalone
 // /hosting renders without the prop.
-export default function Hosting({ embedded = false }: { embedded?: boolean }) {
+const HostedFiles = lazy(() => import('./HostedFiles'))
+
+export default function Hosting({ embedded = false, gamesOnly, onHost, onCreateCard, onOptimize, onEditor }: {
+  embedded?: boolean; gamesOnly?: boolean; onHost?: () => void; onCreateCard?: (game: HostedGame) => void; onOptimize?: () => void; onEditor?: () => void;
+}) {
+  const [actions, setActions] = useState<{anchor:HTMLElement;game:HostedGame} | null>(null)
+  const [dragging,setDragging] = useState(false)
+  const [managing, setManaging] = useState<HostedGame | null>(null)
+  const [fetchError, setFetchError] = useState('')
   const [games, setGames] = useState<HostedGame[]>([])
   const [loading, setLoading] = useState(false)
   // loading covers all mutations (upload, new version, rollback, version switch): none may be
@@ -90,13 +97,16 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
       const res = await authedFetch('/api/hosting/my-games')
       if (res.ok) {
         const data = await res.json()
+        setFetchError('')
         setGames(data.games || [])
         setHostingSlug(data.hosting_slug || '')
         setHomepage(data.homepage || '')
         if (data.limits) setLimits(data.limits)
+      } else {
+        setFetchError(await hostingErrorText(res, 'Hosting is unavailable'))
       }
-    } catch (e) {
-      console.error(e)
+    } catch {
+      setFetchError('Could not reach hosting. Please try again.')
     }
   }, [])
 
@@ -106,6 +116,7 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
     const unsub = pb.authStore.onChange(() => {
       if (pb.authStore.isValid) fetchGames()
       else {
+        setManaging(null)
         setGames([])
         setHostingSlug('')
         setHomepage('')
@@ -129,9 +140,51 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
       .replace(/-+/g, '-')
       .slice(0, 60)
 
+  const archiveLimit = Math.min(95, limits.max_upload_mb)
+  const chooseArchive = (archive?: File) => {
+    if (!archive) return
+    setError('')
+    setFile(null)
+    if (!HOSTING_ARCHIVE_ACCEPT.split(',').some(ext=>archive.name.toLowerCase().endsWith(ext))) {
+      setError('Choose a ZIP, 7z, RAR or tar archive. To upload a folder, click Choose folder.')
+      return
+    }
+    if (archive.size > archiveLimit * 1048576) {
+      setError(`This archive exceeds ${archiveLimit} MB. Optimize your images or choose another archive.`)
+      return
+    }
+    setFile(archive)
+  }
+
+  const chooseFolder = async (input: HTMLInputElement) => {
+    const files = Array.from(input.files || [])
+    input.value = ''
+    if (!files.length) return
+    setFile(null)
+    setError('')
+    setLoading(true)
+    try {
+      const entries = files.map(blob => ({ name: blob.webkitRelativePath.split('/').slice(1).join('/'), blob }))
+      if (!entries.some(f => f.name === 'index.html')) throw new Error('Select the game folder containing index.html.')
+      if (entries.length > 10000 || files.reduce((n, f) => n + f.size, 0) > archiveLimit * 1048576) {
+        throw new Error(`Choose up to 10,000 files and ${archiveLimit} MB, or select a compressed archive.`)
+      }
+      const zip = await zipFiles(entries)
+      setFile(new File([zip], files[0].webkitRelativePath.split('/')[0] + '.zip', { type: 'application/zip' }))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!file) return
+    if (file.size > archiveLimit * 1048576) {
+      setError(`Choose a smaller archive (up to ${archiveLimit} MB).`)
+      return
+    }
     
     const finalSlug = isHomepage ? '_home' : slug
     if (!finalSlug) {
@@ -186,9 +239,13 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
     input.onchange = async () => {
       const zipFile = input.files?.[0]
       if (!zipFile) return
+      if (zipFile.size > archiveLimit * 1048576) {
+        setError(`Choose a smaller archive (up to ${archiveLimit} MB).`)
+        return
+      }
 
       const note = prompt(
-        `Upload v${game.version + 1} of "${game.title}"\n\nVersion note (optional):`,
+        `Upload a new version of "${game.title}"\n\nVersion note (optional):`,
         ''
       )
       if (note === null) return
@@ -344,57 +401,130 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
   if (!pb.authStore.isValid) {
     return (
       <Box sx={{ p: 4, textAlign: 'center' }}>
-        <Typography variant="h5">Please log in to use hosting</Typography>
+        <Typography variant="h5"><Link href="/login">Log in</Link> to use hosting</Typography>
       </Box>
     )
   }
 
   return (
-    <Box sx={{ maxWidth: 700, mx: 'auto', p: embedded ? 0 : 3 }}>
-      {!embedded && <Typography variant="h4" gutterBottom>CYOA Hosting</Typography>}
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Upload your game folder as an archive – ZIP, 7z, RAR or tar.gz – with index.html inside.
-        Max 100 MB per upload, {limits.max_games} active games
-        {' '}(need more? ask in <Link href="https://discord.gg/URn6seuvNa" target="_blank" rel="noopener" color="primary">Discord</Link>).
-        {' '}Archive too big? Images are usually the culprit – shrink them fast with this{' '}
-        <Link href="https://avif-cyoa-compressor.neocities.org/" target="_blank" rel="noopener" color="primary">free AVIF compressor</Link>.
-      </Typography>
+    <Box sx={{ maxWidth: embedded ? '100%' : 700, mx: 'auto', p: embedded ? 0 : 3 }}>
+      {!embedded && (
+        <Typography variant="h4" gutterBottom>
+          CYOA Hosting
+        </Typography>
+      )}
+      {fetchError && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {fetchError}
+        </Alert>
+      )}
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+          {error}
+        </Alert>
+      )}
+      {success && (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>
+          {success}
+        </Alert>
+      )}
 
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
-      {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
-
-      <Card sx={{ mb: 3 }}>
+      <Card variant="outlined" hidden={gamesOnly} sx={{ mb: 3 }}>
         <CardContent>
           <form onSubmit={handleUpload}>
             <Stack spacing={2}>
+              <Stack
+                spacing={1.25}
+                alignItems="center"
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragging(true)
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragging(false)
+                  if (!loading) chooseArchive(e.dataTransfer.files[0])
+                }}
+                sx={{
+                  p: { xs: 2, sm: 3 },
+                  border: '1px dashed',
+                  borderColor: dragging ? 'primary.main' : '#54545b',
+                  borderRadius: 2,
+                  bgcolor: dragging ? 'action.hover' : '#151517',
+                  textAlign: 'center',
+                }}
+              >
+                <CloudUploadIcon sx={{ fontSize: 32, color: '#ff8288' }} />
+                <Typography fontWeight={600} sx={{ overflowWrap: 'anywhere', maxWidth: '100%' }}>
+                  {file ? file.name + ' · ' + formatSize(file.size) : 'Drop your game archive here'}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  ZIP, 7z, RAR or tar.gz · Up to {archiveLimit} MB · Include index.html
+                </Typography>
+                <Stack direction="row" gap={1} flexWrap="wrap" justifyContent="center">
+                  <Button variant="outlined" component="label" disabled={loading}>
+                    Choose archive
+                    <input
+                      type="file"
+                      accept={HOSTING_ARCHIVE_ACCEPT}
+                      hidden
+                      onChange={(e) => {
+                        chooseArchive(e.target.files?.[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </Button>
+                  <Button variant="outlined" component="label" disabled={loading}>
+                    Choose folder
+                    <input
+                      type="file"
+                      multiple
+                      hidden
+                      ref={(el) => {
+                        el?.setAttribute('webkitdirectory', '')
+                      }}
+                      onChange={(e) => void chooseFolder(e.target)}
+                    />
+                  </Button>
+                </Stack>
+              </Stack>
               <TextField
-                label="Game Title (e.g. My Awesome Adventure)" value={title}
-                onChange={e => handleTitleChange(e.target.value)}
-                required fullWidth
+                label="Game title"
+                placeholder="Moonlit Harbor"
+                value={title}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                required
+                fullWidth
                 sx={darkInputSx}
               />
-              
+
               {!hasHomepage && (
                 <FormControlLabel
                   control={
-                    <Checkbox 
-                      checked={isHomepage} 
+                    <Checkbox
+                      checked={isHomepage}
                       onChange={(e) => setIsHomepage(e.target.checked)}
                       sx={{
                         color: 'rgba(255,255,255,0.3)',
-                        '&.Mui-checked': { color: 'primary.main' }
+                        '&.Mui-checked': { color: 'primary.main' },
                       }}
                     />
                   }
-                  label="Set as Homepage (Root URL)"
+                  label="Use this game as my subdomain homepage"
                 />
               )}
 
               {title && (
                 <Box sx={{ px: 1, mt: -1 }}>
                   <Typography variant="caption" color="text.secondary">
-                    Game Link:{' '}
-                    <Typography component="span" variant="caption" color="primary.light" sx={{ fontWeight: 'bold' }}>
+                    Game link ·{' '}
+                    <Typography
+                      component="span"
+                      variant="caption"
+                      color="primary.light"
+                      sx={{ fontWeight: 'bold' }}
+                    >
                       https://{hostingSlug || '...'}.cyoa.cafe/{!isHomepage && slug ? slug + '/' : ''}
                     </Typography>
                   </Typography>
@@ -402,21 +532,37 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
               )}
 
               <TextField
-                label="Description (optional)" value={description}
-                onChange={e => setDescription(e.target.value)}
-                multiline rows={2} fullWidth
+                label="Description (optional)"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                multiline
+                minRows={2}
+                fullWidth
                 sx={darkInputSx}
               />
-              <Button variant="outlined" component="label" startIcon={<CloudUploadIcon />}>
-                {file ? file.name : 'Choose archive (.zip, .7z, .rar)'}
-                <input type="file" accept={HOSTING_ARCHIVE_ACCEPT} hidden
-                  onChange={e => setFile(e.target.files?.[0] || null)} />
-              </Button>
               {loading && <LinearProgress />}
-              <Button type="submit" variant="contained" color="primary"
-                disabled={loading || !file || !title || (!isHomepage && !slug)}>
-                Upload
-              </Button>
+              <Stack direction="row" gap={1} justifyContent="space-between" alignItems="center" flexWrap="wrap">
+                <Link
+                  component="button"
+                  type="button"
+                  variant="body2"
+                  onClick={
+                    onOptimize ||
+                    (() => {
+                      window.location.href = '/create?tool=images'
+                    })
+                  }
+                >
+                  Optimize images
+                </Link>
+                <Button
+                  type="submit"
+                  variant="contained"
+                  disabled={loading || !file || !title.trim() || (!isHomepage && !slug)}
+                >
+                  Host game
+                </Button>
+              </Stack>
             </Stack>
           </form>
         </CardContent>
@@ -424,7 +570,10 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
 
       {homepage && (
         <Typography variant="body2" sx={{ mb: 2 }}>
-          Your page: <Link href={homepage} target="_blank">{homepage}</Link>
+          Your page:{' '}
+          <Link href={homepage} target="_blank">
+            {homepage}
+          </Link>
         </Typography>
       )}
 
@@ -442,7 +591,8 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
             variant="determinate"
             value={dailyPercent}
             sx={{
-              height: 4, borderRadius: 2,
+              height: 4,
+              borderRadius: 2,
               bgcolor: 'action.hover',
               '& .MuiLinearProgress-bar': {
                 bgcolor: dailyPercent > 80 ? 'warning.main' : 'primary.main',
@@ -453,40 +603,71 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
       )}
 
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-        <Typography variant="h6">
-          My Games ({activeCount}/{limits.max_games} active)
+        <Typography variant="h6" component="h2">
+          {gamesOnly ? '' : 'My games · '}
+          {activeCount} of {limits.max_games} active
         </Typography>
-        <IconButton onClick={fetchGames}><RefreshIcon /></IconButton>
+        <Stack direction="row" alignItems="center">
+          {gamesOnly && (
+            <Button variant="outlined" onClick={onHost}>
+              Host a game
+            </Button>
+          )}
+          <IconButton aria-label="Refresh games" onClick={fetchGames}>
+            <RefreshIcon />
+          </IconButton>
+        </Stack>
       </Box>
 
-      {sortedGames.map(game => {
+      {sortedGames.map((game) => {
         const isExpanded = expandedVersions.has(game.id)
         const versions = [...(game.versions || [])].sort((a, b) => b.v - a.v)
-        const hasVersions = versions.length > 1
         const isHomeGame = game.slug === '_home'
 
         return (
-          <Card key={game.id} sx={{
-            mb: 1.5,
-            opacity: game.status === 'blocked' ? 0.4 : 1,
-            borderLeft: game.status === 'hidden' ? '3px solid #f44336'
-              : game.status === 'blocked' ? '3px solid #d32f2f'
-              : '3px solid transparent',
-          }}>
+          <Card
+            variant="outlined"
+            key={game.id}
+            sx={{
+              mb: 1.5,
+              opacity: game.status === 'blocked' ? 0.4 : 1,
+              borderLeft:
+                game.status === 'hidden'
+                  ? '3px solid #f44336'
+                  : game.status === 'blocked'
+                    ? '3px solid #d32f2f'
+                    : '3px solid transparent',
+            }}
+          >
             <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5 }}>
+                <Box
+                  sx={{
+                    display: { xs: 'none', sm: 'flex' },
+                    p: 1.25,
+                    color: '#ff858a',
+                    bgcolor: '#382026',
+                    borderRadius: 2,
+                  }}
+                >
+                  <FolderOpenIcon />
+                </Box>
                 <Box sx={{ minWidth: 0, flex: 1 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    <Link href={game.url} target="_blank" underline="hover" sx={{
-                      color: game.status !== 'active' ? 'text.disabled' : 'inherit',
-                      fontWeight: 600, fontSize: '1.05em',
-                    }}>
+                    <Link
+                      href={game.url}
+                      target="_blank"
+                      underline="hover"
+                      sx={{
+                        color: game.status !== 'active' ? 'text.disabled' : 'inherit',
+                        fontWeight: 600,
+                        fontSize: '1.05em',
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
                       {game.title}
                     </Link>
-                    {isHomeGame && (
-                      <Chip label="Homepage" size="small" color="primary" variant="outlined" />
-                    )}
+                    {isHomeGame && <Chip label="Homepage" size="small" color="primary" variant="outlined" />}
                     {game.status === 'hidden' && (
                       <Chip label="hidden" size="small" color="error" variant="outlined" />
                     )}
@@ -497,63 +678,37 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
                   <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.3 }}>
                     v{game.version}
                     {versions.length > 1 && ` (${versions.length} versions)`}
-                    {' · '}{formatSize(game.size_bytes)} · {game.file_count} files
+                    {' · '}
+                    {formatSize(game.size_bytes)} · {game.file_count} files
                   </Typography>
                 </Box>
 
-                <Box sx={{ display: 'flex', gap: 0.5, ml: 1, flexShrink: 0 }}>
-                  {hasVersions && (
-                    <Tooltip title={isExpanded ? 'Hide versions' : 'Version history'}>
-                      <IconButton size="small" onClick={() => toggleVersions(game.id)}
-                        sx={{ color: isExpanded ? 'primary.main' : 'text.secondary' }}>
-                        <HistoryIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-
-                  {game.status === 'active' && (
-                    <>
-                      <Tooltip title="Upload new version">
-                        <IconButton color="primary" onClick={() => handleUpdate(game)}
-                          size="small" disabled={loading}>
-                          <SystemUpdateAltIcon />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="Hide">
-                        <IconButton color="success" onClick={() => handleHide(game)} size="small">
-                          <VisibilityIcon />
-                        </IconButton>
-                      </Tooltip>
-                    </>
-                  )}
-
-                  {game.status === 'hidden' && (
-                    <>
-                      <Tooltip title="Upload new version">
-                        <IconButton color="primary" onClick={() => handleUpdate(game)}
-                          size="small" disabled={loading}>
-                          <SystemUpdateAltIcon />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="Restore">
-                        <IconButton color="error" onClick={() => handleRestore(game)}
-                          size="small" disabled={loading}>
-                          <VisibilityOffIcon />
-                        </IconButton>
-                      </Tooltip>
-                    </>
-                  )}
-                </Box>
+                {game.status !== 'blocked' && (
+                  <Stack direction="row" alignItems="center" gap={0.5}>
+                    <Button size="small" variant="outlined" disabled={loading} onClick={() => setManaging(game)}>
+                      Manage files
+                    </Button>
+                    <IconButton
+                      aria-label={`More actions for ${game.title}`}
+                      disabled={loading}
+                      onClick={(e) => setActions({ anchor: e.currentTarget, game })}
+                    >
+                      <MoreHorizIcon />
+                    </IconButton>
+                  </Stack>
+                )}
               </Box>
-
               <Collapse in={isExpanded}>
                 <Divider sx={{ my: 1.5 }} />
-                <Typography variant="caption" color="text.secondary"
-                  sx={{ mb: 1, display: 'block', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ mb: 1, display: 'block', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}
+                >
                   Version History
                 </Typography>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                  {versions.map(ver => {
+                  {versions.map((ver) => {
                     const isCurrent = ver.v === game.version
                     const noteKey = `${game.id}-v${ver.v}`
                     const hasNote = !!ver.note
@@ -561,49 +716,79 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
                     const NOTE_PREVIEW_LEN = 60
 
                     return (
-                      <Box key={ver.v} sx={{
-                        px: 1.5, py: 1, borderRadius: 1,
-                        bgcolor: isCurrent ? 'action.selected' : 'transparent',
-                        border: '1px solid',
-                        borderColor: isCurrent ? 'primary.main' : 'divider',
-                        transition: 'all 0.15s',
-                        '&:hover': { bgcolor: isCurrent ? 'action.selected' : 'action.hover' },
-                      }}>
+                      <Box
+                        key={ver.v}
+                        sx={{
+                          px: 1.5,
+                          py: 1,
+                          borderRadius: 1,
+                          bgcolor: isCurrent ? 'action.selected' : 'transparent',
+                          border: '1px solid',
+                          borderColor: isCurrent ? 'primary.main' : 'divider',
+                          transition: 'all 0.15s',
+                          '&:hover': { bgcolor: isCurrent ? 'action.selected' : 'action.hover' },
+                        }}
+                      >
                         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: 1 }}>
                             {isCurrent && (
                               <CheckCircleIcon sx={{ fontSize: 16, color: 'primary.main', flexShrink: 0 }} />
                             )}
                             <Box sx={{ minWidth: 0 }}>
-                              <Typography variant="body2" sx={{
-                                fontWeight: isCurrent ? 600 : 400,
-                                color: isCurrent ? 'primary.main' : 'text.primary',
-                              }}>
-                                v{ver.v}{isCurrent && ' (active)'}
+                              <Typography
+                                variant="body2"
+                                sx={{
+                                  fontWeight: isCurrent ? 600 : 400,
+                                  color: isCurrent ? 'primary.main' : 'text.primary',
+                                }}
+                              >
+                                v{ver.v}
+                                {isCurrent && ' (active)'}
                               </Typography>
                               <Typography variant="caption" color="text.secondary">
-                                {formatDatetime(ver.uploaded_at)} · {formatSize(ver.size_bytes)} · {ver.file_count} files
+                                {formatDatetime(ver.uploaded_at)} · {formatSize(ver.size_bytes)} · {ver.file_count}{' '}
+                                files
                               </Typography>
 
                               {hasNote && (
                                 <Box sx={{ mt: 0.5 }}>
-                                  <Typography variant="caption" sx={{
-                                    color: 'text.secondary', fontStyle: 'italic', display: 'block', lineHeight: 1.4,
-                                    whiteSpace: isNoteExpanded ? 'pre-wrap' : 'nowrap',
-                                    overflow: isNoteExpanded ? 'visible' : 'hidden',
-                                    textOverflow: isNoteExpanded ? 'clip' : 'ellipsis',
-                                  }}>
+                                  <Typography
+                                    variant="caption"
+                                    sx={{
+                                      color: 'text.secondary',
+                                      fontStyle: 'italic',
+                                      display: 'block',
+                                      lineHeight: 1.4,
+                                      whiteSpace: isNoteExpanded ? 'pre-wrap' : 'nowrap',
+                                      overflow: isNoteExpanded ? 'visible' : 'hidden',
+                                      textOverflow: isNoteExpanded ? 'clip' : 'ellipsis',
+                                    }}
+                                  >
                                     {isNoteExpanded ? ver.note : truncateNote(ver.note!, NOTE_PREVIEW_LEN)}
                                   </Typography>
                                   {ver.note!.length > NOTE_PREVIEW_LEN && (
-                                    <Typography variant="caption" onClick={() => toggleNote(noteKey)} sx={{
-                                      color: 'primary.main', cursor: 'pointer', userSelect: 'none',
-                                      display: 'inline-flex', alignItems: 'center', gap: 0.3,
-                                      '&:hover': { textDecoration: 'underline' },
-                                    }}>
-                                      {isNoteExpanded
-                                        ? <>less <KeyboardArrowUpIcon sx={{ fontSize: 14 }} /></>
-                                        : <>more <KeyboardArrowDownIcon sx={{ fontSize: 14 }} /></>}
+                                    <Typography
+                                      variant="caption"
+                                      onClick={() => toggleNote(noteKey)}
+                                      sx={{
+                                        color: 'primary.main',
+                                        cursor: 'pointer',
+                                        userSelect: 'none',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 0.3,
+                                        '&:hover': { textDecoration: 'underline' },
+                                      }}
+                                    >
+                                      {isNoteExpanded ? (
+                                        <>
+                                          less <KeyboardArrowUpIcon sx={{ fontSize: 14 }} />
+                                        </>
+                                      ) : (
+                                        <>
+                                          more <KeyboardArrowDownIcon sx={{ fontSize: 14 }} />
+                                        </>
+                                      )}
                                     </Typography>
                                   )}
                                 </Box>
@@ -613,10 +798,20 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
 
                           {!isCurrent && (
                             <Tooltip title={`Switch to v${ver.v}`}>
-                              <Button size="small" variant="outlined"
+                              <Button
+                                size="small"
+                                variant="outlined"
                                 onClick={() => handleSwitchVersion(game, ver.v)}
                                 disabled={loading || game.status === 'blocked'}
-                                sx={{ ml: 1, minWidth: 'auto', px: 1.5, textTransform: 'none', fontSize: '0.75rem', flexShrink: 0 }}>
+                                sx={{
+                                  ml: 1,
+                                  minWidth: 'auto',
+                                  px: 1.5,
+                                  textTransform: 'none',
+                                  fontSize: '0.75rem',
+                                  flexShrink: 0,
+                                }}
+                              >
                                 Activate
                               </Button>
                             </Tooltip>
@@ -632,7 +827,59 @@ export default function Hosting({ embedded = false }: { embedded?: boolean }) {
         )
       })}
 
-      {games.length === 0 && (
+      {actions && (
+        <Menu open anchorEl={actions.anchor} onClose={() => setActions(null)} onClick={() => setActions(null)}>
+          {actions.game.status === 'active' && onCreateCard && (
+            <MenuItem onClick={() => onCreateCard(actions.game)}>Create catalog card</MenuItem>
+          )}
+          <MenuItem onClick={() => handleUpdate(actions.game)}>Upload new version</MenuItem>
+          {actions.game.versions?.length > 1 && (
+            <MenuItem onClick={() => toggleVersions(actions.game.id)}>
+              {expandedVersions.has(actions.game.id) ? 'Hide versions' : 'Version history'}
+            </MenuItem>
+          )}
+          {actions.game.status === 'active' && (
+            <MenuItem
+              component="a"
+              href={`/create/screenshots?url=${encodeURIComponent(actions.game.url)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Take a screenshot
+            </MenuItem>
+          )}
+          {onEditor && <MenuItem onClick={onEditor}>Open in ICC2+</MenuItem>}
+          <Divider />
+          <MenuItem
+            onClick={() =>
+              actions.game.status === 'active' ? handleHide(actions.game) : handleRestore(actions.game)
+            }
+          >
+            {actions.game.status === 'active' ? 'Hide game' : 'Restore game'}
+          </MenuItem>
+        </Menu>
+      )}
+      {activeCount >= limits.max_games && (
+        <Typography variant="body2">
+          Need more slots?{' '}
+          <Link href="https://discord.gg/URn6seuvNa" target="_blank" rel="noopener">
+            Ask on Discord
+          </Link>
+        </Typography>
+      )}
+      {managing && (
+        <Suspense fallback={<LinearProgress />}>
+          <HostedFiles
+            game={managing}
+            onClose={() => setManaging(null)}
+            onPublished={() => {
+              setSuccess('Changes published. Your game link stays the same.')
+              void fetchGames()
+            }}
+          />
+        </Suspense>
+      )}
+      {games.length === 0 && !fetchError && (
         <Typography color="text.secondary" textAlign="center" sx={{ py: 3 }}>
           No games uploaded yet
         </Typography>

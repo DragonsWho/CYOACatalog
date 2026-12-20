@@ -1,8 +1,10 @@
 // Turns one uploaded CYOA page into what the catalog stores. Runs inside pageWorker (or inline when
 // workers are unavailable). Pages stay LOSSLESS: CYOA pages carry small text.
-//  - JPEG / WebP / AVIF / GIF: kept byte for byte (re-encoding a JPEG losslessly only makes it 2–4×
-//    bigger; GIF may be animated).
-//  - PNG / BMP / other: lossless WebP, unless that comes out bigger than the original.
+//  - JPEG / WebP / AVIF: kept byte for byte (a lossless WebP of a JPEG is ~3× bigger: measured on 61
+//    pipeline pages, 0.19 GB → 0.59 GB).
+//  - PNG / BMP / single-frame GIF / other: lossless WebP, unless that comes out bigger (PNG pages
+//    shrink to ~0.7×, palette GIFs far more).
+//  - Animated GIF: kept as is – a lossless WebP here would freeze it on the first frame.
 //  - Taller than WebP's 16383 px: cut into equal parts, each a lossless WebP.
 // Every part also gets a small blurry WebP preview, shown while the page streams in.
 
@@ -11,7 +13,29 @@ import { encode } from '@jsquash/webp';
 export const PAGE_MAX_SIDE = 16383;
 const PREVIEW_W = 480;
 const PREVIEW_Q = 35;
-const KEEP_AS_IS = /^image\/(jpeg|webp|avif|gif)$/;
+const KEEP_AS_IS = /^image\/(jpeg|webp|avif)$/;
+
+// Frames in a GIF (stops counting at 2): walks the block structure, no decode.
+export function gifFrameCount(b: Uint8Array): number {
+  if (b.length < 13 || b[0] !== 0x47 || b[1] !== 0x49 || b[2] !== 0x46) return 0;
+  let i = 13;
+  if (b[10] & 0x80) i += 3 * (2 << (b[10] & 7));
+  let frames = 0;
+  const skipSubBlocks = () => { while (i < b.length && b[i] !== 0) i += b[i] + 1; i++; };
+  while (i < b.length) {
+    const t = b[i];
+    if (t === 0x21) { i += 2; skipSubBlocks(); }
+    else if (t === 0x2c) {
+      if (++frames > 1) return frames;
+      const packed = b[i + 9];
+      i += 10;
+      if (packed & 0x80) i += 3 * (2 << (packed & 7));
+      i++; // LZW minimum code size
+      skipSubBlocks();
+    } else break; // 0x3B trailer or garbage
+  }
+  return frames;
+}
 
 export interface PagePart {
   page: Blob;
@@ -67,7 +91,8 @@ export async function processPageCore(file: Blob, opts: { split: boolean }): Pro
 
     let page: Blob = file;
     let converted = false;
-    if (!KEEP_AS_IS.test(file.type)) {
+    const animated = file.type === 'image/gif' && gifFrameCount(new Uint8Array(await file.arrayBuffer())) > 1;
+    if (!KEEP_AS_IS.test(file.type) && !animated) {
       const c = new OffscreenCanvas(width, height);
       const ctx = c.getContext('2d');
       if (!ctx) throw new Error('No 2D canvas');

@@ -17,7 +17,7 @@ async function gotoGamePage(page: Page) {
   await page.goto('/');
   await loginViaApi(page, TEST_USER);
   await page.goto(`/game/${gameId}`);
-  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('comment-input').first()).toBeVisible({ timeout: 10_000 });
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 }
 
@@ -105,7 +105,7 @@ test.describe('Comments', () => {
     await page.goto('/');
     await loginViaApi(page, TEST_USER);
     await page.goto(`/game/${gameId}`);
-    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('heading', { name: /comments/i })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(content, { exact: false })).not.toBeVisible({ timeout: 8_000 });
   });
 

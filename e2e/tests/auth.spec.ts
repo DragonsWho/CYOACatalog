@@ -163,6 +163,8 @@ test.describe('Password Recovery', () => {
             remove: function() {},
             getResponse: function() { return 'fake-turnstile-token-for-tests'; },
           };
+          var onload = new URL(document.currentScript.src).searchParams.get('onload');
+          if (onload && typeof window[onload] === 'function') window[onload]();
         `,
       }),
     );

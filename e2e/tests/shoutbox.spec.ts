@@ -23,10 +23,12 @@ async function post(
 }
 
 test.describe('shoutbox', () => {
-  test('config reports enabled', async ({ request }) => {
-    const res = await request.get(`${API}/config`);
+  test('pulse reports chat activity', async ({ request }) => {
+    const res = await request.get(`${API}/pulse`);
     expect(res.status()).toBe(200);
-    expect((await res.json()).enabled).toBe(true);
+    const body = await res.json();
+    expect(body.disabled).not.toBe(true);
+    expect(body.t).toBeTruthy();
   });
 
   test('game seeding produced a system message with a working link payload', async ({ request }) => {
@@ -69,7 +71,7 @@ test.describe('shoutbox', () => {
   test('header chat drawer: logged-in user posts, realtime delivers others', async ({ page, request }) => {
     await page.goto('/');
     await loginViaApi(page, TEST_USER);
-    await page.getByRole('button', { name: 'Chat' }).click();
+    await page.getByRole('button', { name: 'Chat' }).dblclick();
     const input = page.getByPlaceholder(/^(Message .+|Write a message)…$/);
     await expect(input).toBeVisible({ timeout: 10_000 });
 
@@ -95,7 +97,7 @@ test.describe('shoutbox', () => {
     const bubble = page.getByRole('button', { name: 'Chat' });
 
     await bubble.click();
-    await expect(page).toHaveURL(/\/chat$/);
+    await expect(page).toHaveURL(/\/chat\/threads$/);
     const chat = page.locator('main');
     await expect(chat.getByText('Rooms', { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(chat.getByText(/^Here now —/)).toBeVisible();
@@ -116,8 +118,6 @@ test.describe('shoutbox', () => {
 
   test('composer keyboard: Enter and Ctrl+Enter send, Shift+Enter breaks the line', async ({ page }) => {
     // Desktop keys since 2026-09-13: Enter sends, Shift+Enter newline, Ctrl+Enter sends everywhere.
-    // Log in from the catalog: loginViaApi waits for networkidle, which /chat never reaches (live
-    // realtime subscription).
     await page.goto('/');
     await loginViaApi(page, TEST_USER);
     await page.goto('/chat');
@@ -244,9 +244,9 @@ test.describe('shoutbox', () => {
     expect((await note.json()).alias).toBe('Rusty nag');
     expect((await note.json()).note).toContain('\n');
 
-    const state = await request.get(`${API}/state`, { headers: auth1 });
+    const state = await request.get(`${API}/channels`, { headers: auth1 });
     expect(state.status()).toBe(200);
-    expect((await state.json()).notes[peerId].a).toBe('Rusty nag');
+    expect((await state.json()).state.notes[peerId].a).toBe('Rusty nag');
 
     const onSelf = await request.post(`${API}/note`, {
       data: { user: selfId, alias: 'me' }, headers: auth1,
@@ -279,8 +279,8 @@ test.describe('shoutbox', () => {
     const phone = await ping({ [chId]: mark - 100_000 });
     expect((await phone.json()).reads[chId]).toBe(mark);
 
-    const after = await request.get(`${API}/state`, { headers: auth1 });
-    expect((await after.json()).reads[chId]).toBe(mark);
+    const after = await request.get(`${API}/channels`, { headers: auth1 });
+    expect((await after.json()).state.reads[chId]).toBe(mark);
   });
 
   test('staff room: private, members follow the moderator list, cannot be opened up', async ({ request }) => {

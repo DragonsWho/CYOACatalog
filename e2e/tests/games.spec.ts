@@ -86,7 +86,7 @@ test.describe('Narrow catalog', () => {
 test.describe('Game catalog', () => {
   test('home page loads and shows at least one game card', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('.MuiCard-root').first()).toBeVisible({
+    await expect(page.locator('main a[href^="/game/"]').first()).toBeVisible({
       timeout: 15_000,
     });
   });
@@ -101,13 +101,13 @@ test.describe('Game catalog', () => {
 
   test('clicking a game card navigates to game detail page', async ({ page }) => {
     await page.goto('/');
-    await page.locator('.MuiCard-root').first().click();
+    await page.locator('main a[href^="/game/"]').first().click();
 
     await expect(page).toHaveURL(/\/game\//, { timeout: 10_000 });
   });
 
   test('seeded test game appears in catalog', async ({ page }) => {
-    await page.goto('/');
+    await page.goto(`/?q=${encodeURIComponent(TEST_GAME_TITLE)}`);
     await expect(
       page.getByText(TEST_GAME_TITLE, { exact: false }),
     ).toBeVisible({ timeout: 15_000 });
@@ -125,7 +125,7 @@ test.describe('Game detail page', () => {
     ).toBeVisible({ timeout: 10_000 });
   });
 
-  test('shows "Please log in to post comments" when not authenticated', async ({
+  test('shows login prompt for comments when not authenticated', async ({
     page,
   }) => {
     const gameId = process.env[TEST_GAME_ID_ENV];
@@ -133,7 +133,7 @@ test.describe('Game detail page', () => {
 
     await page.goto(`/game/${gameId}`);
     await expect(
-      page.getByText(/please log in to post comments/i),
+      page.getByText(/to join the discussion/i),
     ).toBeVisible({ timeout: 10_000 });
   });
 
@@ -146,7 +146,7 @@ test.describe('Game detail page', () => {
     await page.goto(`/game/${gameId}`);
 
     await expect(
-      page.getByText(/please log in to post comments/i),
+      page.getByText(/to join the discussion/i),
     ).not.toBeVisible({ timeout: 10_000 });
   });
 });
@@ -209,9 +209,11 @@ test.describe('Like (upvote) a game', () => {
 });
 
 test.describe('Add game', () => {
-  test('redirects to /login when not authenticated', async ({ page }) => {
+  test('shows creator resources and gates actions when not authenticated', async ({ page }) => {
     await page.goto('/create');
-    await expect(page).toHaveURL(/\/login/, { timeout: 8_000 });
+    await expect(page).toHaveURL(/\/create$/, { timeout: 8_000 });
+    await expect(page.locator('main').getByRole('link', { name: /log in/i }).first())
+      .toBeVisible({ timeout: 10_000 });
   });
 
   test('create page renders form for authenticated user', async ({ page }) => {
@@ -229,7 +231,6 @@ test.describe('Add game', () => {
     await page.goto('/');
     await loginViaApi(page, TEST_USER);
     await page.goto('/create');
-    await page.waitForLoadState('networkidle');
 
     const submitBtn = page.locator('button[type="submit"]');
     await expect(submitBtn).toBeVisible({ timeout: 10_000 });
@@ -242,7 +243,6 @@ test.describe('Add game', () => {
     await page.goto('/');
     await loginViaApi(page, TEST_USER);
     await page.goto('/create');
-    await page.waitForLoadState('networkidle');
 
     const uniqueTitle = `PW Link Game ${Date.now().toString(36)}`;
 

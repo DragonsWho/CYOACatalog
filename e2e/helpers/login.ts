@@ -40,12 +40,14 @@ export async function loginViaApi(page: Page, creds: Credentials): Promise<void>
     );
   }, auth);
 
-  await page.reload({ waitUntil: 'networkidle' });
+  // The app keeps realtime connections open on chat-aware pages, so networkidle is not a valid
+  // readiness signal. React only needs the auth record to exist before the document loads.
+  await page.reload({ waitUntil: 'domcontentloaded' });
 }
 
 export async function logoutViaApi(page: Page): Promise<void> {
   await page.evaluate(() => {
     localStorage.removeItem('pocketbase_auth');
   });
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
 }

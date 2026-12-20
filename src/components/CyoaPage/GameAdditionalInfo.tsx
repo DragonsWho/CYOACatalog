@@ -8,6 +8,7 @@ import RelatedGamesList from './RelatedGamesList';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import { MOD_KINDS } from '../Moderation/modKinds';
 
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import FilterNoneIcon from '@mui/icons-material/FilterNone';
 import PublicIcon from '@mui/icons-material/Public';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
@@ -93,10 +94,12 @@ interface GameAdditionalInfoProps {
   onJumpComments?: () => void;
   calcHidden?: boolean;          // the notebook was hidden (its ⚙ → Hide): this row's button is the way back
   onShowCalc?: () => void;
+  wip?: boolean;                 // the game has the WIP tag: a like offers the update bell
 }
 
 export default function GameAdditionalInfo({
   gameId,
+  wip = false,
   upvoteCount: initialUpvoteCount,
   relatedGames,
   onUpvoteChange,
@@ -133,8 +136,8 @@ export default function GameAdditionalInfo({
 
   const isHidden = blockedGameIds.includes(gameId);
   const [hideLoading, setHideLoading] = useState(false);
-  // undo: an Undo button; open: an "Open" button (a like → the viewer's Favorites)
-  const [snack, setSnack] = useState<{ open: boolean; msg: string; undo: (() => void) | null; go?: () => void }>({
+  // undo: an Undo button; go: an "Open" button (a like → the viewer's Favorites); notify: "Notify me" (a WIP game's like)
+  const [snack, setSnack] = useState<{ open: boolean; msg: string; undo: (() => void) | null; go?: () => void; notify?: () => void }>({
     open: false,
     msg: '',
     undo: null,
@@ -196,7 +199,11 @@ export default function GameAdditionalInfo({
       // the heart is a like that also keeps the game in Favorites – say where it went
       // the date goes to the private shelf ("Date added" order); the vote itself is the endpoint above
       library?.setLiked(gameId, newIsUpvoted);
-      if (newIsUpvoted) setSnack({ open: true, msg: 'Added to your Favorites', undo: null, go: () => navigate('/?liked=1') });
+      if (newIsUpvoted && wip && library?.st && !library.st.entries[gameId]?.wait) {
+        // a work in progress: the next version is what the player waits for – offer the bell (Favorites → Waiting for updates)
+        setSnack({ open: true, msg: 'Liked! This game is a work in progress – get a notification when it is updated?', undo: null,
+          notify: () => { library.setWait(gameId, true); setSnack({ open: true, msg: 'You will be notified when this game is updated', undo: null }); } });
+      } else if (newIsUpvoted) setSnack({ open: true, msg: 'Added to your Favorites', undo: null, go: () => navigate('/?liked=1') });
 
     } catch(error) {
         console.error("Failed to upvote:", error);
@@ -534,12 +541,17 @@ export default function GameAdditionalInfo({
 
       <Snackbar
         open={snack.open}
-        autoHideDuration={5000}
-        onClose={() => setSnack((s) => ({ ...s, open: false }))}
+        autoHideDuration={snack.notify ? 10000 : 5000}
+        onClose={(_, reason) => { if (!(snack.notify && reason === 'clickaway')) setSnack((s) => ({ ...s, open: false })); }}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         message={snack.msg}
         action={
-          snack.go ? (
+          snack.notify ? (
+            <Button color="warning" size="small" startIcon={<NotificationsActiveRoundedIcon />}
+              onClick={() => { const fn = snack.notify; setSnack((s) => ({ ...s, open: false })); fn?.(); }}>
+              Notify me
+            </Button>
+          ) : snack.go ? (
             <Button color="secondary" size="small" onClick={() => { const fn = snack.go; setSnack((s) => ({ ...s, open: false })); fn?.(); }}>
               Open
             </Button>

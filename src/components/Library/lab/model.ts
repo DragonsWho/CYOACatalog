@@ -16,6 +16,7 @@ export interface Entry {
   note?: string;
   rating?: number;    // normalized 1..10 (stars and tiers use ceil(v / 2))
   folders?: string[];
+  wait?: number;      // waitFolder: waiting for an update since (ms) – the bell
 }
 export interface Folder { id: string; name: string; color: string }
 export interface Prefs { sizes?: { tiers?: number }; moveOnBuild: boolean; showNotes: boolean; catalogMarks: boolean; folderLetters?: boolean }
@@ -86,12 +87,13 @@ export interface Row {
   added?: number;     // when it joined the library, if known
   updatedAfterBuild?: number;
   sampleUpdate?: boolean;
+  updatedSinceWait?: number; // waitFolder: the game's update date, when it is after the bell was rung
 }
 
 export interface RowFlags {
   likeDates: boolean; buildMarks: boolean; staticBuilds: boolean; wantBtn: boolean;
   moveOnBuild: boolean; notes: boolean; folders: boolean; rating: boolean;
-  scoped?: boolean; sinceBuild?: boolean; demo?: boolean;
+  scoped?: boolean; sinceBuild?: boolean; demo?: boolean; wait?: boolean;
 }
 
 export function likedAtOf(st: LibState, baseLiked: ReadonlySet<string>, id: string): number | null {
@@ -131,7 +133,7 @@ export function buildRows(
     const lastBuild = Math.max(ibi?.last ?? 0, nbi?.last ?? 0) || undefined;
     const wantAt = f.wantBtn ? wantedAt(e.want, lastBuild, f.buildMarks && f.moveOnBuild) : undefined;
     const member = liked || !!wantAt || (f.buildMarks && built)
-      || (f.notes && !!e.note) || (f.folders && !!e.folders?.length) || (f.rating && !!e.rating);
+      || (f.notes && !!e.note) || (f.folders && !!e.folders?.length) || (f.rating && !!e.rating) || (f.wait && !!e.wait);
     if (!member) return;
     const likedAt = liked && f.likeDates && la ? la : undefined;
     const added = Math.max(likedAt ?? 0, f.wantBtn ? (f.scoped ? wantAt : e.want) ?? 0 : 0) || undefined;
@@ -140,7 +142,9 @@ export function buildRows(
     const sampleUpdate = !!(f.sinceBuild && f.buildMarks && f.demo && lastBuild && !updated
       && hash(id) % 2 === 0 && lastBuild < Date.now() - DAY);
     const updatedAfterBuild = lastBuild && updated > lastBuild ? updated : sampleUpdate ? lastBuild! + DAY : undefined;
-    rows.push({ id, g, e, liked, likedAt, wantAt, ib: ibi, nb: nbi, built, lastBuild, added, updatedAfterBuild, sampleUpdate });
+    const upd = f.wait && e.wait ? ts(g.game_updated_at) : 0;
+    const updatedSinceWait = upd && upd > e.wait! ? upd : undefined;
+    rows.push({ id, g, e, liked, likedAt, wantAt, ib: ibi, nb: nbi, built, lastBuild, added, updatedAfterBuild, sampleUpdate, updatedSinceWait });
   });
   return rows;
 }
@@ -299,7 +303,7 @@ export function seedDemo(pool: Game[], now = Date.now()): Demo {
   st.folders = [
     { id: 'f1', name: 'Fantasy', color: FOLDER_COLORS[0] },
     { id: 'f2', name: 'To recommend', color: FOLDER_COLORS[1] },
-    { id: 'f3', name: 'Waiting for updates', color: FOLDER_COLORS[2] },
+    { id: 'f3', name: 'Next to play', color: FOLDER_COLORS[2] },
   ];
   let notes = 0;
   liked.forEach((g) => {

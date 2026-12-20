@@ -40,9 +40,9 @@ export function useLibraryStore(extra: Extra, username = ''): LibStore | null {
   const set = lib?.set;
   const notify = lib?.notify;
   return useMemo(() => (st && set && notify ? {
-    st, set, notify, remote, username, demo: false, lab: false, go, previewGame: '', catalog: [],
+    st, set, notify, remote, username, signedIn: !!lib?.uid, demo: false, lab: false, go, previewGame: '', catalog: [],
     games: extra.games ?? NO_GAMES, baseLiked: extra.liked ?? lib?.likedIds ?? NO_IDS, ib: extra.ib ?? NONE, nb: extra.nb ?? NONE,
-  } : null), [st, set, notify, remote, username, go, extra.games, extra.liked, extra.ib, extra.nb, lib?.likedIds]);
+  } : null), [st, set, notify, remote, username, go, extra.games, extra.liked, extra.ib, extra.nb, lib?.likedIds, lib?.uid]);
 }
 
 export function LibraryScope({ children, extra = {} }: { children: React.ReactNode; extra?: Extra }) {

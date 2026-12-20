@@ -29,12 +29,26 @@ function writeLS(k: string, v: unknown) {
   try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ }
 }
 
-// noShelfTools: automatic folders (made by the site, not by you) listed above your own – for now one:
-// "Updated since my build". Not a drop target, no menu.
-export interface AutoFolderDef { key: string; label: string; count: number; active: boolean; toggle: () => void }
+// Automatic folders (made by the site, not by you) listed above your own: "Waiting for updates" (waitFolder – the
+// bell; takes dropped cards, explains itself in a tooltip) and "Updated since my build" (noShelfTools). No menu.
+export interface AutoFolderDef {
+  key: string; label: string; count: number; active: boolean; toggle: () => void;
+  icon?: typeof UpdateIcon; color?: string; tip?: React.ReactNode; drop?: string;
+}
 export const AutoFolders = createContext<AutoFolderDef[]>([]);
 
 const autoColor = '#91d7a2';
+
+// An automatic folder's explainer: a tooltip on hover, and on a long press on touch screens.
+function AutoTip({ tip, children }: { tip?: React.ReactNode; children: React.ReactElement }) {
+  if (!tip) return children;
+  return (
+    <Tooltip title={tip} arrow placement="right" enterDelay={250} enterNextDelay={250} enterTouchDelay={400} leaveTouchDelay={6000}
+      slotProps={{ tooltip: { sx: { bgcolor: '#2b2b2b', border: '1px solid rgba(255,255,255,.12)', boxShadow: 6, p: 1.25 } }, arrow: { sx: { color: '#2b2b2b' } } }}>
+      {children}
+    </Tooltip>
+  );
+}
 
 export function FolderList({ shelf, counts, onShelf, startAdding = false }: { shelf: string; counts: Map<string, number>; onShelf: (s: string) => void; startAdding?: boolean }) {
   const { st } = useLibStore();
@@ -53,16 +67,24 @@ export function FolderList({ shelf, counts, onShelf, startAdding = false }: { sh
   const autos = useContext(AutoFolders);
   return (
     <Box data-lab="folders safeFolders" data-nb-nograb>
-      {autos.map((a) => (
-        <Stack key={a.key} direction="row" alignItems="center" data-lab="noShelfTools sinceBuild" onClick={a.toggle} title="Made automatically"
-          sx={{ px: 1.25, py: 0.6, mb: 0.5, borderRadius: '10px', cursor: 'pointer', fontSize: 14, fontStyle: 'italic',
-            color: a.active ? 'text.primary' : 'text.secondary', fontWeight: a.active ? 600 : 400,
-            bgcolor: a.active ? alpha(autoColor, 0.18) : tint(0.05), '&:hover': { bgcolor: tint(0.1) } }}>
-          <UpdateIcon sx={{ fontSize: 15, color: autoColor, mr: 1, ml: -0.25 }} />
-          <Box sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.label}</Box>
-          <Typography sx={{ fontSize: 12, color: 'text.disabled', ml: 1, mr: 3.25 }}>{a.count}</Typography>
-        </Stack>
-      ))}
+      {autos.map((a) => {
+        const Icon = a.icon ?? UpdateIcon;
+        const c = a.color ?? autoColor;
+        return (
+          <AutoTip key={a.key} tip={a.tip}>
+            <Stack direction="row" alignItems="center" data-lab="noShelfTools sinceBuild waitFolder" onClick={a.toggle} data-drop={a.drop}
+              title={a.tip ? undefined : 'Made automatically'}
+              sx={{ px: 1.25, py: 0.6, mb: 0.5, borderRadius: '10px', cursor: 'pointer', fontSize: 14, fontStyle: 'italic', transition: 'all .12s',
+                color: a.active ? 'text.primary' : 'text.secondary', fontWeight: a.active ? 600 : 400,
+                bgcolor: a.drop && over === a.drop ? alpha(c, 0.3) : a.active ? alpha(c, 0.18) : tint(0.05), '&:hover': { bgcolor: tint(0.1) },
+                outline: a.drop && active ? `1px dashed ${over === a.drop ? c : 'rgba(255,255,255,.18)'}` : 'none' }}>
+              <Icon sx={{ fontSize: 15, color: c, mr: 1, ml: -0.25 }} />
+              <Box sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.label}</Box>
+              <Typography sx={{ fontSize: 12, color: 'text.disabled', ml: 1, mr: 3.25 }}>{a.count}</Typography>
+            </Stack>
+          </AutoTip>
+        );
+      })}
       {st.folders.map((f) => (rename?.id === f.id ? (
         <TextField key={f.id} autoFocus size="small" fullWidth value={rename.name} onChange={(e) => setRename({ id: f.id, name: e.target.value })}
           onBlur={() => { A.renameFolder(f.id, rename.name); setRename(null); }}
@@ -145,14 +167,22 @@ function FolderChips({ shelf, counts, onShelf, touch, onManage }: { shelf: strin
           <FolderOutlinedIcon sx={{ fontSize: 17 }} />
         </IconButton>
       </Tooltip>}
-      {autos.map((a) => (
-        <Stack key={a.key} component="button" type="button" direction="row" alignItems="center" onClick={a.toggle} title={`${a.count} games · made automatically`}
-          sx={{ px: 1, py: 0.35, borderRadius: '8px', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontStyle: 'italic',
-            color: a.active ? 'text.primary' : 'text.secondary', fontWeight: a.active ? 600 : 400,
-            bgcolor: a.active ? alpha(autoColor, 0.18) : tint(0.05), '&:hover': { bgcolor: tint(0.1) } }}>
-          <UpdateIcon sx={{ fontSize: 14, color: autoColor, mr: 0.5 }} />{a.label}
-        </Stack>
-      ))}
+      {autos.map((a) => {
+        const Icon = a.icon ?? UpdateIcon;
+        const c = a.color ?? autoColor;
+        return (
+          <AutoTip key={a.key} tip={a.tip}>
+            <Stack component="button" type="button" direction="row" alignItems="center" onClick={a.toggle} data-drop={a.drop}
+              title={a.tip ? undefined : `${a.count} games · made automatically`}
+              sx={{ px: 1, py: 0.35, borderRadius: '8px', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontStyle: 'italic',
+                color: a.active ? 'text.primary' : 'text.secondary', fontWeight: a.active ? 600 : 400,
+                bgcolor: a.drop && over === a.drop ? alpha(c, 0.3) : a.active ? alpha(c, 0.18) : tint(0.05), '&:hover': { bgcolor: tint(0.1) },
+                outline: a.drop && active ? `1px dashed ${over === a.drop ? c : 'rgba(255,255,255,.18)'}` : 'none' }}>
+              <Icon sx={{ fontSize: 14, color: c, mr: 0.5 }} />{a.label}
+            </Stack>
+          </AutoTip>
+        );
+      })}
       {st.folders.map((f) => (
         <Stack key={f.id} component="button" type="button" direction="row" alignItems="center" data-drop={`folder:${f.id}`} onClick={() => onShelf(`f:${f.id}`)} title={`${counts.get(`f:${f.id}`) ?? 0} games`}
           sx={{

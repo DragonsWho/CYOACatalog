@@ -18,7 +18,7 @@ export type LibFlag =
   | 'compactMarks' | 'compactAuthors' | 'compactTitles' | 'quietNotes' | 'stableHead' | 'phoneSearch'
   | 'quickLook' | 'pickOne' | 'batchEdit' | 'savedViews' | 'sinceBuild'
   | 'safeFolders' | 'safeDrag' | 'safeShare' | 'scopedFilters' | 'undoChanges' | 'reviewPanel'
-  | 'menuCopy' | 'folderPalette' | 'folderLetters' | 'oneBuildMark' | 'lastFolderWarn' | 'plainLetters' | 'wantOnCover' | 'cornerSelect' | 'noShelfTools' | 'notesEverywhere' | 'marksBottom' | 'gameShelf';
+  | 'menuCopy' | 'folderPalette' | 'folderLetters' | 'oneBuildMark' | 'lastFolderWarn' | 'plainLetters' | 'wantOnCover' | 'cornerSelect' | 'noShelfTools' | 'notesEverywhere' | 'marksBottom' | 'gameShelf' | 'waitFolder';
 
 export interface LibChoices {
   place: 'catalog' | 'page';               // favorites = a mode of the catalog (heart in its bar) / own page

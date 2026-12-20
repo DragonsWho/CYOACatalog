@@ -8,6 +8,8 @@ import {
 } from '@mui/material';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import BookmarkIcon from '@mui/icons-material/Bookmark';
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
+import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneRounded';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
@@ -28,7 +30,8 @@ import FolderOffOutlinedIcon from '@mui/icons-material/FolderOffOutlined';
 import { useLib } from './flags';
 import { Folder, NOTE_MAX, Row, Scale, TIER_COLORS, fmtDay, levelOf, ratingText } from './model';
 import { useLibActions, useLibStore } from './store';
-import { PINK, WANT, gameHref } from './ui';
+import { PINK, WAIT, WANT, gameHref } from './ui';
+import { useBellOn } from './WaitBell';
 
 
 function Mark({ icon, text, tip, color }: { icon: React.ReactNode; text?: string; tip: string; color?: string }) {
@@ -234,6 +237,7 @@ export function EntryMenu({ r, ordered, onMove, look, select, sec, onFolder }: {
   const { on, choice } = useLib();
   const { st, lab } = useLibStore();
   const A = useLibActions();
+  const bell = useBellOn();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [sub, setSub] = useState<'move' | 'copy' | null>(null);
   const close = () => { setAnchor(null); setSub(null); };
@@ -276,6 +280,12 @@ export function EntryMenu({ r, ordered, onMove, look, select, sec, onFolder }: {
           <MenuItem dense onClick={() => { A.toggleWant(r.id); close(); }}>
             <ListItemIcon><BookmarkIcon fontSize="small" sx={{ color: r.wantAt ? WANT : 'text.disabled' }} /></ListItemIcon>
             <ListItemText>{r.wantAt ? 'Remove from Want to play' : 'Want to play'}</ListItemText>
+          </MenuItem>
+        )}
+        {bell && (
+          <MenuItem dense onClick={() => { A.toggleWait(r.id); close(); }}>
+            <ListItemIcon>{r.e.wait ? <NotificationsActiveRoundedIcon fontSize="small" sx={{ color: WAIT }} /> : <NotificationsNoneRoundedIcon fontSize="small" sx={{ color: 'text.disabled' }} />}</ListItemIcon>
+            <ListItemText>{r.e.wait ? 'Stop update notifications' : 'Notify me when updated'}</ListItemText>
           </MenuItem>
         )}
         {on('folders') && <Divider textAlign="left" sx={{ fontSize: 11, color: 'text.disabled', my: '4px !important' }}>Folders</Divider>}

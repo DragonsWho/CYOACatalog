@@ -14,6 +14,7 @@ import { DEFAULT_PREFS } from './model';
 import { useLibActions, useLibStore } from './store';
 import { PINK, WANT } from './ui';
 import { LAB_TEXT } from './labText';
+import { WaitMark } from './WaitBell';
 
 const badge = {
   width: 28, height: 28, borderRadius: '50%', bgcolor: 'rgba(0,0,0,.55)', display: 'grid', placeItems: 'center',
@@ -56,6 +57,7 @@ export function Overlay({ g, inline = false }: { g: Game; inline?: boolean }) {
           </IconButton>
         </Tooltip>
       )}
+      {on('waitFolder') && <WaitMark id={g.id} sx={b} fs={fs} />}
     </Stack>
   );
 }

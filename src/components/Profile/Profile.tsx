@@ -16,6 +16,8 @@ import BlockedGamesSettings from './BlockedGamesSettings';
 import AccountSettings from './AccountSettings';
 import AvatarSettings from './AvatarSettings';
 import ChatSettings from './ChatSettings';
+import NotificationSettings from './NotificationSettings';
+import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone';
 
 const StyledAccordion = styled(Accordion)(({ theme }) => ({
   backgroundColor: '#2e2e2e',
@@ -139,6 +141,17 @@ export default function Profile({
           </Typography>
           <Divider sx={{ my: 2, borderColor: 'rgba(224, 224, 224, 0.2)' }} />
           <ChatSettings />
+        </StyledPaper>
+      )}
+
+      {/* hidden until the field is in the schema (pb_scripts/2026-12-16_game_update_watch.py) */}
+      {user && 'notify_liked_updates' in user && (
+        <StyledPaper elevation={3}>
+          <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <NotificationsNoneIcon /> Notifications
+          </Typography>
+          <Divider sx={{ my: 2, borderColor: 'rgba(224, 224, 224, 0.2)' }} />
+          <NotificationSettings />
         </StyledPaper>
       )}
 

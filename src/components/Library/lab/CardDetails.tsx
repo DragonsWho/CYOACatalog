@@ -10,7 +10,9 @@ import AddIcon from '@mui/icons-material/Add';
 import { useLib } from './flags';
 import { NOTE_MAX, Row, SortKey } from './model';
 import { useLibActions, useLibStore } from './store';
-import { PINK, WANT } from './ui';
+import { PINK, WAIT, WANT } from './ui';
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
+import { useBellOn } from './WaitBell';
 
 type Event = { icon: typeof FavoriteIcon; name: string; color: string; at?: number };
 const fullDate = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -19,6 +21,7 @@ const shortDate = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'sho
 function useHistory(r: Row, footer = false) {
   const { on, choice } = useLib();
   const { st } = useLibStore();
+  const bell = useBellOn();
   const events: Event[] = [];
   // oneBuildMark on the cover: the footer leaves the build to it (the history popover keeps everything)
   const builds = !(footer && on('oneBuildMark') && choice('buildMarkAt') === 'cover');
@@ -28,6 +31,10 @@ function useHistory(r: Row, footer = false) {
     if (r.ib) events.push({ icon: AssignmentTurnedInIcon, name: r.ib.n > 1 ? `Last of ${r.ib.n} builds` : 'Build', at: r.ib.last, color: '#ddd' });
     if (r.nb && on('staticBuilds')) events.push({ icon: MenuBookIcon, name: r.nb.n > 1 ? `Last of ${r.nb.n} notebook builds` : 'Notebook build', at: r.nb.last, color: '#ddd' });
     if (on('sinceBuild') && r.updatedAfterBuild) events.push({ icon: UpdateIcon, name: r.sampleUpdate ? 'Game updated (demo)' : 'Game updated', at: r.updatedAfterBuild, color: '#91d7a2' });
+  }
+  if (bell && r.e.wait) {
+    events.push({ icon: NotificationsActiveRoundedIcon, name: 'Waiting for updates', at: r.e.wait, color: WAIT });
+    if (r.updatedSinceWait && !events.some((m) => m.name === 'Game updated')) events.push({ icon: UpdateIcon, name: 'Game updated', at: r.updatedSinceWait, color: '#91d7a2' });
   }
   const folders = on('folders') ? st.folders.filter((f) => r.e.folders?.includes(f.id)) : [];
   return { events, folders };
@@ -60,7 +67,8 @@ export function CompactMarks({ r, sort, updates, open }: { r: Row; sort: SortKey
   // folderLetters: a coloured initial instead of a dot – readable without telling colours apart
   const letters = on('folderLetters') && (choice('folderMarks') === 'letters' || !!st.prefs.folderLetters);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const priority = updates ? r.updatedAfterBuild : sort === 'build' ? r.lastBuild : r.added;
+  // a game you wait for that got updated leads with the update
+  const priority = updates ? r.updatedAfterBuild : r.updatedSinceWait ?? (sort === 'build' ? r.lastBuild : r.added);
   const lead = events.find((m) => m.at && m.at === priority) ?? events.find((m) => m.at) ?? events[0];
   const others = events.filter((m) => m !== lead);
   if (!lead && !folders.length) return null;

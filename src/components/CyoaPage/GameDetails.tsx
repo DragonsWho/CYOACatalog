@@ -855,6 +855,7 @@ export default function GameDetails({ filterMode }: { filterMode: FilterMode }) 
             )}
             <GameAdditionalInfo
               gameId={game.id}
+              wip={Boolean(game.expand?.tags?.some((t) => t.name?.trim().toLowerCase() === 'wip'))}
               upvoteCount={game.upvotes_count ?? 0}
               relatedGames={relatedGames}
               gameType={(contentGame ?? game).img_or_link}

@@ -41,7 +41,7 @@ import {
 } from './model';
 import { useLibActions, useLibStore } from './store';
 import { EntryMenu, Marks, NoteEditor, RatingControl } from './bits';
-import { PINK, WANT } from './ui';
+import { PINK, WAIT, WANT } from './ui';
 import { barButtonSx, barGroupSx } from './bar';
 import { DragProvider, Hit, StripTarget, useDrag, useDragItem, useFlip } from './drag';
 import { AutoFolderDef, AutoFolders, FolderList, NotesSheet, NotesWindow } from './Panels';
@@ -56,6 +56,8 @@ import { ShelfTools } from './ShelfTools';
 import { CornerCheck, Selection, SelectionBar, SelectionButton } from './Selection';
 import { SavedView, viewParams } from './shelf';
 import { FavBridge } from './bridge';
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
+import { WAIT_TITLE, WaitExplainer, useBellOn } from './WaitBell';
 
 const SORT_LABEL: Record<SortKey, string> = {
   catalog: 'Newest in catalog', added: 'Date added', build: 'Last build', popular: 'Most liked', talk: 'Discussed',
@@ -238,7 +240,7 @@ const sizes = ['S', 'M', 'L'];
 
 function shelfTitle(shelf: string, folders: { id: string; name: string }[]): string {
   if (shelf.startsWith('f:')) return folders.find((f) => `f:${f.id}` === shelf)?.name ?? 'My list';
-  return ({ all: 'My favorite CYOAs', liked: 'CYOAs I liked', want: 'CYOAs I want to play', built: 'CYOAs I made builds for', unbuilt: 'Liked, no build yet' } as Record<string, string>)[shelf] ?? 'My list';
+  return ({ all: 'My favorite CYOAs', liked: 'CYOAs I liked', want: 'CYOAs I want to play', wait: 'CYOAs I am waiting to see updated', built: 'CYOAs I made builds for', unbuilt: 'Liked, no build yet' } as Record<string, string>)[shelf] ?? 'My list';
 }
 
 const barDivider = <Divider orientation="vertical" flexItem sx={{ height: 24, alignSelf: 'center', display: { xs: 'none', sm: 'block' } }} />;
@@ -278,6 +280,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   const stable = page && on('stableHead');
   const scoped = on('scopedFilters');
   const tiersOn = on('tierBoard') && (!scoped || on('rating'));
+  const bell = useBellOn();
   const [updatesOnly, setUpdatesOnly] = useState(false);
   const updates = page && on('sinceBuild') && on('buildMarks') && updatesOnly;
   const [selection, setSelection] = useState<Set<string> | null>(null);
@@ -342,8 +345,8 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   const rows = useMemo(() => buildRows(S.games, S.st, S.baseLiked, S.ib, S.nb, {
     likeDates: on('likeDates'), buildMarks: on('buildMarks'), staticBuilds: on('staticBuilds'), wantBtn: on('wantBtn'),
     moveOnBuild: prefs.moveOnBuild, notes: on('notes'), folders: on('folders'), rating: on('rating'),
-    scoped, sinceBuild: on('sinceBuild'), demo: S.demo,
-  }), [S.games, S.st, S.baseLiked, S.ib, S.nb, S.demo, on, scoped, prefs.moveOnBuild]);
+    scoped, sinceBuild: on('sinceBuild'), demo: S.demo, wait: bell,
+  }), [S.games, S.st, S.baseLiked, S.ib, S.nb, S.demo, on, scoped, prefs.moveOnBuild, bell]);
 
   // Order. Catalog mode: the home bar's order (+ favorites-only buttons). Own page: a select.
   const sorts: { k: SortKey; off?: string }[] = [{ k: 'catalog' }];
@@ -433,6 +436,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
       if (r.wantAt) inc('want');
       if (r.built) inc('built');
       r.e.folders?.forEach((f) => inc(`f:${f}`));
+      if (r.e.wait) inc('wait');
     });
     return c;
   }, [rows]);
@@ -441,7 +445,8 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
     { k: 'liked', label: 'Liked', icon: <FavoriteIcon sx={{ fontSize: 16, mr: 0.75, color: PINK }} /> },
   ];
   if (on('wantBtn') && !ownLists) shelfDefs.push({ k: 'want', label: 'Want to play', icon: <BookmarkIcon sx={{ fontSize: 16, mr: 0.75, color: WANT }} /> });
-  const shelfOk = (on('shelves') && shelfDefs.length > 0 && shelfDefs.some((s) => s.k === S.st.shelf)) || (on('folders') && S.st.shelf.startsWith('f:') && S.st.folders.some((f) => `f:${f.id}` === S.st.shelf));
+  const shelfOk = (on('shelves') && shelfDefs.length > 0 && shelfDefs.some((s) => s.k === S.st.shelf)) || (on('folders') && S.st.shelf.startsWith('f:') && S.st.folders.some((f) => `f:${f.id}` === S.st.shelf))
+    || (bell && S.st.shelf === 'wait');
   const shelf = shelfOk ? S.st.shelf : 'all';
   // noShelfTools: a folder and the automatic "Updated since my build" exclude each other
   const onShelf = (s: string) => { A.setShelf(s === shelf ? 'all' : s); if (on('noShelfTools')) setUpdatesOnly(false); };
@@ -472,6 +477,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
     if (shelf === 'liked') rs = rs.filter((r) => r.liked);
     else if (shelf === 'want') rs = rs.filter((r) => r.wantAt);
     else if (shelf.startsWith('f:')) rs = rs.filter((r) => r.e.folders?.includes(shelf.slice(2)));
+    else if (shelf === 'wait') rs = rs.filter((r) => r.e.wait);
     const s = q.trim().toLowerCase();
     if (!integrated && on('search') && s) {
       rs = rs.filter((r) => (r.g.title || '').toLowerCase().includes(s)
@@ -524,7 +530,8 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   };
 
   // ----- folder sections of My order
-  const sectioned = on('orderFolders') && on('folders') && page && sort === 'order' && view !== 'tiers' && !shelf.startsWith('f:');
+  // one folder picked (yours or Waiting for updates): a flat list, no sections
+  const sectioned = on('orderFolders') && on('folders') && page && sort === 'order' && view !== 'tiers' && !shelf.startsWith('f:') && shelf !== 'wait';
   const folderIds = useMemo(() => new Set(S.st.folders.map((f) => f.id)), [S.st.folders]);
   const known = (r: Row) => (r.e.folders ?? []).filter((f) => folderIds.has(f));
   const secOf = (r: Row): string[] => {
@@ -544,7 +551,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   // the ids an order key rearranges, without `id`: every favorite (null) or a folder's games ('none' – outside folders)
   const listOf = (key: string | null, id: string): string[] => {
     if (key === null) return (preview?.key === null ? preview.o : fullOrder()).filter((x) => x !== id);
-    const inKey = (r: Row) => (key === 'none' ? known(r).length === 0 : !!r.e.folders?.includes(key));
+    const inKey = (r: Row) => (key === 'none' ? known(r).length === 0 : key === 'wait' ? !!r.e.wait : !!r.e.folders?.includes(key));
     return sortRows(rows.filter((r) => r.id !== id && inKey(r)), 'order', 1, viewOrder(key)).map((r) => r.id);
   };
   const move: Move = (id, to, sec) => {
@@ -602,7 +609,8 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   };
   const onDragMove = (id: string, hit: Hit) => {
     const sec = secAt(hit);
-    if (sec) setSecPrev(sec === srcSec.current ? null : { id, to: sec, copy: canCopy && !!hit.copy && sec !== 'none' });
+    // the Waiting section is not a folder: no folder preview into or out of it
+    if (sec) setSecPrev(sec === srcSec.current || sec === 'wait' || srcSec.current === 'wait' ? null : { id, to: sec, copy: canCopy && !!hit.copy && sec !== 'none' });
     const key = keyOf(sec);
     const o = placed(key, groupOf(id), hit, sec);
     if (o) setPreview({ key, o });
@@ -620,7 +628,16 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
       // each game leaves the section it was picked in (the dragged one – where the drag began)
       const fromOf = (g: string) => (g === id ? from : pickSec.current.get(g) ?? from);
       const moving = grp.filter((g) => fromOf(g) && fromOf(g) !== sec);
-      if (moving.length) {
+      if (sec === 'wait') {
+        // into Waiting for updates: the bell rings, folders stay
+        const add = grp.filter((g) => !A.isWaiting(g));
+        if (add.length) A.waitFor(add, `${name} → ${WAIT_TITLE}`);
+      } else if (moving.some((g) => fromOf(g) === 'wait')) {
+        // out of Waiting for updates into a folder: added to it, still waiting (the bell is stopped from the card)
+        const add = sec === 'none' ? [] : moving.filter((g) => !has(g, sec));
+        add.forEach((g) => A.toggleFolder(g, sec));
+        if (add.length) S.notify(`${name} → ${S.st.folders.find((f) => f.id === sec)?.name ?? 'folder'}`);
+      } else if (moving.length) {
         const fname = S.st.folders.find((f) => f.id === sec)?.name ?? 'Not in a folder';
         if (copy && moving.every((g) => has(g, sec))) {
           S.notify(`Already in ${fname}`);
@@ -650,6 +667,9 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
     } else if (hit.drop === 'notes') {
       const links = grp.map((g) => S.games.get(g)).filter((g): g is NonNullable<typeof g> => !!g).map(mention).join(' ');
       if (links) { A.setDesk(`${S.st.desk.replace(/\s+$/, '')}${S.st.desk.trim() ? '\n' : ''}${links} `); S.notify(`${name} → My notes`); }
+    } else if (hit.drop === 'wait') {
+      const add = grp.filter((g) => !A.isWaiting(g));
+      if (add.length) A.waitFor(add, `${name} → ${WAIT_TITLE}`); else S.notify(`Already in ${WAIT_TITLE}`);
     } else if (hit.drop === 'want') {
       const add = grp.filter((g) => !A.isWanted(g));
       if (add.length) { add.forEach((g) => A.toggleWant(g)); S.notify(`${name} → Want to play`); }
@@ -665,6 +685,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   };
   const strip: StripTarget[] = [
     ...(on('wantBtn') ? [{ key: 'want', label: 'Want to play', color: WANT, icon: <BookmarkIcon sx={{ fontSize: 16, color: WANT }} /> }] : []),
+    ...(bell ? [{ key: 'wait', label: WAIT_TITLE, color: WAIT, icon: <NotificationsActiveRoundedIcon sx={{ fontSize: 16, color: WAIT }} /> }] : []),
     ...(on('folders') ? S.st.folders.map((f) => ({ key: `folder:${f.id}`, label: f.name, color: f.color })) : []),
     ...(on('desk') ? [{ key: 'notes', label: 'My notes', color: '#9fdcff', icon: <EditNoteIcon sx={{ fontSize: 16, color: '#9fdcff' }} /> }] : []),
   ];
@@ -848,7 +869,13 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
     }
     if (own) sections.forEach((rs, key) => sections.set(key, sortRows(rs, 'order', dir, viewOrder(key))));
   }
-  const allSections = [...S.st.folders.map((f) => ({ key: f.id, name: f.name, color: f.color as string | null })),
+  // Waiting for updates (waitFolder) leads, while it holds games: a label like a folder – its games also stay in
+  // their folders' sections
+  const waitRows = sectioned && bell ? shown.filter((r) => r.e.wait) : [];
+  if (waitRows.length) sections.set('wait', own ? sortRows(waitRows, 'order', dir, viewOrder('wait')) : waitRows);
+  const allSections = [
+    ...(waitRows.length ? [{ key: 'wait', name: WAIT_TITLE, color: WAIT as string | null }] : []),
+    ...S.st.folders.map((f) => ({ key: f.id, name: f.name, color: f.color as string | null })),
     { key: 'none', name: 'Not in a folder', color: null }];
   // Keep the first row visible under filters, without reordering the drop targets mid-drag.
   if (sectioned && stable) {
@@ -856,6 +883,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
       const fs = known(r);
       return fs.length ? fs : ['none'];
     }));
+    if (waitRows.length) occupied.add('wait');
     allSections.sort((a, b) => Number(occupied.has(b.key)) - Number(occupied.has(a.key)));
   }
   const openReader = (id: string, section?: string) => {
@@ -889,6 +917,14 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
       sx={{ flexShrink: 0, fontSize: 12, color: 'success.light', textTransform: 'none', height: 27, px: 0.5, minWidth: 0 }}>
       Updated <CloseIcon sx={{ fontSize: 14, ml: 0.25 }} />
     </Button>
+  );
+  const waitButton = shelf === 'wait' && (
+    <Tooltip title={`${WAIT_TITLE} · Show all`}>
+      <Button size="small" onClick={() => A.setShelf('all')} aria-label={`Clear ${WAIT_TITLE}`}
+        sx={{ flexShrink: 0, fontSize: 12, color: WAIT, textTransform: 'none', height: 27, px: 0.5, minWidth: 0 }}>
+        <NotificationsActiveRoundedIcon sx={{ fontSize: 15, mr: 0.4 }} />Waiting <CloseIcon sx={{ fontSize: 14, ml: 0.25 }} />
+      </Button>
+    </Tooltip>
   );
   const description = semantic.loading ? 'Searching by meaning…' : semantic.failed ? 'Semantic search did not respond.'
     : [summary, games(shown.length), sortCaption].filter(Boolean).join(' · ');
@@ -931,13 +967,13 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
               <Box component="span" sx={{ display: { sm: 'none' } }}>{semantic.loading ? 'Searching…' : semantic.failed ? 'Search failed' : games(shown.length)}</Box>
             </Typography>
           </Tooltip>
-          <Stack direction="row" alignItems="center" justifyContent="flex-end" gap={0.5}>{updatesButton}{tools}</Stack>
+          <Stack direction="row" alignItems="center" justifyContent="flex-end" gap={0.5}>{waitButton}{updatesButton}{tools}</Stack>
         </Box>
       ) : (
         <>
-          {(integrated || activeFolder || tools) && (
+          {(integrated || activeFolder || tools || waitButton) && (
             <Stack direction="row" alignItems="center" justifyContent="center" spacing={1} sx={{ minHeight: 30 }}>
-              {folderButton}
+              {folderButton}{waitButton}
               {integrated && caption(description)}
               {updatesButton}{tools}
             </Stack>
@@ -948,6 +984,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
     </Stack>
   );
   const empty = updates ? 'No games here have a recorded update after your last build.'
+    : shelf === 'wait' && !semantic.on ? 'No games here yet. Ring the bell on a game page, or drop a card on this folder – you will be notified when the game is updated.'
     : wantMode && builtMode && prefs.moveOnBuild && !semantic.on
     ? 'Built games leave Want to play automatically. Bookmark one again to replay, or turn off Move to Played in settings.'
     : rows.length === 0
@@ -1112,10 +1149,17 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
     </Stack>
   );
 
-  const autoFolders: AutoFolderDef[] = page && on('noShelfTools') && on('sinceBuild') && on('buildMarks') ? [{
-    key: 'updates', label: 'Updated since my build', count: changed.length, active: updates,
-    toggle: () => { enterFav(); if (!updatesOnly) A.setShelf('all'); setUpdatesOnly(!updatesOnly); },
-  }] : [];
+  const autoFolders: AutoFolderDef[] = [
+    ...(page && bell ? [{
+      key: 'wait', label: WAIT_TITLE, count: shelves.get('wait') ?? 0, active: shelf === 'wait', drop: 'wait',
+      icon: NotificationsActiveRoundedIcon, color: WAIT, tip: <WaitExplainer />,
+      toggle: () => { enterFav(); onShelf('wait'); },
+    }] : []),
+    ...(page && on('noShelfTools') && on('sinceBuild') && on('buildMarks') ? [{
+      key: 'updates', label: 'Updated since my build', count: changed.length, active: updates,
+      toggle: () => { enterFav(); if (!updatesOnly) A.setShelf('all'); setUpdatesOnly(!updatesOnly); },
+    }] : []),
+  ];
   const dnd = (children: React.ReactNode) => (
     <AutoFolders.Provider value={autoFolders}>
     <DragProvider enabled={on('dragCards')} onMove={onDragMove} onDrop={onDragDrop} onCancel={() => { setPreview(null); setSecPrev(null); }}

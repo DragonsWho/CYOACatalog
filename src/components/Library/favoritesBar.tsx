@@ -18,7 +18,7 @@ export const FAV_FLAGS: ReadonlySet<LibFlag> = new Set<LibFlag>([
   'folders', 'folderPalette', 'folderLetters', 'plainLetters', 'safeFolders',
   'notes', 'quietNotes', 'desk', 'notesEverywhere', 'winFit', 'winLine', 'winDark',
   'rating', 'tierBoard', 'chartShare', 'myOrder', 'rankOff', 'orderFolders', 'secOrder', 'secCopy', 'cornerSelect',
-  'compactMarks', 'compactAuthors', 'compactTitles', 'stableHead', 'oneBuildMark',
+  'compactMarks', 'compactAuthors', 'compactTitles', 'stableHead', 'oneBuildMark', 'waitFolder',
   'copyText', 'shareBtn', 'dragCards', 'safeDrag', 'safeShare', 'scopedFilters', 'undoChanges',
 ]);
 export const FAV_CHOICES: LibChoices = {

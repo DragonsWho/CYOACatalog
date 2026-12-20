@@ -18,6 +18,7 @@ export interface LibraryApi {
   likedIds: ReadonlySet<string> | null;          // the viewer's likes (ids only), for the catalog's ♥ marks
   ensureLiked: () => void;
   setLiked: (id: string, on: boolean) => void;   // a like given elsewhere (game page): remember its date
+  setWait: (id: string, on: boolean) => void;    // the update bell from elsewhere (game page: a WIP game's like)
   failed: boolean;                               // the last write failed; the queue retries
   notify: (msg: string, action?: { label: string; run: () => void }) => void;  // one message line for the app
 }
@@ -31,11 +32,14 @@ const PB_ID = /^[a-z0-9]{15}$/;
 const ms = (d?: string) => (d ? Date.parse(d) || undefined : undefined);
 const iso = (t?: number) => (t ? new Date(t).toISOString() : '');
 
-type RowPayload = { want_at: string; liked_at: string; rating: number | null; folders: string[]; note: string };
+// wait_at: the bell (pb_scripts/2026-12-16_game_update_watch.py). Before that field exists PB ignores the key: the
+// bell then lasts until the page is reloaded, nothing breaks.
+type RowPayload = { want_at: string; liked_at: string; rating: number | null; folders: string[]; note: string; wait_at: string };
 const rowOf = (e: Entry | undefined, likedAt: number | undefined): RowPayload => ({
   want_at: iso(e?.want), liked_at: iso(likedAt), rating: e?.rating ?? null, folders: e?.folders ?? [], note: e?.note ?? '',
+  wait_at: iso(e?.wait),
 });
-const emptyRow = (r: RowPayload) => !r.want_at && !r.liked_at && !r.rating && !r.folders.length && !r.note.trim();
+const emptyRow = (r: RowPayload) => !r.want_at && !r.liked_at && !r.rating && !r.folders.length && !r.note.trim() && !r.wait_at;
 const metaOf = (s: LibState) => ({ desk: s.desk, orders: { ...(s.orders ?? {}), __all: s.order }, prefs: s.prefs });
 
 // What the server holds (by game / folder id) – the queue diffs against it.
@@ -79,7 +83,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     let dead = false;
     const q = { filter: pb.filter('user = {:u}', { u: uid }), requestKey: null };
     Promise.all([
-      pb.collection('library').getFullList({ ...q, fields: 'id,game,want_at,liked_at,rating,folders,note', batch: 500 }),
+      pb.collection('library').getFullList({ ...q, fields: 'id,game,want_at,liked_at,rating,folders,note,wait_at', batch: 500 }),
       pb.collection('library_folders').getFullList({ ...q, fields: 'id,name,color,pos', sort: 'pos' }),
       pb.collection('library_meta').getFullList({ ...q, fields: 'id,desk,orders,prefs' }),
     ]).then(async ([rows, folders, metas]) => {
@@ -93,6 +97,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         if (r.rating) e.rating = r.rating;
         if (Array.isArray(r.folders) && r.folders.length) e.folders = r.folders;
         if (r.note) e.note = r.note;
+        const wait = ms(r.wait_at); if (wait) e.wait = wait;
         if (Object.keys(e).length) s.entries[r.game] = e;
         const la = ms(r.liked_at); if (la) likedDates[r.game] = la;
         sync.rows.set(r.game, { id: r.id, json: JSON.stringify(rowOf(e, la)) });
@@ -249,11 +254,19 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     });
   }, [set]);
 
+  const setWait = useCallback((id: string, on: boolean) => set((s) => {
+    const e = { ...(s.entries[id] ?? {}) };
+    if (on) e.wait = e.wait ?? Date.now(); else delete e.wait;
+    const entries = { ...s.entries };
+    if (Object.keys(e).length) entries[id] = e; else delete entries[id];
+    return { ...s, entries };
+  }), [set]);
+
   const api = useMemo<LibraryApi>(() => ({
-    uid, st, set, likedIds, setLiked, failed, notify,
+    uid, st, set, likedIds, setLiked, setWait, failed, notify,
     ensure: () => setWanted(true),
     ensureLiked: () => setLikedWanted(true),
-  }), [uid, st, set, likedIds, setLiked, failed, notify]);
+  }), [uid, st, set, likedIds, setLiked, setWait, failed, notify]);
 
   return (
     <LibraryContext.Provider value={api}>
@@ -288,7 +301,7 @@ function mergeGuest(acc: LibState, guest: LibState): LibState {
     const mine = entries[game] ?? {};
     const gf = (e.folders ?? []).map((f) => remap.get(f) ?? f);
     entries[game] = {
-      want: mine.want ?? e.want, note: mine.note || e.note, rating: mine.rating ?? e.rating,
+      want: mine.want ?? e.want, note: mine.note || e.note, rating: mine.rating ?? e.rating, wait: mine.wait ?? e.wait,
       folders: [...new Set([...(mine.folders ?? []), ...gf])],
     };
   }

@@ -2208,6 +2208,7 @@ func main() {
 
 	// CF purge after card edits, otherwise a removed tag lingers until TTL (game_cache_purge.go).
 	registerGameCachePurge(app)
+	registerGameUpdateWatch(app)
 
 	// First-party view counter (always written, shown only to moderators on /moderator/stats;
 	// game_views self-creates).

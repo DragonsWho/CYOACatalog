@@ -69,6 +69,11 @@ const NotificationBell: React.FC<NotificationBellProps> = ({ iconFontSize, paddi
   const switches = [
     ...(canMuteBuilds ? [{ key: 'builds', title: 'Builds for my games', sub: 'Someone shares a build for a game you uploaded', on: buildsOn, set: toggleBuilds }] : []),
     ...(canMute ? [{ key: 'markup', title: 'Card markup', sub: 'Your fixes of game cards went out, were turned down or changed after you', on: kindOn('markup'), set: (v: boolean) => toggleKind('markup', v) }] : []),
+    // game_update_watch.go: the waited games (Favorites bell) and, opted in, every liked game
+    ...(canMute && user && 'notify_liked_updates' in user ? [
+      { key: 'game_updated', title: 'Game updates', sub: 'A game you are waiting for (the bell in Favorites) got a new version', on: kindOn('game_updated'), set: (v: boolean) => toggleKind('game_updated', v) },
+      { key: 'liked_updates', title: 'Updates of games I liked', sub: 'The same for every game you liked, bell or not', on: !!user.notify_liked_updates, set: (v: boolean) => save({ notify_liked_updates: v }) },
+    ] : []),
   ];
 
   useEffect(() => startAttention(signedIn ? user?.id ?? '' : ''), [signedIn, user?.id]);

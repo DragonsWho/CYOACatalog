@@ -1,11 +1,13 @@
-// Lazy: the game page's private part of Favorites – the Want to play bookmark next to the heart and the
-// "My shelf" row (tier, folders, note).
+// Lazy: the game page's private part of Favorites – the Want to play bookmark and the update bell next to the
+// heart, and the "My shelf" row (tier, folders, note).
 import { IconButton, Tooltip } from '@mui/material';
 import BookmarkIcon from '@mui/icons-material/Bookmark';
 import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
 import { GameShelfRow } from './lab/bits';
 import { useLibActions } from './lab/store';
 import { WANT } from './lab/ui';
+import { WaitButton } from './lab/WaitBell';
+import { useLibrary } from './LibraryStore';
 import { LibraryScope } from './scope';
 
 function Want({ id }: { id: string }) {
@@ -21,8 +23,10 @@ function Want({ id }: { id: string }) {
   );
 }
 
+// The bell needs an account: a guest has nobody to notify.
 export function WantButton({ id }: { id: string }) {
-  return <LibraryScope><Want id={id} /></LibraryScope>;
+  const signedIn = !!useLibrary()?.uid;
+  return <LibraryScope><Want id={id} />{signedIn && <WaitButton id={id} />}</LibraryScope>;
 }
 
 export default function ShelfRow({ id }: { id: string }) {

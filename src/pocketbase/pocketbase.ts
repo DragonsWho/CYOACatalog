@@ -185,6 +185,9 @@ export type User = RecordModel & {
   // Kinds of notifications switched off in the bell's settings ("markup": crowd markup of static games).
   // Missing key = field not in the schema yet (pb_scripts/2026-11-14_users_notify_off.py) – the switch hides.
   notify_off?: string[] | null;
+  // Profile → Notifications: a bell row + push when any game I liked is updated (game_update_watch.go).
+  // Missing key = field not in the schema yet (pb_scripts/2026-12-16_game_update_watch.py) – the switch hides.
+  notify_liked_updates?: boolean;
 } & {
   expand?: {
     blocked_tags?: Tag[];
@@ -573,7 +576,9 @@ export type NotificationType =
   | 'comment_on_game' | 'build_on_game' | 'reply' | 'mention' | 'mod_reply'
   | 'shout_mention' | 'shout_reply' | 'shout_dm'
   // crowd markup of static games (static_markup.go): my edit went out / was turned down / was overridden
-  | 'markup_accepted' | 'markup_rejected' | 'markup_changed';
+  | 'markup_accepted' | 'markup_rejected' | 'markup_changed'
+  // a game you wait for (Favorites bell) or liked (profile switch) got updated (game_update_watch.go)
+  | 'game_updated';
 
 export type Notification = RecordModel & {
   recipient: string;

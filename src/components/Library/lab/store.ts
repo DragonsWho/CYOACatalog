@@ -25,6 +25,8 @@ export interface LibStore {
   previewGame: string;
   // false on the live site: hides the lab's own hints
   lab: boolean;
+  // the live site: false for a guest (no account – nobody to notify, so no update bell)
+  signedIn?: boolean;
   // the live site: changes that must reach the server at once (a like is a public vote)
   remote?: { toggleLike: (id: string, on: boolean) => Promise<void> };
 }
@@ -44,6 +46,7 @@ const clean = (e: Entry): Entry | null => {
   if (e.note?.trim()) out.note = e.note;
   if (e.rating) out.rating = e.rating;
   if (e.folders?.length) out.folders = e.folders;
+  if (e.wait) out.wait = e.wait;
   return Object.keys(out).length ? out : null;
 };
 
@@ -62,7 +65,7 @@ export function restoreChanges(s: LibState, before: LibState, after: LibState, s
     const old = before.entries[id] ?? {};
     const changed = after.entries[id] ?? {};
     const e = { ...entries[id] };
-    for (const key of ['want', 'liked', 'note'] as const) {
+    for (const key of ['want', 'liked', 'note', 'wait'] as const) {
       if (old[key] === changed[key] || e[key] !== changed[key]) continue;
       Object.assign(e, { [key]: old[key] });
     }
@@ -97,6 +100,7 @@ export function actions(S: LibStore, { choices, flags }: LabState) {
   const lastBuild = (id: string) => Math.max(S.ib.get(id)?.last ?? 0, flags.has('staticBuilds') ? S.nb.get(id)?.last ?? 0 : 0);
   const isWanted = (id: string) => !!wantedAt(S.st.entries[id]?.want, lastBuild(id), flags.has('buildMarks') && prefs.moveOnBuild);
   const isLiked = (id: string) => likedAtOf(S.st, S.baseLiked, id) !== null;
+  const isWaiting = (id: string) => !!S.st.entries[id]?.wait;
   const change = (fn: (s: LibState) => LibState, msg?: string, announce = false) => {
     if (!msg || !flags.has('undoChanges')) {
       S.set(fn);
@@ -109,7 +113,7 @@ export function actions(S: LibStore, { choices, flags }: LabState) {
     S.notify(msg, { label: 'Undo', run: () => S.set((s) => restoreChanges(s, before, after, choices.folderMode === 'single')) });
   };
   return {
-    isLiked, isWanted,
+    isLiked, isWanted, isWaiting,
     toggleLike: (id: string) => {
       const liked = isLiked(id);
       const was = S.st.entries[id]?.liked;
@@ -136,6 +140,17 @@ export function actions(S: LibStore, { choices, flags }: LabState) {
       change((s) => patch(s, id, (e) => ({ ...e, want: on ? undefined : Math.max(Date.now(), lastBuild(id) + 1) })),
         on ? 'Removed from Want to play' : undefined);
       return !on;
+    },
+    // waitFolder: the bell – "tell me when this game is updated" (the server reads library.wait_at)
+    toggleWait: (id: string) => {
+      const on = isWaiting(id);
+      change((s) => patch(s, id, (e) => ({ ...e, wait: on ? undefined : Date.now() })),
+        on ? 'You will not be notified about this game' : 'You will be notified when this game is updated', true);
+      return !on;
+    },
+    waitFor: (ids: string[], msg: string) => {
+      const now = Date.now();
+      change((s) => ids.reduce((acc, id) => patch(acc, id, (e) => ({ ...e, wait: e.wait ?? now })), s), msg, true);
     },
     setNote: (id: string, note: string) => change((s) => patch(s, id, (e) => ({ ...e, note })),
       !note.trim() && S.st.entries[id]?.note ? 'Note removed' : undefined),

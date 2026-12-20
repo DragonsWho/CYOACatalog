@@ -1820,6 +1820,475 @@
     "viewRule": ""
   },
   {
+    "createRule": "@request.auth.id != '' && draft.user = @request.auth.id && draft.status = 'editing' && @request.body.size:isset = false",
+    "deleteRule": "@request.auth.id != '' && draft.user = @request.auth.id && draft.status = 'editing'",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_1643014780",
+        "help": "",
+        "hidden": false,
+        "id": "relation1182570132",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "draft",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number2161764012",
+        "max": null,
+        "min": null,
+        "name": "pos",
+        "onlyInt": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "file336246304",
+        "maxSelect": 1,
+        "maxSize": 104857600,
+        "mimeTypes": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "image/avif"
+        ],
+        "name": "page",
+        "presentable": false,
+        "protected": false,
+        "required": false,
+        "system": false,
+        "thumbs": [],
+        "type": "file"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "file3112513328",
+        "maxSelect": 1,
+        "maxSize": 5242880,
+        "mimeTypes": [
+          "image/webp",
+          "image/jpeg",
+          "image/png"
+        ],
+        "name": "preview",
+        "presentable": false,
+        "protected": false,
+        "required": false,
+        "system": false,
+        "thumbs": [],
+        "type": "file"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "file1602912115",
+        "maxSelect": 1,
+        "maxSize": 104857600,
+        "mimeTypes": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "image/avif",
+          "image/bmp",
+          "image/x-ms-bmp",
+          "image/tiff"
+        ],
+        "name": "source",
+        "presentable": false,
+        "protected": false,
+        "required": false,
+        "system": false,
+        "thumbs": [],
+        "type": "file"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number2350531887",
+        "max": null,
+        "min": 0,
+        "name": "width",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number4115522831",
+        "max": null,
+        "min": 0,
+        "name": "height",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "min": 0,
+        "name": "name",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1841317061",
+        "max": 64,
+        "min": 0,
+        "name": "group",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number2968556797",
+        "max": null,
+        "min": 0,
+        "name": "cut",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number4156564586",
+        "max": null,
+        "min": 0,
+        "name": "size",
+        "onlyInt": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_3879312861",
+    "indexes": [
+      "CREATE INDEX `idx_game_draft_pages_draft` ON `game_draft_pages` (`draft`, `pos`)"
+    ],
+    "listRule": "@request.auth.id != '' && draft.user = @request.auth.id",
+    "name": "game_draft_pages",
+    "system": false,
+    "type": "base",
+    "updateRule": "@request.auth.id != '' && draft.user = @request.auth.id && draft.status = 'editing' && @request.body.draft:isset = false && @request.body.size:isset = false",
+    "viewRule": "@request.auth.id != '' && draft.user = @request.auth.id"
+  },
+  {
+    "createRule": "@request.auth.id != '' && @request.body.user = @request.auth.id && @request.body.status:isset = false && @request.body.game:isset = false && @request.body.error:isset = false",
+    "deleteRule": "@request.auth.id != '' && user = @request.auth.id && status = 'editing'",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "_pb_users_auth_",
+        "help": "",
+        "hidden": false,
+        "id": "relation2375276105",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "user",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select2063623452",
+        "maxSelect": 1,
+        "name": "status",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "editing",
+          "publishing",
+          "published"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text724990059",
+        "max": 300,
+        "min": 0,
+        "name": "title",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1843675174",
+        "max": 10000,
+        "min": 0,
+        "name": "description",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select1186731431",
+        "maxSelect": 1,
+        "name": "img_or_link",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "img",
+          "link"
+        ]
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1599343023",
+        "max": 2000,
+        "min": 0,
+        "name": "iframe_url",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "ea0bue53xwi3b1w",
+        "help": "",
+        "hidden": false,
+        "id": "relation2383161937",
+        "maxSelect": 50,
+        "minSelect": 0,
+        "name": "authors",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "4brjhkutwekt5m7",
+        "help": "",
+        "hidden": false,
+        "id": "relation1874629670",
+        "maxSelect": 200,
+        "minSelect": 0,
+        "name": "tags",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "bool796029061",
+        "name": "original",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "file3309110367",
+        "maxSelect": 1,
+        "maxSize": 5242880,
+        "mimeTypes": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "image/avif",
+          "image/svg+xml"
+        ],
+        "name": "image",
+        "presentable": false,
+        "protected": false,
+        "required": false,
+        "system": false,
+        "thumbs": [],
+        "type": "file"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1620012222",
+        "max": 20000,
+        "min": 0,
+        "name": "image_base64",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "5kxdvx071c10s2t",
+        "help": "",
+        "hidden": false,
+        "id": "relation590033292",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "game",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1574812785",
+        "max": 2000,
+        "min": 0,
+        "name": "error",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1643014780",
+    "indexes": [
+      "CREATE INDEX `idx_game_drafts_user` ON `game_drafts` (`user`, `status`)"
+    ],
+    "listRule": "@request.auth.id != '' && user = @request.auth.id",
+    "name": "game_drafts",
+    "system": false,
+    "type": "base",
+    "updateRule": "@request.auth.id != '' && user = @request.auth.id && status = 'editing' && @request.body.status:isset = false && @request.body.game:isset = false && @request.body.error:isset = false && (@request.body.user:isset = false || @request.body.user = @request.auth.id)",
+    "viewRule": "@request.auth.id != '' && user = @request.auth.id"
+  },
+  {
     "createRule": null,
     "deleteRule": null,
     "fields": [
@@ -4421,6 +4890,18 @@
         "presentable": false,
         "system": false,
         "type": "autodate"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date1260013981",
+        "max": "",
+        "min": "",
+        "name": "wait_at",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
       }
     ],
     "id": "pbc_819193686",
@@ -6042,7 +6523,8 @@
           "build_on_game",
           "markup_accepted",
           "markup_rejected",
-          "markup_changed"
+          "markup_changed",
+          "game_updated"
         ]
       },
       {
@@ -9559,6 +10041,16 @@
         "required": false,
         "system": false,
         "type": "json"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "bool2599222443",
+        "name": "notify_liked_updates",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
       }
     ],
     "fileToken": {

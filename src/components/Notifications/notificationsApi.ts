@@ -76,6 +76,8 @@ export function notificationText(n: Notification, meId?: string): string {
     markup_accepted: `Your markup${onGame} is out`,
     markup_rejected: `Your markup${onGame} was turned down`,
     markup_changed: `${actor} changed a card after your markup${onGame}`,
+    // one row per game (folded on the server while unread)
+    game_updated: game ? `“${game}” was updated` : 'A game you follow was updated',
   };
   return messages[n.type] ?? `${actor} interacted with you${onGame}`;
 }

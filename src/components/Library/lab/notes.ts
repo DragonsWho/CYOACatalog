@@ -20,6 +20,7 @@ const CARDS = 'Round 8 · Layout';
 const TOOLS = 'Round 8 · Five shelf tools';
 const DETAILS = 'Round 8 · Interaction';
 const MENU = 'Round 9 · Your review';
+const WAITING = 'Round 10 · Waiting for updates';
 export const GROUPS = [
   'Where it lives and how it looks',
   'Finding your games',
@@ -28,13 +29,21 @@ export const GROUPS = [
   'Folders and notes',
   'Own rating and order',
   'View and settings',
-  CARDS, TOOLS, DETAILS, MENU,
+  CARDS, TOOLS, DETAILS, MENU, WAITING,
 ];
 
 export const ROUND_GROUPS = [CARDS, TOOLS, DETAILS];
-export const REVIEW_GROUPS = [MENU, ...ROUND_GROUPS, ...GROUPS.filter((g) => g !== MENU && !ROUND_GROUPS.includes(g))];
+export const REVIEW_GROUPS = [WAITING, MENU, ...ROUND_GROUPS, ...GROUPS.filter((g) => g !== MENU && g !== WAITING && !ROUND_GROUPS.includes(g))];
 
 export const NOTES: LabNote[] = [
+  {
+    id: 'waitFolder', group: WAITING, cost: 'M', phase: 2,
+    title: 'Waiting for updates: a bell and an automatic folder',
+    sum: 'A bell next to the bookmark on the game page (and in the card menu): "tell me when this game is updated". The games sit in the automatic folder "Waiting for updates" with a pop-up explainer; an update brings a bell row and a push.',
+    what: 'The bell rings (swings) when turned on and stays amber; catalog cards show an amber bell mark while you wait (a click stops it, with Undo). The folder sits above your own folders next to "Updated since my build", takes dropped cards, explains itself on hover, and marks the games updated since you started waiting. The server watches games.game_updated_at (owner/mod bump, scripts): everyone waiting gets one bell row per game (folded while unread) and a push. Profile → Notifications: "Notify me when a game I liked is updated" does the same for every liked game.',
+    why: 'A liked game is often a game in progress – players came back to check by hand and missed updates. The heart stays a public vote; waiting is private and per game.',
+    aside: 'Needs library.wait_at, users.notify_liked_updates and the notification type game_updated (pb_scripts/2026-12-16_game_update_watch.py). Pipeline re-downloads (update-game) do not move game_updated_at yet.',
+  },
   {
     id: 'menuCopy', group: MENU, cost: 'S', phase: 1,
     title: '"Move to…" and "Duplicate to…" in the card menu',

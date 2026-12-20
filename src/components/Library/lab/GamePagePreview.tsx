@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { Box, Button, IconButton, Popover, Stack, Tooltip, Typography } from '@mui/material';
 import BookmarkIcon from '@mui/icons-material/Bookmark';
+import { WaitButton } from './WaitBell';
 import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import FilterNoneIcon from '@mui/icons-material/FilterNone';
@@ -106,6 +107,7 @@ export default function GamePagePreview() {
                 Want to play
               </Button>
             )}
+            {on('waitFolder') && <Box data-lab="waitFolder"><WaitButton id={g.id} /></Box>}
 
             <Tooltip title="Comments" arrow>
               <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: 'primary.light' }}>

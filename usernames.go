@@ -114,6 +114,9 @@ func registerUsernameHooks(app core.App) {
 		if !e.IsNewRecord || e.OAuth2User == nil {
 			return e.Next()
 		}
+		if f := protectedFieldIn(e.CreateData); f != "" {
+			return e.ForbiddenError("Field '"+f+"' can't be set.", nil)
+		}
 		if e.CreateData == nil {
 			e.CreateData = map[string]any{}
 		}
@@ -157,7 +160,11 @@ func registerUsernameHooks(app core.App) {
 		}
 		info, err := e.RequestInfo()
 		if err != nil {
-			return e.Next()
+			return err // fail closed: the guard below can't run without the body
+		}
+		// Same field policy as on update.
+		if f := protectedFieldIn(info.Body); f != "" {
+			return e.ForbiddenError("Field '"+f+"' can't be set.", nil)
 		}
 		if raw, ok := info.Body["username"]; ok {
 			if newU, _ := raw.(string); strings.TrimSpace(newU) != "" {
@@ -179,14 +186,12 @@ func registerUsernameHooks(app core.App) {
 		}
 		info, err := e.RequestInfo()
 		if err != nil {
-			return e.Next()
+			return err // fail closed: the guard below can't run without the body
 		}
 
 		// (a) protected fields — server/admin only.
-		for _, f := range protectedUserFields {
-			if _, ok := info.Body[f]; ok {
-				return e.ForbiddenError("Field '"+f+"' can't be edited.", nil)
-			}
+		if f := protectedFieldIn(info.Body); f != "" {
+			return e.ForbiddenError("Field '"+f+"' can't be edited.", nil)
 		}
 
 		// (b) username — at most once.
@@ -224,6 +229,21 @@ var protectedUserFields = []string{
 	"hosting_max_upload_mb",
 	"hosting_daily_uploaded",
 	"hosting_daily_reset",
+}
+
+// First protected field present in a request body, "" if none. PB also accepts modifier keys
+// ("hosting_max_games+", "+field", "field-", "field:autogenerate"), so compare the bare name.
+func protectedFieldIn(body map[string]any) string {
+	for k := range body {
+		bare, _, _ := strings.Cut(k, ":")
+		bare = strings.Trim(bare, "+-")
+		for _, f := range protectedUserFields {
+			if bare == f {
+				return f
+			}
+		}
+	}
+	return ""
 }
 
 // If the name is held by a reserved stub (created by s06_upload._ensure_user when we host an

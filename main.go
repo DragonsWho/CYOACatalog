@@ -2423,7 +2423,12 @@ func sanitizeQuery(values url.Values) map[string]string {
 	return sanitized
 }
 
+// Cloudflare sets CF-Connecting-IP itself, but only appends to X-Forwarded-For, so the first entry
+// there is whatever the client sent: trust it only when the request didn't come through Cloudflare.
 func requestIP(r *http.Request) string {
+	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+		return ip
+	}
 	if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
 		parts := strings.Split(xf, ",")
 		if len(parts) > 0 {

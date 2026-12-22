@@ -181,6 +181,7 @@ var knownAppPaths = map[string]bool{
 	"add-next":         true,
 	"chat":             true,
 	"confirm-email":    true,
+	"connect-editor":   true,
 	"create":           true,
 	"game":             true,
 	"hosting":          true,

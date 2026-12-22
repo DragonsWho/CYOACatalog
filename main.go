@@ -341,14 +341,15 @@ var noindexPaths = map[string]bool{
 	// These used to be robots.txt Disallow. That didn't work: Disallow forbids FETCHING the page,
 	// hence reading noindex, and a linked URL still sat in the index as a bare title. Now the bot
 	// enters and reads the noindex.
-	"add-next":      true,
-	"confirm-email": true,
-	"create":        true,
-	"login":         true,
-	"recovery":      true,
-	"verification":  true,
-	"log":           true,
-	"roulette":      true,
+	"add-next":       true,
+	"confirm-email":  true,
+	"connect-editor": true,
+	"create":         true,
+	"login":          true,
+	"recovery":       true,
+	"verification":   true,
+	"log":            true,
+	"roulette":       true,
 }
 
 func isNoindexPath(path string) bool {
@@ -2200,6 +2201,8 @@ func main() {
 	registerGameEdits(app)
 	// Catalog cards in progress on /create: per-page uploads + server-side publish (game_drafts.go).
 	registerGameDrafts(app)
+	// Drafts of the CYOA editor in the account; 503 until the collections exist (cyoa_projects.go).
+	registerCyoaProjects(app)
 
 	registerGameVariants(app)
 

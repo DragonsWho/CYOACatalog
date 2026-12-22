@@ -597,6 +597,24 @@ func purgeGameURLs(s3Client *s3.Client, bucket, hostingSlug, gameSlug string, ve
 	}()
 }
 
+// purgeWholeGame takes a game that went offline out of the edge cache, assets included: they are cached
+// for a year and would stay reachable by direct link. Prefix purge first, exact URLs as a fallback.
+func purgeWholeGame(s3Client *s3.Client, bucket, hostingSlug, gameSlug string, version int) {
+	go func() {
+		host := hostingSlug + "." + baseDomain + "/"
+		prefix := host
+		if gameSlug != "_home" {
+			prefix += gameSlug + "/"
+		}
+		if err := purgeCFPrefixes([]string{prefix}); err != nil {
+			fmt.Printf("[hosting] prefix purge of %s failed (%v), purging file by file\n", prefix, err)
+			purgeGameURLs(s3Client, bucket, hostingSlug, gameSlug, max(version, 1), nil)
+			return
+		}
+		purgeCloudflareCache([]string{"https://" + host})
+	}()
+}
+
 func formatBytes(b int64) string {
 	if b < 1024 {
 		return fmt.Sprintf("%d B", b)
@@ -1869,11 +1887,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to hide game"})
 			}
 			lookupCache.drop(hostingSlug + "/" + slug)
-			go purgeCloudflareCache([]string{
-				fmt.Sprintf("https://%s.%s/%s/", hostingSlug, baseDomain, slug),
-				fmt.Sprintf("https://%s.%s/%s/index.html", hostingSlug, baseDomain, slug),
-				fmt.Sprintf("https://%s.%s/", hostingSlug, baseDomain),
-			})
+			purgeWholeGame(s3Client, bucket, hostingSlug, slug, rec.GetInt("version"))
 			return e.JSON(http.StatusOK, map[string]string{"status": "hidden", "message": "Game hidden"})
 		}).Bind(apis.RequireAuth())
 
@@ -2048,11 +2062,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				hs := owner.GetString("hosting_slug")
 				slug := rec.GetString("slug")
 				lookupCache.drop(hs + "/" + slug)
-				go purgeCloudflareCache([]string{
-					fmt.Sprintf("https://%s.%s/%s/", hs, baseDomain, slug),
-					fmt.Sprintf("https://%s.%s/%s/index.html", hs, baseDomain, slug),
-					fmt.Sprintf("https://%s.%s/", hs, baseDomain),
-				})
+				purgeWholeGame(s3Client, bucket, hs, slug, rec.GetInt("version"))
 			}
 			logModAction(app, e, modAction{
 				Action:     "hosting.block",

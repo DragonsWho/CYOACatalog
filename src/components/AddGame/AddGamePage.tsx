@@ -1,5 +1,5 @@
 // Creator home keeps forms mounted while switching tools, so selected files survive navigation.
-import { lazy, Suspense, useContext, useState } from 'react';
+import { lazy, Suspense, useContext, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Alert,
@@ -24,7 +24,7 @@ import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import ImageIcon from '@mui/icons-material/Image';
 import CodeIcon from '@mui/icons-material/Code';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import { AuthContext } from '../../pocketbase/pocketbase';
+import { AuthContext, authedFetch } from '../../pocketbase/pocketbase';
 import SuggestLink from './SuggestLink';
 import ManualCreate from './ManualCreate';
 import type { HostedGame } from '../Hosting/Hosting';
@@ -74,6 +74,20 @@ function CreatorHome() {
   const [visited, setVisited] = useState<Set<string>>(() => new Set(view ? [view] : []));
   const [editor, setEditor] = useState(false);
   const [seed, setSeed] = useState<HostedGame | undefined>();
+  // /create?tool=card&hosted=<id>: a card for a game that has just been published (PublishFromEditor).
+  const hosted = params.get('hosted');
+  useEffect(() => {
+    if (!hosted || !signedIn) return;
+    let isCurrent = true;
+    authedFetch('/api/hosting/my-games')
+      .then((res) => res.json())
+      .then(({ games }: { games?: HostedGame[] }) => {
+        const game = games?.find(({ id }) => id === hosted);
+        if (isCurrent && game) setSeed(game);
+      })
+      .catch(() => {});
+    return () => { isCurrent = false; };
+  }, [hosted, signedIn]);
   const open = (id: string) => {
     window.scrollTo(0, 0);
     setVisited((v) => new Set([...v, id]));

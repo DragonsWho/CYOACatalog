@@ -141,6 +141,14 @@ func registerCyoaProjects(app core.App) {
 			return e.JSON(http.StatusOK, map[string]any{"key": key, "origin": body.Origin, "name": cpUserName(e.Auth)})
 		}).Bind(apis.RequireAuth("users"))
 
+		// Before a page of the site takes anything from the window that opened it (/publish-from-editor).
+		g.GET("/editor", func(e *core.RequestEvent) error {
+			if !slices.Contains(cpOrigins(), e.Request.URL.Query().Get("origin")) {
+				return cpFail(e, http.StatusForbidden, "unknown_editor", nil)
+			}
+			return e.JSON(http.StatusOK, map[string]any{"ok": true})
+		})
+
 		with := func(do func(e *core.RequestEvent, user *core.Record) error) func(e *core.RequestEvent) error {
 			return func(e *core.RequestEvent) error {
 				user := cpUser(app, e.Request)

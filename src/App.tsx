@@ -35,6 +35,7 @@ import EmailVerificationPrompt, {
 } from './components/Header/EmailVerificationPrompt';
 const VerificationPage = lazy(() => import('./components/Header/Verification'));
 const ConnectEditor = lazy(() => import('./components/CreatorTools/ConnectEditor'));
+const PublishFromEditor = lazy(() => import('./components/CreatorTools/PublishFromEditor'));
 const ConfirmEmailPage = lazy(() => import('./components/Header/ConfirmEmail'));
 import { AuthModel } from 'pocketbase';
 import type { ForcedAuthMode } from './components/Header/Header';
@@ -729,6 +730,7 @@ export default function App() {
                 />
                 <Route path="/verification" element={<VerificationPage />} />
                 <Route path="/connect-editor" element={<ConnectEditor onLogin={() => setLoginOpen(true)} />} />
+                <Route path="/publish-from-editor" element={<PublishFromEditor onLogin={() => setLoginOpen(true)} />} />
                 <Route path="/confirm-email" element={<ConfirmEmailPage />} />
                 <Route
                   path="/moderator/review"

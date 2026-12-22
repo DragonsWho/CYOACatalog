@@ -160,6 +160,11 @@ func TestCyoaProjectsKey(t *testing.T) {
 	if code, _ := b.do("POST", "/key", site, "application/json", origin("https://evil.cyoa.cafe")); code != 403 {
 		t.Fatalf("a key for a foreign origin: %d", code)
 	}
+	for from, want := range map[string]int{cpOrigins()[0]: 200, "https://evil.cyoa.cafe": 403, "": 403} {
+		if code, _ := b.do("GET", "/editor?origin="+from, "", "", nil); code != want {
+			t.Fatalf("editor %q: %d, want %d", from, code, want)
+		}
+	}
 	if code, _ := b.do("POST", "/key", "", "application/json", origin(cpOrigins()[0])); code != 401 {
 		t.Fatalf("a key without signing in: %d", code)
 	}

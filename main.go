@@ -341,15 +341,16 @@ var noindexPaths = map[string]bool{
 	// These used to be robots.txt Disallow. That didn't work: Disallow forbids FETCHING the page,
 	// hence reading noindex, and a linked URL still sat in the index as a bare title. Now the bot
 	// enters and reads the noindex.
-	"add-next":       true,
-	"confirm-email":  true,
-	"connect-editor": true,
-	"create":         true,
-	"login":          true,
-	"recovery":       true,
-	"verification":   true,
-	"log":            true,
-	"roulette":       true,
+	"add-next":            true,
+	"confirm-email":       true,
+	"connect-editor":      true,
+	"publish-from-editor": true,
+	"create":              true,
+	"login":               true,
+	"recovery":            true,
+	"verification":        true,
+	"log":                 true,
+	"roulette":            true,
 }
 
 func isNoindexPath(path string) bool {

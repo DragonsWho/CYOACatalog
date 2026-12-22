@@ -1,12 +1,13 @@
 // Highlights @username mentions in comment markdown: splits text nodes into text + `mention`
-// elements. Mirrors the server matcher (main.go `mentionRE`): alphanumerics plus `._-`, 2–30 chars,
+// elements. Mirrors the server (main.go `mentionRE` + `mentionCandidates`): alphanumerics plus `._-`,
+// 2–30 chars, no trailing punctuation,
 // preceded by a non-word char so emails don't light up. Only `text` nodes are touched (inline code
 // and link text keep their own nodes).
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any;
 
-const MENTION_RE = /(^|[^\w@])@([a-zA-Z0-9._-]{2,30})/g;
+const MENTION_RE = /(^|[^\w@])@([a-zA-Z0-9_](?:[a-zA-Z0-9._-]{0,28}[a-zA-Z0-9_]))/g;
 
 function textNode(value: string): Node {
   return { type: 'text', value };

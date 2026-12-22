@@ -30,6 +30,8 @@ var gameCacheFields = []string{
 	"title", "aliases", "slug", "description", "tags", "authors",
 	"image", "image_base64", "cyoa_pages", "iframe_url", "original_link",
 	"img_or_link", "release_date", "hidden",
+	"cyoa_pages_preview", "cyoa_pages_meta", "language", "original_release", "release_date_precision",
+	"game_updated_at", "latest_version_date", "version_label", "version_notes",
 }
 
 type gameCachePurger struct {

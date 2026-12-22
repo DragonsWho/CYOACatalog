@@ -11,6 +11,9 @@ import { Box } from '@mui/material';
 import { Link } from 'react-router-dom';
 import EmojiImg from '../Emoji/EmojiImg';
 import { EMOJI_SIZE, JUMBO_MAX, emojiIndex } from '../Emoji/registry';
+import { MENTION_NAME } from './mention';
+
+const MENTION = new RegExp(`@(${MENTION_NAME})`);
 
 type Opts = {
   // Click on @name inserts it into the composer (feed only, not previews).
@@ -198,7 +201,7 @@ function inline(src: string, opts: Opts, depth = 0): React.ReactNode[] {
       }
     }
 
-    const mention = rest.match(/@([A-Za-z0-9_]{2,30})/);
+    const mention = rest.match(MENTION);
     if (mention?.index !== undefined) {
       const uname = mention[1];
       const mine = !!opts.me && uname.toLowerCase() === opts.me.toLowerCase();

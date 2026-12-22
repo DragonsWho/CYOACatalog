@@ -6,8 +6,8 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"io"
 	"math/rand"
 	"strings"
 	"time"
@@ -277,18 +277,11 @@ func copyFiles(fsys *filesystem.System, q *core.Record, names []string) ([]*file
 	out := make([]*filesystem.File, 0, len(names))
 	for _, name := range names {
 		key := base + "/" + name
-		reader, err := fsys.GetReader(key)
+		// Streamed on save, one file at a time: 300 pages don't fit in memory. New name on purpose, the
+		// edge caches the old one.
+		f, err := fsys.GetReuploadableFile(key, false)
 		if err != nil {
 			return nil, fmt.Errorf("get %s: %w", key, err)
-		}
-		b, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", key, err)
-		}
-		f, err := filesystem.NewFileFromBytes(b, name)
-		if err != nil {
-			return nil, fmt.Errorf("wrap %s: %w", key, err)
 		}
 		out = append(out, f)
 	}
@@ -317,7 +310,9 @@ func handlePublishFailure(app core.App, q *core.Record, perr error) {
 	}
 }
 
-// publishing rows past locked_until: games record exists → published; else back to approved.
+// publishing rows past locked_until. create: the games record carries the queue id, so if it exists
+// the publish went through. update: the target always exists and proves nothing, so run it again
+// (publishOne is idempotent), counting the attempt.
 func recoverStuck(app core.App) {
 	now := time.Now()
 	recs, err := app.FindRecordsByFilter(
@@ -330,20 +325,14 @@ func recoverStuck(app core.App) {
 		return
 	}
 	for _, q := range recs {
-		target := q.Id
-		if q.GetString("publish_mode") == "update" {
-			target = q.GetString("game")
-		}
-		found := false
-		if target != "" {
-			if g, _ := app.FindRecordById(pqGamesCol, target); g != nil {
-				found = true
-				q.Set("game", g.Id)
-			}
+		if q.GetString("publish_mode") == "update" || q.GetString("game") != "" {
+			handlePublishFailure(app, q, errors.New("interrupted while updating the card"))
+			continue
 		}
 		q.Set("locked_until", nil)
 		q.Set("locked_by", "")
-		if found {
+		if g, _ := app.FindRecordById(pqGamesCol, q.Id); g != nil {
+			q.Set("game", g.Id)
 			q.Set("state", "published")
 			clearQueueFiles(q)
 		} else {

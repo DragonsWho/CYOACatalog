@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -165,7 +164,7 @@ func (c trCtx) trCreditsAuthor(p *trProject, set trCreditsSettings) string {
 	if err != nil {
 		return ""
 	}
-	u, err := c.app.FindFirstRecordByFilter("users", "hosting_slug = {:s}", dbx.Params{"s": hs})
+	u, err := userByHostingSlug(c.app, hs)
 	if err != nil || u.GetBool("is_reserved") {
 		return ""
 	}

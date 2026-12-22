@@ -75,12 +75,49 @@ func registerGameDrafts(app core.App) {
 	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		recoverInterruptedDrafts(app)
 		se.Router.POST("/api/create/guest", guestSubmission).Bind(apis.BodyLimit(91 << 20))
 		se.Router.POST("/api/game-drafts/{id}/publish", func(e *core.RequestEvent) error {
 			return handleDraftPublish(app, e)
 		}).Bind(apis.RequireAuth("users"))
 		return se.Next()
 	})
+}
+
+// recoverInterruptedDrafts runs at startup, when no publish can be in flight: a draft still marked
+// "publishing" lost its goroutine to the restart and would wait forever.
+func recoverInterruptedDrafts(app core.App) {
+	if _, err := app.FindCollectionByNameOrId(draftsCol); err != nil {
+		return
+	}
+	stuck, err := app.FindRecordsByFilter(draftsCol, "status = 'publishing'", "", 0, 0)
+	if err != nil {
+		app.Logger().Error("draft recovery failed", "error", err.Error())
+		return
+	}
+	for _, d := range stuck {
+		if g := draftGame(app, d); g != nil {
+			d.Set("status", "published")
+			d.Set("game", g.Id)
+			d.Set("error", "")
+		} else {
+			d.Set("status", "editing")
+			d.Set("error", "The site restarted while publishing. Nothing is lost – press Publish again.")
+		}
+		if err := app.Save(d); err != nil {
+			app.Logger().Error("draft recovery: save failed", "draft", d.Id, "error", err.Error())
+		}
+	}
+}
+
+// draftGame: the card a draft was published as. It takes the draft's id, so a repeated publish finds
+// it instead of making a twin. The uploader check matters: clients may choose a draft's id.
+func draftGame(app core.App, draft *core.Record) *core.Record {
+	g, err := app.FindRecordById("games", draft.Id)
+	if err != nil || g.GetString("uploader") != draft.GetString("user") {
+		return nil
+	}
+	return g
 }
 
 func unsavedBytes(rec *core.Record, fields ...string) int64 {
@@ -214,6 +251,9 @@ func publishDraft(app core.App, draft *core.Record, pages []*core.Record) (strin
 	if err != nil {
 		return "", err
 	}
+	if g := draftGame(app, draft); g != nil {
+		return g.Id, nil
+	}
 	fsys, err := app.NewFilesystem()
 	if err != nil {
 		return "", err
@@ -226,6 +266,9 @@ func publishDraft(app core.App, draft *core.Record, pages []*core.Record) (strin
 	}
 
 	game := core.NewRecord(gamesCol)
+	if taken, _ := app.FindRecordById("games", draft.Id); taken == nil {
+		game.Id = draft.Id
+	}
 	game.Set("title", strings.TrimSpace(draft.GetString("title")))
 	game.Set("description", draftDescriptionHTML(draft.GetString("description")))
 	game.Set("uploader", draft.GetString("user"))

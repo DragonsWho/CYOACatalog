@@ -154,7 +154,12 @@ func editRateExceeded(app core.App, editorID string) bool {
 
 func purgeGamePage(app core.App, gameID string) {
 	go func() {
-		if err := purgeCFURLs([]string{siteURL + "/game/" + gameID}); err != nil {
+		// The cached page lives at the slug URL; the id one is a redirect to it.
+		urls := []string{siteURL + "/game/" + gameID}
+		if g, err := app.FindRecordById("games", gameID); err == nil && g.GetString("slug") != "" {
+			urls = append(urls, siteURL+"/game/"+g.GetString("slug"))
+		}
+		if err := purgeCFURLs(urls); err != nil {
 			app.Logger().Warn("game page purge failed", "game", gameID, "error", err.Error())
 		}
 	}()
@@ -575,11 +580,8 @@ func registerGameEdits(app *pocketbase.PocketBase) {
 					return fmt.Errorf("save changelog comment: %w", err)
 				}
 				game.Set("comments+", logRec.Id)
-				total, cerr := txApp.FindRecordsByFilter(
-					"comments", "game = {:game}", "", 0, 0, dbx.Params{"game": game.Id},
-				)
-				if cerr == nil {
-					game.Set("comments_count", len(total))
+				if total, cerr := txApp.CountRecords("comments", dbx.HashExp{"game": game.Id}); cerr == nil {
+					game.Set("comments_count", total)
 				}
 				return txApp.Save(game)
 			})

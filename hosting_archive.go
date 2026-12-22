@@ -4,13 +4,15 @@
 // as an instruction a non-technical author can follow.
 //
 // Memory: LZMA2 / PPMd / RAR / Zstd decoders allocate the dictionary the archive DECLARES (7-Zip
-// Ultra can declare 1.5 GB). Every such decoder is capped at archiveMaxDict, and non-zip formats
-// (unpacked fully into memory, they are sequential) go one at a time through archiveHeavySem.
+// Ultra can declare 1.5 GB). Every such decoder is capped at archiveMaxDict and by the unpacked size,
+// and archives that need one are unpacked one at a time (archiveHeavySem) into a disk spool
+// (hosting_spool.go). Plain zips are read in place, file by file.
 package main
 
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
@@ -19,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -56,6 +59,8 @@ type archiveEntry struct {
 	name string // slash path as stored in the archive
 	size int64  // declared uncompressed size (zip) or actual (unpacked formats)
 	open func() (io.ReadCloser, error)
+	// Set when the file is already unpacked to the spool: seekable, no copy needed.
+	section func() *io.SectionReader
 }
 
 const repackHint = `Re-pack the game folder as a regular ZIP (in 7-Zip: "Add to archive" → Archive format "zip", Compression method "Deflate") and upload again.`
@@ -84,66 +89,122 @@ func archiveKind(data []byte) string {
 	return ""
 }
 
-// openArchive lists the files of an uploaded archive. sizeLimit caps the unpacked total for
-// formats unpacked into memory (zip is streamed later and checked against declared sizes).
-func openArchive(data []byte, sizeLimit int64) ([]archiveEntry, error) {
-	kind := archiveKind(data)
+// openArchive lists the files of an uploaded archive. sizeLimit caps the unpacked total for spooled
+// formats (a plain zip is streamed later and checked against declared sizes). src must outlive the
+// entries; call release when done with them.
+func openArchive(src io.ReaderAt, size, sizeLimit int64) (entries []archiveEntry, release func(), err error) {
+	release = func() {}
+	head := make([]byte, 512)
+	n, err := src.ReadAt(head, 0)
+	if err != nil && err != io.EOF {
+		return nil, release, err
+	}
+	kind := archiveKind(head[:n])
+	var zipFiles []archiveEntry
 	switch kind {
 	case "zip":
-		return openZipEntries(data)
+		var heavy bool
+		if zipFiles, heavy, err = openZipEntries(src, size); err != nil || !heavy {
+			return zipFiles, release, err
+		}
 	case "zip-split":
-		return nil, userErrf("This is one part of a split ZIP (.z01, .z02 …). Pack the whole game into a single archive and upload that.")
+		return nil, release, userErrf("This is one part of a split ZIP (.z01, .z02 …). Pack the whole game into a single archive and upload that.")
 	case "xz", "bzip2":
-		return nil, userErrf("This file is a .%s archive, which hosting can't open. Upload the game as .zip, .7z, .rar or .tar.gz instead.", kind)
+		return nil, release, userErrf("This file is a .%s archive, which hosting can't open. Upload the game as .zip, .7z, .rar or .tar.gz instead.", kind)
 	case "":
-		return nil, userErrf("This file doesn't look like an archive we can open. Upload your game folder packed as .zip, .7z, .rar or .tar.gz (with index.html inside).")
+		return nil, release, userErrf("This file doesn't look like an archive we can open. Upload your game folder packed as .zip, .7z, .rar or .tar.gz (with index.html inside).")
 	}
 
 	select {
 	case archiveHeavySem <- struct{}{}:
-		defer func() { <-archiveHeavySem }()
 	case <-time.After(archiveHeavyWait):
-		return nil, userErrf("The server is busy unpacking another archive. Please try again in a minute (or upload a .zip, which skips this queue).")
+		return nil, release, userErrf("The server is busy unpacking another archive. Please try again in a minute (or upload a .zip, which skips this queue).")
 	}
+	defer func() {
+		debug.FreeOSMemory() // hand the decoder's dictionary back before the next archive starts
+		<-archiveHeavySem
+	}()
 
+	sp, err := newSpool(sizeLimit)
+	if err != nil {
+		return nil, release, fmt.Errorf("could not create a temp file: %w", err)
+	}
+	stream := io.NewSectionReader(src, 0, size)
 	switch kind {
+	case "zip":
+		entries, err = spoolZip(zipFiles, sp)
 	case "7z":
-		return unpack7z(data, sizeLimit)
+		entries, err = unpack7z(src, size, sizeLimit, sp)
 	case "rar":
-		return unpackRar(data, sizeLimit)
+		entries, err = unpackRar(stream, sp)
 	case "gzip":
-		gz, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, userErrf("The .gz file seems damaged. %s", repackHint)
+		gz, gerr := gzip.NewReader(bufio.NewReader(stream))
+		if gerr != nil {
+			err = userErrf("The .gz file seems damaged. %s", repackHint)
+			break
 		}
 		defer gz.Close()
-		return unpackTar(gz, sizeLimit, true)
+		entries, err = unpackTar(gz, sp, true)
 	default: // tar
-		return unpackTar(bytes.NewReader(data), sizeLimit, false)
+		entries, err = unpackTar(bufio.NewReader(stream), sp, false)
 	}
+	if err != nil {
+		sp.close()
+		return nil, release, err
+	}
+	return entries, sp.close, nil
 }
 
 // ── zip ──────────────────────────────────────────────────────────────────────
 
-func openZipEntries(data []byte) ([]archiveEntry, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+// openZipEntries: heavy = some file needs a decoder with a big dictionary (LZMA, Zstd), so the files
+// must not be decoded in parallel.
+func openZipEntries(src io.ReaderAt, size int64) (out []archiveEntry, heavy bool, err error) {
+	zr, err := zip.NewReader(src, size)
 	if err != nil {
-		return nil, userErrf("The ZIP file seems damaged or incomplete (maybe the download/upload was cut off). %s", repackHint)
+		return nil, false, userErrf("The ZIP file seems damaged or incomplete (maybe the download/upload was cut off). %s", repackHint)
 	}
 	registerZipDecompressors(zr)
-	out := make([]archiveEntry, 0, len(zr.File))
+	out = make([]archiveEntry, 0, len(zr.File))
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		if f.Flags&0x1 != 0 {
-			return nil, userErrf("This archive is password-protected. Re-pack it without a password and upload again.")
+			return nil, false, userErrf("This archive is password-protected. Re-pack it without a password and upload again.")
 		}
 		if name, ok := zipMethodNames[f.Method]; ok {
-			return nil, userErrf("This ZIP uses the %s compression method, which hosting can't unpack. %s", name, repackHint)
+			return nil, false, userErrf("This ZIP uses the %s compression method, which hosting can't unpack. %s", name, repackHint)
 		}
-		file := f
-		out = append(out, archiveEntry{name: f.Name, size: int64(f.UncompressedSize64), open: file.Open})
+		if f.UncompressedSize64 > 1<<40 {
+			return nil, false, tooBigUnpacked(f.Name)
+		}
+		if f.Method == zipLZMA || f.Method == zipZstd {
+			heavy = true
+		}
+		out = append(out, archiveEntry{name: f.Name, size: int64(f.UncompressedSize64), open: f.Open})
+	}
+	return out, heavy, nil
+}
+
+const (
+	zipLZMA = 14
+	zipZstd = 93
+)
+
+func spoolZip(files []archiveEntry, sp *spool) ([]archiveEntry, error) {
+	out := make([]archiveEntry, 0, len(files))
+	for _, f := range files {
+		rc, err := f.open()
+		if err != nil {
+			return nil, explainUnpackErr(err, f.name, "zip")
+		}
+		e, err := sp.add(rc, f.name)
+		rc.Close()
+		if err != nil {
+			return nil, explainUnpackErr(err, f.name, "zip")
+		}
+		out = append(out, e)
 	}
 	return out, nil
 }
@@ -155,8 +216,8 @@ var zipMethodNames = map[uint16]string{
 
 func registerZipDecompressors(zr *zip.Reader) {
 	zr.RegisterDecompressor(12, func(r io.Reader) io.ReadCloser { return io.NopCloser(bzip2.NewReader(r)) })
-	zr.RegisterDecompressor(14, zipLZMAReader)
-	zr.RegisterDecompressor(93, func(r io.Reader) io.ReadCloser {
+	zr.RegisterDecompressor(zipLZMA, zipLZMAReader)
+	zr.RegisterDecompressor(zipZstd, func(r io.Reader) io.ReadCloser {
 		d, err := newCappedZstd(r)
 		if err != nil {
 			return errReadCloser{err}
@@ -208,7 +269,8 @@ func (e errReadCloser) Close() error             { return nil }
 // ── capped decoders (shared by zip and 7z) ───────────────────────────────────
 
 func newCappedLZMA(r io.Reader) (io.Reader, error) {
-	lr, err := lzma.ReaderConfig{DictCap: archiveMaxDict}.NewReader(r)
+	// Buffered: the range decoder pulls single bytes.
+	lr, err := lzma.ReaderConfig{DictCap: archiveMaxDict}.NewReader(bufio.NewReader(r))
 	var de *lzma.ErrDictSize
 	if errors.As(err, &de) {
 		return nil, &archiveDictError{size: int64(de.HeaderDictSize)}
@@ -238,6 +300,8 @@ func init() {
 		}
 		hdr := make([]byte, 13)
 		copy(hdr, p)
+		dict := clampDict(int64(binary.LittleEndian.Uint32(p[1:])), size)
+		binary.LittleEndian.PutUint32(hdr[1:], uint32(dict)) //nolint:gosec
 		binary.LittleEndian.PutUint64(hdr[5:], size)
 		lr, err := newCappedLZMA(io.MultiReader(bytes.NewReader(hdr), rs[0]))
 		if err != nil {
@@ -272,12 +336,21 @@ func init() {
 	})
 }
 
-// sevenZipLZMA2: LZMA2 (7-Zip's default method) allocates the whole declared dictionary up front.
-func sevenZipLZMA2(p []byte, _ uint64, rs []io.ReadCloser) (io.ReadCloser, error) {
+// clampDict: a match can't reach further back than the start of the data, so a dictionary bigger than
+// the unpacked size is wasted memory (7-Zip Ultra declares 64 MB+ for a 5 MB game).
+func clampDict(dict int64, unpacked uint64) int64 {
+	if unpacked < uint64(dict) { //nolint:gosec
+		dict = max(int64(unpacked), lzma.MinDictCap) //nolint:gosec
+	}
+	return dict
+}
+
+// sevenZipLZMA2: LZMA2 (7-Zip's default method) allocates the whole dictionary up front.
+func sevenZipLZMA2(p []byte, size uint64, rs []io.ReadCloser) (io.ReadCloser, error) {
 	if len(rs) != 1 || len(p) != 1 || p[0] > 40 {
 		return nil, errors.New("7z lzma2: bad props")
 	}
-	dict := int64(2|(int(p[0])&1)) << (p[0]/2 + 11)
+	dict := clampDict(int64(2|(int(p[0])&1))<<(p[0]/2+11), size)
 	if dict > archiveMaxDict {
 		return nil, &archiveDictError{size: dict}
 	}
@@ -294,33 +367,15 @@ func (f closerFunc) Close() error { return f() }
 
 // ── unpacked formats (7z / rar / tar) ────────────────────────────────────────
 
-// memBudget enforces the unpacked-size cap on the bytes actually produced, not on headers.
-type memBudget struct{ left int64 }
-
-func (b *memBudget) read(r io.Reader, name string) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, b.left+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > b.left {
-		return nil, userErrf("The game is too big once unpacked (over the limit while reading %s).", path.Base(name))
-	}
-	b.left -= int64(len(data))
-	return data, nil
+func tooBigUnpacked(name string) error {
+	return userErrf("The game is too big once unpacked (over the limit while reading %s).", path.Base(name))
 }
 
-func memEntry(name string, data []byte) archiveEntry {
-	return archiveEntry{name: name, size: int64(len(data)), open: func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(data)), nil
-	}}
-}
-
-func unpack7z(data []byte, sizeLimit int64) ([]archiveEntry, error) {
-	zr, err := sevenzip.NewReader(bytes.NewReader(data), int64(len(data)))
+func unpack7z(src io.ReaderAt, size, sizeLimit int64, sp *spool) ([]archiveEntry, error) {
+	zr, err := sevenzip.NewReader(src, size)
 	if err != nil {
 		return nil, explainUnpackErr(err, "", "7z")
 	}
-	budget := &memBudget{left: sizeLimit}
 	var out []archiveEntry
 	// Files in archive order: solid blocks decode front to back, random order would re-decode.
 	for _, f := range zr.File {
@@ -334,22 +389,21 @@ func unpack7z(data []byte, sizeLimit int64) ([]archiveEntry, error) {
 		if err != nil {
 			return nil, explainUnpackErr(err, f.Name, "7z")
 		}
-		body, err := budget.read(rc, f.Name)
+		e, err := sp.add(rc, f.Name)
 		rc.Close()
 		if err != nil {
 			return nil, explainUnpackErr(err, f.Name, "7z")
 		}
-		out = append(out, memEntry(f.Name, body))
+		out = append(out, e)
 	}
 	return out, nil
 }
 
-func unpackRar(data []byte, sizeLimit int64) ([]archiveEntry, error) {
-	rr, err := rardecode.NewReader(bytes.NewReader(data), rardecode.MaxDictionarySize(archiveMaxDict))
+func unpackRar(r io.Reader, sp *spool) ([]archiveEntry, error) {
+	rr, err := rardecode.NewReader(r, rardecode.MaxDictionarySize(archiveMaxDict))
 	if err != nil {
 		return nil, explainUnpackErr(err, "", "rar")
 	}
-	budget := &memBudget{left: sizeLimit}
 	var out []archiveEntry
 	for {
 		h, err := rr.Next()
@@ -362,22 +416,21 @@ func unpackRar(data []byte, sizeLimit int64) ([]archiveEntry, error) {
 		if h.IsDir || h.LinkType != 0 {
 			continue
 		}
-		body, err := budget.read(rr, h.Name)
+		e, err := sp.add(rr, h.Name)
 		if err != nil {
 			return nil, explainUnpackErr(err, h.Name, "rar")
 		}
-		out = append(out, memEntry(h.Name, body))
+		out = append(out, e)
 	}
 	return out, nil
 }
 
-func unpackTar(r io.Reader, sizeLimit int64, gz bool) ([]archiveEntry, error) {
+func unpackTar(r io.Reader, sp *spool, gz bool) ([]archiveEntry, error) {
 	label := "tar"
 	if gz {
 		label = "tar.gz"
 	}
 	tr := tar.NewReader(r)
-	budget := &memBudget{left: sizeLimit}
 	var out []archiveEntry
 	for {
 		h, err := tr.Next()
@@ -393,11 +446,11 @@ func unpackTar(r io.Reader, sizeLimit int64, gz bool) ([]archiveEntry, error) {
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA { //nolint:staticcheck
 			continue
 		}
-		body, err := budget.read(tr, h.Name)
+		e, err := sp.add(tr, h.Name)
 		if err != nil {
 			return nil, explainUnpackErr(err, h.Name, label)
 		}
-		out = append(out, memEntry(h.Name, body))
+		out = append(out, e)
 	}
 	return out, nil
 }
@@ -463,6 +516,16 @@ func isJunkPath(name string) bool {
 	return strings.HasPrefix(base, "._") || strings.HasPrefix(base, "~$")
 }
 
+// hasDotDotSegment: "../x" is traversal, "wait...what.png" is a normal file name.
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 type preparedFile struct {
 	name  string // final path under the game root
 	entry archiveEntry
@@ -497,7 +560,7 @@ func prepareEntries(entries []archiveEntry, stripPrefix, requireIndex bool, size
 		if name == "." || name == "" {
 			continue
 		}
-		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
+		if hasDotDotSegment(name) || strings.HasPrefix(name, "/") {
 			return nil, 0, userErrf("The archive contains an unsafe path (%s). Re-pack the game folder itself.", name)
 		}
 		ext := strings.ToLower(path.Ext(name))

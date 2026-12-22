@@ -4,11 +4,11 @@ import { Link } from 'react-router-dom';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import CommentIcon from '@mui/icons-material/Comment';
 import { Game, MyBuiltGamesContext, TagCategoryContext, isFreshOriginal, isFreshBump, isFreshUpdate, gameCanonicalKey } from '../pocketbase/pocketbase';
-import DOMPurify from 'dompurify';
 import { useTheme } from '@mui/material/styles';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn';
 import { cfImage, cfImageSrcSet } from '../utils/cfImage';
+import { cardDescriptionHtml } from '../utils/cardHtml';
 import { getTagColor, GOLD_ACCENT } from '../utils/tagColors';
 import {
   CARD_ASPECT_RATIO, CARD_IMG_WIDTHS, CARD_IMG_QUALITY, CARD_IMG_WIDTH, CARD_IMG_SIZES, OVERLAY_OPACITY,
@@ -150,10 +150,8 @@ function GameCard({ game, variant = 'standard', compactTitle, compactByline, hid
   const metaFont = compactByline ? '0.75rem' : CARD_META_FONT;
   const metaIcon = compactByline ? 13 : CARD_META_ICON;
   const badgePosition = compactTitle ? { bottom: 38, right: 8 } : { top: 10, right: 10 };
-  // DOMPurify builds a real DOM via document.createElement and walks it — the simplified card
-  // doesn't render the description, so don't parse it.
   const sanitizedDescription = useMemo(
-    () => (variant === 'standard' ? DOMPurify.sanitize(game.description ?? '') : ''),
+    () => (variant === 'standard' ? cardDescriptionHtml(game.description ?? '') : ''),
     [game.description, variant],
   );
 

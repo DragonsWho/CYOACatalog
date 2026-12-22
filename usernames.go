@@ -81,6 +81,39 @@ func usernameTaken(app core.App, username string) bool {
 	return err == nil && dummy > 0
 }
 
+// usersByName looks names up through the NOCASE index; a plain "username = x" filter can't use it and
+// scans the table.
+func usersByName(app core.App, names ...string) ([]*core.Record, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	in := make([]string, len(names))
+	params := dbx.Params{}
+	for i, n := range names {
+		key := "n" + strconv.Itoa(i)
+		in[i] = "{:" + key + "}"
+		params[key] = n
+	}
+	var recs []*core.Record
+	err := app.RecordQuery("users").
+		AndWhere(dbx.NewExp("username COLLATE NOCASE IN ("+strings.Join(in, ",")+")", params)).
+		All(&recs)
+	return recs, err
+}
+
+// userByHostingSlug: the slug index is partial (hosting_slug != ”), and SQLite uses it only when the
+// query repeats that condition. Runs on every hosted-game cache miss.
+func userByHostingSlug(app core.App, slug string) (*core.Record, error) {
+	rec := &core.Record{}
+	err := app.RecordQuery("users").
+		AndWhere(dbx.NewExp("hosting_slug = {:s} AND hosting_slug != ''", dbx.Params{"s": slug})).
+		Limit(1).One(rec)
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
 // Append numeric suffix until free.
 func uniqueUsername(app core.App, base string) string {
 	base = slugifyUsername(base)

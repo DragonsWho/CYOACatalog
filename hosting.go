@@ -7,9 +7,9 @@ import (
 	"bytes"
 	"context"
 	crand "crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -26,6 +26,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
@@ -272,31 +273,33 @@ type uploadResult struct {
 
 // processZipToR2 unpacks a whole-game archive (zip / 7z / rar / tar.gz, see hosting_archive.go)
 // into prefix: strips one shared top folder, requires index.html at the root.
-func processZipToR2(zipData []byte, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
-	entries, err := openArchive(zipData, sizeLimit)
+func processZipToR2(src io.ReaderAt, size int64, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
+	entries, release, err := openArchive(src, size, sizeLimit)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	files, total, err := prepareEntries(entries, true, true, sizeLimit)
 	if err != nil {
 		return nil, err
 	}
-	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit, true)
+	return uploadFilesToR2(files, total, client, bucket, prefix, true)
 }
 
 // processZipPartToR2 uploads a SUBSET of a game's files — one part of a chunked upload. Unlike
 // processZipToR2: does NOT require index.html in this part (finalize checks the assembled prefix);
 // does NOT strip a common prefix (client sends paths flat from the game root).
-func processZipPartToR2(zipData []byte, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
-	entries, err := openArchive(zipData, sizeLimit)
+func processZipPartToR2(src io.ReaderAt, size int64, client *s3.Client, bucket, prefix string, sizeLimit int64) (*uploadResult, error) {
+	entries, release, err := openArchive(src, size, sizeLimit)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	files, total, err := prepareEntries(entries, false, false, sizeLimit)
 	if err != nil {
 		return nil, err
 	}
-	return uploadFilesToR2(files, total, client, bucket, prefix, sizeLimit, false)
+	return uploadFilesToR2(files, total, client, bucket, prefix, false)
 }
 
 func hostedCacheControl(ext string) string {
@@ -338,7 +341,7 @@ func hostedContentType(ext string) string {
 // uploadFilesToR2 puts files to R2 with 25 workers. The FIRST error wins and stops the rest; it
 // used to sit in a 1-slot channel that the next worker's "already failed?" check drained, so a
 // failed file could end as a "successful" upload with files missing.
-func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucket, prefix string, sizeLimit int64, complete bool) (*uploadResult, error) {
+func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucket, prefix string, complete bool) (*uploadResult, error) {
 	result := &uploadResult{totalSize: total, fileCount: len(files)}
 	manifest := make([]hostedFile, 0, len(files))
 	var (
@@ -371,22 +374,17 @@ func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucke
 			}
 			ext := strings.ToLower(filepath.Ext(f.name))
 			cacheControl := hostedCacheControl(ext)
-			rc, err := f.entry.open()
+			staged, err := stageEntry(context.TODO(), f.entry)
 			if err != nil {
 				fail(explainUnpackErr(err, f.name, "archive"))
 				return
 			}
-			body, err := io.ReadAll(io.LimitReader(rc, sizeLimit))
-			rc.Close()
-			if err != nil {
-				fail(explainUnpackErr(err, f.name, "archive"))
-				return
-			}
+			defer staged.release()
 
 			_, err = client.PutObject(context.TODO(), &s3.PutObjectInput{
 				Bucket:       aws.String(bucket),
 				Key:          aws.String(prefix + f.name),
-				Body:         bytes.NewReader(body),
+				Body:         staged.body,
 				ContentType:  aws.String(hostedContentType(ext)),
 				CacheControl: aws.String(cacheControl),
 			})
@@ -394,10 +392,9 @@ func uploadFilesToR2(files []preparedFile, total int64, client *s3.Client, bucke
 				fail(fmt.Errorf("storage error while saving %s, please try again: %v", f.name, err))
 				return
 			}
-			sum := sha256.Sum256(body)
 			mu.Lock()
 			result.fileKeys = append(result.fileKeys, f.name)
-			manifest = append(manifest, hostedFile{Path: f.name, Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])})
+			manifest = append(manifest, hostedFile{Path: f.name, Size: staged.size, SHA256: staged.sha256})
 			mu.Unlock()
 		}(f)
 	}
@@ -517,6 +514,9 @@ func withSaveFlagURLs(urls []string) []string {
 	return out
 }
 
+// DefaultClient has no timeout: a hung Cloudflare call would park the goroutine forever.
+var cfAPIClient = &http.Client{Timeout: 15 * time.Second}
+
 func purgeCloudflareCache(urls []string) {
 	if len(urls) == 0 {
 		return
@@ -545,7 +545,7 @@ func purgeCloudflareCache(urls []string) {
 		req.Header.Set("Authorization", "Bearer "+apiToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := cfAPIClient.Do(req)
 		if err != nil {
 			continue
 		}
@@ -725,16 +725,14 @@ func serveFromR2(
 	extraInject ...[]byte,
 ) error {
 	filePath = filepath.ToSlash(filepath.Clean(filePath))
-	if strings.Contains(filePath, "..") || strings.HasPrefix(filePath, "/") {
+	if hasDotDotSegment(filePath) || strings.HasPrefix(filePath, "/") {
 		return e.JSON(http.StatusBadRequest, map[string]string{"error": "invalid path"})
 	}
 
 	cacheKey := hostingSlug + "/" + gameSlug
 	exists, version, cached := lookupCache.get(cacheKey)
 	if !cached {
-		owner, err := app.FindFirstRecordByFilter("users",
-			"hosting_slug = {:slug}",
-			dbx.Params{"slug": hostingSlug})
+		owner, err := userByHostingSlug(app, hostingSlug)
 		if err != nil || owner == nil {
 			lookupCache.set(cacheKey, false, 0)
 			return e.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
@@ -757,10 +755,19 @@ func serveFromR2(
 
 	r2Key := r2VersionPrefix(hostingSlug, gameSlug, version) + filePath
 
-	obj, err := s3Client.GetObject(context.TODO(), &s3.GetObjectInput{
+	obj, err := s3Client.GetObject(e.Request.Context(), &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(r2Key),
 	})
+	var noKey *s3types.NoSuchKey
+	if err != nil && !errors.As(err, &noKey) {
+		// Storage hiccup, not a missing file: a 404 here would be cached at the edge.
+		if e.Request.Context().Err() == nil {
+			fmt.Printf("[hosting] R2 error for %s: %v\n", r2Key, err)
+		}
+		e.Response.Header().Set("Cache-Control", "no-store")
+		return e.String(http.StatusBadGateway, "Storage is temporarily unavailable, please reload")
+	}
 	if err != nil {
 		fmt.Printf("[hosting] 404 ERROR - R2 file not found: %s\n", r2Key)
 		return e.String(http.StatusNotFound, "404 - File Not Found")
@@ -1077,9 +1084,7 @@ func handleLanding(
 	e *core.RequestEvent,
 	hostingSlug string,
 ) error {
-	owner, err := app.FindFirstRecordByFilter("users",
-		"hosting_slug = {:slug}",
-		dbx.Params{"slug": hostingSlug})
+	owner, err := userByHostingSlug(app, hostingSlug)
 	if err != nil || owner == nil {
 		e.Response.Header().Set("Content-Type", "text/html; charset=utf-8")
 		e.Response.WriteHeader(http.StatusNotFound)
@@ -1341,9 +1346,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			}
 
 			if path == "itsme" || path == "itsme/" || path == "reserved" || path == "reserved/" {
-				owner, err := app.FindFirstRecordByFilter("users",
-					"hosting_slug = {:slug}",
-					dbx.Params{"slug": sub})
+				owner, err := userByHostingSlug(app, sub)
 				if err == nil && owner != nil && owner.GetBool("is_reserved") {
 					return handleReservedLanding(e, sub)
 				}
@@ -1363,9 +1366,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			if cached {
 				isGame = exists
 			} else {
-				owner, err := app.FindFirstRecordByFilter("users",
-					"hosting_slug = {:slug}",
-					dbx.Params{"slug": sub})
+				owner, err := userByHostingSlug(app, sub)
 				if err == nil && owner != nil {
 					rec, _ := app.FindFirstRecordByFilter("hosted_games",
 						"owner = {:owner} && slug = {:slug} && status = 'active'",
@@ -1588,12 +1589,8 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 			}
 
-			zipData, err := io.ReadAll(io.LimitReader(file, userMaxZip+1))
-			if err != nil || int64(len(zipData)) > userMaxZip {
-				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "archive too large"})
-			}
 			prefix := r2VersionPrefix(hostingSlug, slug, 1)
-			result, err := processZipToR2(zipData, s3Client, bucket, prefix, userMaxZip)
+			result, err := processZipToR2(file, header.Size, s3Client, bucket, prefix, userMaxZip)
 			if err != nil {
 				cleanupR2(s3Client, bucket, prefix)
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1656,9 +1653,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user_slug"})
 			}
 
-			targetUser, err := app.FindFirstRecordByFilter("users",
-				"hosting_slug = {:slug}",
-				dbx.Params{"slug": userSlug})
+			targetUser, err := userByHostingSlug(app, userSlug)
 			if err != nil || targetUser == nil {
 				return e.JSON(http.StatusNotFound, map[string]string{
 					"error": fmt.Sprintf("user with hosting_slug '%s' not found", userSlug),
@@ -1708,11 +1703,6 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				})
 			}
 
-			zipData, err := io.ReadAll(io.LimitReader(file, maxZipSize+1))
-			if err != nil || int64(len(zipData)) > maxZipSize {
-				return e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "archive too large"})
-			}
-
 			newVersion := 1
 			oldVersion := 0
 			if dup != nil {
@@ -1724,7 +1714,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			}
 
 			prefix := r2VersionPrefix(hostingSlug, slug, newVersion)
-			result, err := processZipToR2(zipData, s3Client, bucket, prefix, maxZipSize)
+			result, err := processZipToR2(file, header.Size, s3Client, bucket, prefix, maxZipSize)
 			if err != nil {
 				cleanupR2(s3Client, bucket, prefix)
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1815,8 +1805,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			if !isValidSlug(userSlug) {
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user_slug"})
 			}
-			targetUser, err := app.FindFirstRecordByFilter("users",
-				"hosting_slug = {:slug}", dbx.Params{"slug": userSlug})
+			targetUser, err := userByHostingSlug(app, userSlug)
 			if err != nil || targetUser == nil {
 				return e.JSON(http.StatusNotFound, map[string]string{
 					"error": fmt.Sprintf("user with hosting_slug '%s' not found", userSlug),
@@ -1843,11 +1832,12 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 			}
 			// Body shared with the moderator reupload, see hosting_versions.go.
 			hostingSlug, _ := ensureHostingSlug(app, info.Auth)
-			zipData, err := hostingReadArchive(e, getUserMaxZipSize(info.Auth), info.Auth)
+			archive, err := hostingReadArchive(e, getUserMaxZipSize(info.Auth), info.Auth)
 			if err != nil {
 				return hostingFail(e, err)
 			}
-			res, err := hostingApplyNewVersion(app, s3Client, bucket, rec, info.Auth, hostingSlug, zipData,
+			defer archive.Close()
+			res, err := hostingApplyNewVersion(app, s3Client, bucket, rec, info.Auth, hostingSlug, archive,
 				e.Request.FormValue("title"), e.Request.FormValue("description"),
 				strings.TrimSpace(e.Request.FormValue("version_note")), true)
 			if err != nil {
@@ -2160,9 +2150,7 @@ func registerHostingRoutes(app *pocketbase.PocketBase) {
 				"username = {:username}",
 				dbx.Params{"username": username})
 			if err != nil || user == nil {
-				user, err = app.FindFirstRecordByFilter("users",
-					"hosting_slug = {:slug}",
-					dbx.Params{"slug": strings.ToLower(username)})
+				user, err = userByHostingSlug(app, strings.ToLower(username))
 			}
 			if err != nil || user == nil {
 				return e.JSON(http.StatusNotFound, map[string]string{"error": "user not found"})

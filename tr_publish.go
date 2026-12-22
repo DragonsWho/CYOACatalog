@@ -106,7 +106,7 @@ func trPublishDone(c trCtx, job *core.Record) error {
 	if hostingR2 == nil {
 		return errors.New("no R2")
 	}
-	owner, err := app.FindFirstRecordByFilter("users", "hosting_slug = {:s}", dbx.Params{"s": p.HostingSlug})
+	owner, err := userByHostingSlug(app, p.HostingSlug)
 	if err != nil {
 		return errors.New("no hosting owner " + p.HostingSlug)
 	}

@@ -399,7 +399,12 @@ func bumpStandings(app core.App, limit int) ([]bumpStanding, error) {
 	return out, nil
 }
 
-func bumpRecentWinners(app core.App, limit int) ([]bumpWinner, error) {
+// withHidden: moderators see every draw, visitors only games that are still in the catalog.
+func bumpRecentWinners(app core.App, limit int, withHidden bool) ([]bumpWinner, error) {
+	where := "WHERE g.id IS NOT NULL AND g.hidden = FALSE"
+	if withHidden {
+		where = ""
+	}
 	out := []bumpWinner{}
 	err := app.DB().
 		NewQuery(`
@@ -412,6 +417,7 @@ func bumpRecentWinners(app core.App, limit int) ([]bumpWinner, error) {
 			       d.total_tickets AS total_tickets
 			FROM {{` + bumpDrawsColl + `}} d
 			LEFT JOIN {{games}} g ON g.id = d.game
+			` + where + `
 			ORDER BY d.drawn_at DESC
 			LIMIT {:limit}
 		`).
@@ -535,7 +541,7 @@ func registerBumpRoulette(app *pocketbase.PocketBase) {
 			if err != nil {
 				return c.InternalServerError("Failed to load standings", err)
 			}
-			winners, err := bumpRecentWinners(app, bumpWinnersLimit)
+			winners, err := bumpRecentWinners(app, bumpWinnersLimit, false)
 			if err != nil {
 				return c.InternalServerError("Failed to load winners", err)
 			}
@@ -561,7 +567,7 @@ func registerBumpRoulette(app *pocketbase.PocketBase) {
 				return c.InternalServerError("Bump settings unavailable", err)
 			}
 			standings, _ := bumpStandings(app, bumpStandingsLimit)
-			winners, _ := bumpRecentWinners(app, bumpWinnersLimit)
+			winners, _ := bumpRecentWinners(app, bumpWinnersLimit, true)
 			pool, _ := app.CountRecords(bumpVotesColl)
 			var voters struct {
 				N int `db:"n"`

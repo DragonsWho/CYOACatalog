@@ -27,12 +27,10 @@ const ModRequestsPanel = lazy(() => import('./components/Moderation/ModRequestsP
 const SemanticSearchPage = lazy(() => import('./components/Search/SemanticSearchPage'));
 const PrivacyPolicy = lazy(() => import('./components/Header/Legal/PrivacyPolicy'));
 const TermsOfService = lazy(() => import('./components/Header/Legal/TermsOfService'));
-import Login from './components/Header/Login';
-import Recovery from './components/Header/Recovery';
-import EmailVerificationPrompt, {
-  EMAIL_VERIFICATION_PROMPT_QUERY,
-  EMAIL_VERIFICATION_PROMPT_VALUE,
-} from './components/Header/EmailVerificationPrompt';
+import { EMAIL_VERIFICATION_PROMPT_QUERY, EMAIL_VERIFICATION_PROMPT_VALUE } from './components/Header/verificationPrompt';
+const Login = lazy(() => import('./components/Header/Login'));
+const Recovery = lazy(() => import('./components/Header/Recovery'));
+const EmailVerificationPrompt = lazy(() => import('./components/Header/EmailVerificationPrompt'));
 const VerificationPage = lazy(() => import('./components/Header/Verification'));
 const ConnectEditor = lazy(() => import('./components/CreatorTools/ConnectEditor'));
 const PublishFromEditor = lazy(() => import('./components/CreatorTools/PublishFromEditor'));
@@ -125,6 +123,13 @@ const ModeratorRoute = ({ children, perm }: { children: JSX.Element; perm?: stri
     return <Navigate to="/" replace />;
   }
   return children;
+};
+
+// Dialog code loads on first open and stays mounted afterwards, so the close animation still plays.
+const LazyDialog = ({ open, children }: { open: boolean; children: JSX.Element }) => {
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  return open || used ? <Suspense fallback={null}>{children}</Suspense> : null;
 };
 
 const PrivateRoute = ({ children }: { children: JSX.Element }) => {
@@ -828,20 +833,26 @@ export default function App() {
         </Container>
         {!chatFullBleed && !agentFocus && <Footer />}
 
-        <EmailVerificationPrompt
-          open={verificationPromptOpen}
-          onClose={handleCloseVerificationPrompt}
-        />
-        <Login
-          open={loginOpen}
-          onClose={handleCloseLogin}
-          onLoginSuccess={handleCloseLogin}
-          forcedMode={forcedMode}
-        />
-        <Recovery
-          open={recoveryOpen}
-          onClose={handleCloseRecovery}
-        />
+        <LazyDialog open={verificationPromptOpen}>
+          <EmailVerificationPrompt
+            open={verificationPromptOpen}
+            onClose={handleCloseVerificationPrompt}
+          />
+        </LazyDialog>
+        <LazyDialog open={loginOpen}>
+          <Login
+            open={loginOpen}
+            onClose={handleCloseLogin}
+            onLoginSuccess={handleCloseLogin}
+            forcedMode={forcedMode}
+          />
+        </LazyDialog>
+        <LazyDialog open={recoveryOpen}>
+          <Recovery
+            open={recoveryOpen}
+            onClose={handleCloseRecovery}
+          />
+        </LazyDialog>
 
         <Dialog
           open={ageDialogOpen}

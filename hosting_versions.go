@@ -12,7 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -53,28 +53,30 @@ type versionResult struct {
 	Previous  int
 }
 
-// hostingReadArchive reads multipart `archive` with caps. quotaUser != nil → pre-check the daily
+// uploadedArchive stays in the multipart temp file (or its memory part): never read it whole.
+type uploadedArchive struct {
+	multipart.File
+	size int64
+}
+
+// hostingReadArchive opens multipart `archive` with caps. quotaUser != nil → pre-check the daily
 // quota on declared size before reading the body (exact check later on unpacked size).
-func hostingReadArchive(e *core.RequestEvent, maxZip int64, quotaUser *core.Record) ([]byte, error) {
+func hostingReadArchive(e *core.RequestEvent, maxZip int64, quotaUser *core.Record) (*uploadedArchive, error) {
 	file, header, err := e.Request.FormFile("archive")
 	if err != nil {
 		return nil, hostingErr(http.StatusBadRequest, "missing 'archive' file")
 	}
-	defer file.Close()
-
 	if header.Size > maxZip {
+		file.Close()
 		return nil, hostingErr(http.StatusRequestEntityTooLarge, "archive too large: max %d MB per upload", maxZip>>20)
 	}
 	if quotaUser != nil {
 		if err := checkDailyUploadLimit(quotaUser, header.Size); err != nil {
+			file.Close()
 			return nil, hostingErr(http.StatusTooManyRequests, "%s", err.Error())
 		}
 	}
-	zipData, err := io.ReadAll(io.LimitReader(file, maxZip+1))
-	if err != nil || int64(len(zipData)) > maxZip {
-		return nil, hostingErr(http.StatusRequestEntityTooLarge, "archive too large")
-	}
-	return zipData, nil
+	return &uploadedArchive{file, header.Size}, nil
 }
 
 func hostingVersionsMeta(rec *core.Record) []map[string]interface{} {
@@ -92,7 +94,7 @@ func hostingVersionsMeta(rec *core.Record) []map[string]interface{} {
 // daily usage), hostingSlug = owner's public prefix, quota = whether to check the daily limit.
 func hostingApplyNewVersion(
 	app *pocketbase.PocketBase, s3Client *s3.Client, bucket string,
-	rec, owner *core.Record, hostingSlug string, zipData []byte,
+	rec, owner *core.Record, hostingSlug string, archive *uploadedArchive,
 	title, description, versionNote string, quota bool,
 ) (*versionResult, error) {
 	lock := hostingWriteLock(rec.GetString("owner"))
@@ -119,7 +121,7 @@ func hostingApplyNewVersion(
 	newVersion := nextHostingVersion(rec)
 
 	newPrefix := r2VersionPrefix(hostingSlug, slug, newVersion)
-	result, err := processZipToR2(zipData, s3Client, bucket, newPrefix, maxZip)
+	result, err := processZipToR2(archive, archive.size, s3Client, bucket, newPrefix, maxZip)
 	if err != nil {
 		cleanupR2(s3Client, bucket, newPrefix)
 		return nil, hostingErr(http.StatusBadRequest, "%s", err.Error())
@@ -244,8 +246,7 @@ func resolveHostedGame(app *pocketbase.PocketBase, game *core.Record) (hosted, o
 			"card points to external hosting (%s) — mirror it to cyoa.cafe first", iframe)
 	}
 
-	if u, uerr := app.FindFirstRecordByFilter("users", "hosting_slug = {:s}",
-		dbx.Params{"s": linkSlug}); uerr == nil && u != nil {
+	if u, uerr := userByHostingSlug(app, linkSlug); uerr == nil && u != nil {
 		owner = u
 		if recs, rerr := app.FindRecordsByFilter("hosted_games", "owner = {:o} && slug = {:s}", "", 1, 0,
 			dbx.Params{"o": u.Id, "s": gameSlug}); rerr == nil && len(recs) > 0 {
@@ -350,13 +351,14 @@ func registerHostingModVersionRoutes(app *pocketbase.PocketBase, se *core.ServeE
 		if err != nil {
 			return hostingFail(e, err)
 		}
-		zipData, err := hostingReadArchive(e, getUserMaxZipSize(owner), nil)
+		archive, err := hostingReadArchive(e, getUserMaxZipSize(owner), nil)
 		if err != nil {
 			return hostingFail(e, err)
 		}
+		defer archive.Close()
 		note := strings.TrimSpace(e.Request.FormValue("version_note"))
 		res, err := hostingApplyNewVersion(app, s3Client, bucket, hosted, owner, hostingSlug,
-			zipData, "", "", note, false)
+			archive, "", "", note, false)
 		if err != nil {
 			return hostingFail(e, err)
 		}

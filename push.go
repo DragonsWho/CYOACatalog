@@ -139,6 +139,16 @@ func pushConversationURL(channel, message string) string {
 	return pushChatURL + "?" + q.Encode()
 }
 
+// The endpoint is client-supplied: public addresses only. Shared, so connections to the few push
+// services are reused; Apple's needs HTTP/2, which a custom dialer turns off by default.
+var pushHTTPClient = func() *http.Client {
+	c := publicHTTPClient(15 * time.Second)
+	t := c.Transport.(*http.Transport)
+	t.ForceAttemptHTTP2 = true
+	t.IdleConnTimeout = 90 * time.Second
+	return c
+}()
+
 func pushSendTo(sub *core.Record, body []byte, urgent bool) (dead bool, err error) {
 	pub, priv := pushKeys()
 	urgency := pushUrgencyBulk
@@ -157,7 +167,7 @@ func pushSendTo(sub *core.Record, body []byte, urgent bool) (dead bool, err erro
 		VAPIDPublicKey:  pub,
 		VAPIDPrivateKey: priv,
 		TTL:             pushTTL,
-		HTTPClient:      &http.Client{Timeout: 15 * time.Second},
+		HTTPClient:      pushHTTPClient,
 		Urgency:         urgency,
 	})
 	if err != nil {
@@ -484,6 +494,9 @@ func registerPushRoutes(app *pocketbase.PocketBase, se *core.ServeEvent) {
 		}
 		if len(in.Endpoint) > 512 {
 			return c.BadRequestError("Endpoint too long", nil)
+		}
+		if u, err := url.Parse(in.Endpoint); err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			return c.BadRequestError("Bad endpoint", nil)
 		}
 		mode := "mentions"
 		if in.Mode == "all" {

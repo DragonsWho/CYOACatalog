@@ -833,7 +833,7 @@ func verifyTurnstile(token string) (bool, error) {
 	data.Set("secret", secretKey)
 	data.Set("response", token)
 
-	resp, err := http.PostForm(
+	resp, err := cfAPIClient.PostForm(
 		"https://challenges.cloudflare.com/turnstile/v0/siteverify",
 		data,
 	)
@@ -857,6 +857,15 @@ func verifyTurnstile(token string) (bool, error) {
 
 // Non-word char required before "@" so email addresses don't trigger a mention.
 var mentionRE = regexp.MustCompile(`(^|[^\w@])@([a-zA-Z0-9._-]{2,30})`)
+
+// mentionCandidates: names to try for a matched @name. The match swallows sentence punctuation
+// ("thanks @bob.").
+func mentionCandidates(raw string) []string {
+	if n := strings.TrimRight(raw, ".-"); n != raw && n != "" {
+		return []string{raw, n}
+	}
+	return []string{raw}
+}
 
 // Best-effort (never affects the comment write). One notification per recipient (priority reply >
 // comment_on_game > mention); the actor never notifies themselves.
@@ -907,11 +916,11 @@ func createCommentNotifications(app core.App, comment *core.Record, actorID, gam
 	}
 
 	for _, m := range mentionRE.FindAllStringSubmatch(content, -1) {
-		user, uerr := app.FindFirstRecordByFilter("users", "username = {:u}", dbx.Params{"u": m[2]})
-		if uerr != nil {
-			continue
+		if users, uerr := usersByName(app, mentionCandidates(m[2])...); uerr == nil {
+			for _, u := range users {
+				add(u.Id, "mention")
+			}
 		}
-		add(user.Id, "mention")
 	}
 
 	for userID, ntype := range recipients {
@@ -1117,6 +1126,7 @@ func main() {
 
 		e.Router.BindFunc(func(c *core.RequestEvent) error {
 			if authLogger != nil && shouldLogAuthRequest(c.Request.URL.Path) {
+				started := time.Now()
 				logAuthRequestStart(authLogger, c)
 
 				recorder := &statusRecorder{
@@ -1129,7 +1139,7 @@ func main() {
 
 				err := c.Next()
 
-				logAuthRequestEnd(authLogger, c, recorder, time.Now())
+				logAuthRequestEnd(authLogger, c, recorder, started)
 
 				c.Response = originalResponse
 
@@ -1273,12 +1283,8 @@ func main() {
 					if !isReply {
 						gameRecord.Set("comments+", newComment.Id)
 					}
-					total, cerr := txApp.FindRecordsByFilter(
-						"comments", "game = {:game}", "", 0, 0,
-						dbx.Params{"game": payload.GameID},
-					)
-					if cerr == nil {
-						gameRecord.Set("comments_count", len(total))
+					if total, cerr := txApp.CountRecords("comments", dbx.HashExp{"game": payload.GameID}); cerr == nil {
+						gameRecord.Set("comments_count", total)
 					}
 					if err := txApp.Save(gameRecord); err != nil {
 						return fmt.Errorf("failed to update game record: %w", err)
@@ -1353,12 +1359,8 @@ func main() {
 				}
 				if gameID != "" {
 					if game, gerr := app.FindRecordById("games", gameID); gerr == nil {
-						remaining, cerr := app.FindRecordsByFilter(
-							"comments", "game = {:game}", "", 0, 0,
-							dbx.Params{"game": gameID},
-						)
-						if cerr == nil {
-							game.Set("comments_count", len(remaining))
+						if remaining, cerr := app.CountRecords("comments", dbx.HashExp{"game": gameID}); cerr == nil {
+							game.Set("comments_count", remaining)
 							if err := app.Save(game); err != nil {
 								return c.InternalServerError("Failed to update game record", err)
 							}

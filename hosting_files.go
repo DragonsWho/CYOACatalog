@@ -51,7 +51,7 @@ type hostedFile struct {
 }
 
 func validHostedFilePath(p string) bool {
-	if p == "" || len(p) > 900 || strings.Contains(p, "..") || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00\r\n") || path.Clean(p) != p {
+	if p == "" || len(p) > 900 || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00\r\n") || path.Clean(p) != p {
 		return false
 	}
 	for _, part := range strings.Split(p, "/") {

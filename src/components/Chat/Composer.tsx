@@ -47,7 +47,7 @@ const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 // server.
 const IMAGE_MIME = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
-const MENTION_TAIL = /@([A-Za-z0-9_]{1,30})$/;
+const MENTION_TAIL = /@([A-Za-z0-9_-]{1,30})$/;
 
 // The anonymous mask survives reload: turned on once means "about me", not one message. Per
 // browser, not account — syncing across devices would unmask where not asked.

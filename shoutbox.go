@@ -614,14 +614,11 @@ func shoutboxNotify(app core.App, actorID, text, replyToID, messageID, channelID
 		}
 		// All @names in ONE query (used to be one query per mention inside the send handler).
 		if names := shoutMentionNames(text); len(names) > 0 {
-			parts := make([]string, 0, len(names))
-			params := dbx.Params{}
-			for i, n := range names {
-				key := "u" + strconv.Itoa(i)
-				parts = append(parts, "username = {:"+key+"}")
-				params[key] = n
+			var tries []string
+			for _, n := range names {
+				tries = append(tries, mentionCandidates(n)...)
 			}
-			us, e := app.FindRecordsByFilter("users", strings.Join(parts, " || "), "", len(names), 0, params)
+			us, e := usersByName(app, tries...)
 			if e == nil {
 				for _, u := range us {
 					add(u.Id, "shout_mention")

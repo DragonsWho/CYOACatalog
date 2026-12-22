@@ -20,10 +20,11 @@ func prepareFixture(t *testing.T, name string, strip, requireIndex bool) ([]prep
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := openArchive(data, 50<<20)
+	entries, release, err := openArchive(bytes.NewReader(data), int64(len(data)), 50<<20)
 	if err != nil {
 		return nil, err
 	}
+	t.Cleanup(release)
 	files, _, err := prepareEntries(entries, strip, requireIndex, 50<<20)
 	if err != nil {
 		return nil, err
@@ -117,7 +118,7 @@ func TestArchiveFriendlyErrors(t *testing.T) {
 
 func TestArchiveDictCap(t *testing.T) {
 	// p[0]=40 declares a ~3 GB LZMA2 dictionary.
-	_, err := sevenZipLZMA2([]byte{40}, 0, []io.ReadCloser{io.NopCloser(bytes.NewReader(nil))})
+	_, err := sevenZipLZMA2([]byte{40}, 1<<40, []io.ReadCloser{io.NopCloser(bytes.NewReader(nil))})
 	if _, ok := err.(*archiveDictError); !ok {
 		t.Fatalf("want archiveDictError, got %v", err)
 	}
@@ -125,7 +126,7 @@ func TestArchiveDictCap(t *testing.T) {
 		t.Fatalf("unfriendly: %s", msg)
 	}
 	// 7-Zip "Ultra" default (64 MB) must pass.
-	if _, err := sevenZipLZMA2([]byte{30}, 0, []io.ReadCloser{io.NopCloser(bytes.NewReader(nil))}); err != nil {
+	if _, err := sevenZipLZMA2([]byte{30}, 1<<40, []io.ReadCloser{io.NopCloser(bytes.NewReader(nil))}); err != nil {
 		t.Fatalf("64 MB dictionary rejected: %v", err)
 	}
 }

@@ -252,16 +252,12 @@ func registerStaticBundles(app *pocketbase.PocketBase) {
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": "bad key"})
 			}
 			e.Request.Body = http.MaxBytesReader(e.Response, e.Request.Body, maxStaticPartBytes+(1<<20))
-			f, _, err := e.Request.FormFile("file")
+			f, fh, err := e.Request.FormFile("file")
 			if err != nil {
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": "file required"})
 			}
 			defer f.Close()
-			zipData, err := io.ReadAll(f)
-			if err != nil {
-				return e.JSON(http.StatusBadRequest, map[string]string{"error": "read failed"})
-			}
-			n, err := staticUnzip(store, key, zipData)
+			n, err := staticUnzip(store, key, f, fh.Size)
 			if err != nil {
 				return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			}
@@ -393,8 +389,8 @@ func staticLock(key string) *sync.Mutex {
 	return mu.(*sync.Mutex)
 }
 
-func staticUnzip(store staticStore, key string, zipData []byte) (int, error) {
-	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+func staticUnzip(store staticStore, key string, src io.ReaderAt, size int64) (int, error) {
+	zr, err := zip.NewReader(src, size)
 	if err != nil {
 		return 0, errors.New("invalid zip")
 	}

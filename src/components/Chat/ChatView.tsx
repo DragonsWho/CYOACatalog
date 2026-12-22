@@ -62,6 +62,7 @@ import {
   blockUser, fetchBlocks, unblockUser, readMarks, saveChatPins, isCommunityChannel,
 } from '../Shoutbox/shoutboxApi';
 import { useChatNotes } from '../Shoutbox/chatNotes';
+import { MENTION_NAME } from '../Shoutbox/mention';
 import { emojiVersion, useEmojiPack } from '../Emoji/registry';
 import MessageRow from './MessageRow';
 import PinnedBar from './PinnedBar';
@@ -729,7 +730,7 @@ export default function ChatView({
     // Same nick pattern as mention highlighting (richText.tsx): ring exactly on what the user sees
     // highlighted.
     if (uname) {
-      const re = /@([A-Za-z0-9_]{2,30})/g;
+      const re = new RegExp(`@(${MENTION_NAME})`, 'g');
       for (let hit = re.exec(m.text); hit; hit = re.exec(m.text)) {
         if (hit[1].toLowerCase() === uname.toLowerCase()) return true;
       }

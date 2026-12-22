@@ -26,7 +26,7 @@ import { LinkifiedText } from '../../utils/pbErrors';
 import { AuthContext, pb } from '../../pocketbase/pocketbase';
 import { ForcedAuthMode } from './Header';
 import { SocialButton, getSocialProviderConfig } from './social/SocialButton';
-import { EMAIL_VERIFICATION_PROMPT_QUERY, EMAIL_VERIFICATION_PROMPT_VALUE } from './EmailVerificationPrompt';
+import { EMAIL_VERIFICATION_PROMPT_QUERY, EMAIL_VERIFICATION_PROMPT_VALUE } from './verificationPrompt';
 
 const HOME_URL = 'https://cyoa.cafe/';
 const EMAIL_VERIFICATION_PROMPT_URL = `${HOME_URL}?${EMAIL_VERIFICATION_PROMPT_QUERY}=${EMAIL_VERIFICATION_PROMPT_VALUE}`;

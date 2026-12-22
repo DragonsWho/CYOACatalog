@@ -12,7 +12,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -133,11 +132,7 @@ func uploadPartForUser(app core.App, e *core.RequestEvent, s3Client *s3.Client, 
 			"error": fmt.Sprintf("part too large, max %d MB", maxZipSize>>20),
 		})
 	}
-	zipData, err := io.ReadAll(io.LimitReader(file, maxZipSize+1))
-	if err != nil || int64(len(zipData)) > maxZipSize {
-		return nil, e.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "part too large"})
-	}
-	if _, err := processZipPartToR2(zipData, s3Client, bucket, prefix, maxChunkedGameSize); err != nil {
+	if _, err := processZipPartToR2(file, header.Size, s3Client, bucket, prefix, maxChunkedGameSize); err != nil {
 		// Do NOT clear the prefix: the client may resend this part (idempotent).
 		return nil, e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}

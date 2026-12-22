@@ -949,7 +949,7 @@ func registerModkit(app *pocketbase.PocketBase) {
 			}
 			in := recordJSONMap(job, "input")
 			userSlug, slug, title := strField(in, "user_slug"), strField(in, "slug"), strField(in, "title")
-			target, err := app.FindFirstRecordByFilter("users", "hosting_slug = {:s}", dbx.Params{"s": userSlug})
+			target, err := userByHostingSlug(app, userSlug)
 			if err != nil || target == nil || !target.GetBool("is_reserved") {
 				return jsonErr(c, http.StatusConflict, "the author account is gone or no longer reserved")
 			}
@@ -1063,7 +1063,7 @@ func validateJobInput(app core.App, kind string, in map[string]any) (map[string]
 		if !isValidSlug(slug) || slug == "_home" {
 			return nil, errors.New("game address: 3-60 chars, a-z 0-9 hyphens")
 		}
-		target, err := app.FindFirstRecordByFilter("users", "hosting_slug = {:s}", dbx.Params{"s": userSlug})
+		target, err := userByHostingSlug(app, userSlug)
 		if err != nil || target == nil {
 			return nil, errors.New("pick or create the author's hosting account first")
 		}

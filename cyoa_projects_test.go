@@ -226,7 +226,7 @@ func TestCyoaProjectsRoundTrip(t *testing.T) {
 	}
 
 	code, out := b.do("GET", "", key, "", nil)
-	if code != 200 || !strings.Contains(string(out), `"name":"My game"`) || !strings.Contains(string(out), `"cards":5`) || strings.Contains(string(out), h1) {
+	if code != 200 || !strings.Contains(string(out), `"name":"My game"`) || !strings.Contains(string(out), `"history":true`) || !strings.Contains(string(out), `"cards":5`) || strings.Contains(string(out), h1) {
 		t.Fatalf("list: %d %s", code, out)
 	}
 	code, out = b.do("GET", "/game/"+cpGame+"?rev=1", key, "", nil)
@@ -295,20 +295,14 @@ func TestCyoaProjectsTwoDevicesAndVersions(t *testing.T) {
 	step(1, []string{h2}, time.Minute, 200)
 	step(1, []string{h2}, time.Minute, 409) // the other device has not seen revision 2
 	step(0, []string{h2}, time.Minute, 409)
-	if got := fmt.Sprint(revs()); got != "[1 2]" {
+	step(2, []string{h2}, time.Second*10, 200)
+	for base := 3; base < 40; base++ {
+		step(base, []string{h2}, 25*time.Hour, 200)
+	}
+	if got := len(revs()); got < 4 || got > cpMost {
 		t.Fatal(got)
 	}
-	step(2, []string{h2}, time.Minute, 200) // minutes apart: takes the place of 2
-	if got := fmt.Sprint(revs()); got != "[1 3]" {
-		t.Fatal(got)
-	}
-	for base := 3; base < 12; base++ {
-		step(base, []string{h2}, 2*time.Hour, 200)
-	}
-	if got := fmt.Sprint(revs()); got != "[7 8 9 10 11 12]" {
-		t.Fatal(got)
-	}
-	if n := len(cpFind(b.app, ann.Id, cpGame).GetStringSlice("files")); n != cpVersions {
+	if n := len(cpFind(b.app, ann.Id, cpGame).GetStringSlice("files")); n != len(revs()) {
 		t.Fatalf("files kept: %d", n)
 	}
 	// h1 belongs to no kept version any more; a fresh one is spared, it may be on its way into a save.
@@ -322,6 +316,97 @@ func TestCyoaProjectsTwoDevicesAndVersions(t *testing.T) {
 	}
 	if code, _ := b.do("DELETE", "/game/"+cpGame, key, "", nil); code != 200 || cpFind(b.app, ann.Id, cpGame) != nil {
 		t.Fatal("not deleted")
+	}
+}
+
+// Half a year of a save every three minutes, four hours a day, and a month without any.
+func TestCyoaProjectsThin(t *testing.T) {
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	var versions []cpVersion
+	rev := 0
+	for day := range 180 {
+		if day >= 100 && day < 130 {
+			continue
+		}
+		for minute := 0; minute < 240; minute += 3 {
+			rev++
+			at := start.AddDate(0, 0, day).Add(time.Duration(minute) * time.Minute)
+			versions = cpThin(versions, cpVersion{Rev: rev, Time: at.UnixMilli()})
+			if len(versions) > cpMost {
+				t.Fatalf("%d versions", len(versions))
+			}
+		}
+	}
+	now := versions[len(versions)-1].Time
+	var ages []string
+	for _, v := range versions[:len(versions)-1] {
+		ages = append(ages, (time.Duration(now-v.Time) * time.Millisecond).Round(time.Hour).String())
+	}
+	if len(ages) < 7 || versions[len(versions)-1].Rev != rev {
+		t.Fatal(ages)
+	}
+	if oldest := time.Duration(now-versions[0].Time) * time.Millisecond; oldest < 14*24*time.Hour {
+		t.Fatalf("the oldest is %s old: %v", oldest, ages)
+	}
+}
+
+// Saves by hand have places of their own: the clock does not push them out, nor does pressing Ctrl+S all the time.
+func TestCyoaProjectsMine(t *testing.T) {
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	var versions []cpVersion
+	rev := 0
+	save := func(at time.Time, mine bool) int {
+		rev++
+		versions = cpThin(versions, cpVersion{Rev: rev, Time: at.UnixMilli(), Mine: mine})
+		if len(versions) > cpMost {
+			t.Fatalf("%d versions", len(versions))
+		}
+		return rev
+	}
+	mine := func() (out []int) {
+		for _, v := range versions {
+			if v.Mine {
+				out = append(out, v.Rev)
+			}
+		}
+		return out
+	}
+	first, second := save(start, true), save(start.Add(time.Hour+time.Minute), true)
+	for minute := range 20 * 24 * 20 { // twenty days, every three minutes
+		save(start.Add(2*time.Hour+time.Duration(3*minute)*time.Minute), false)
+	}
+	if got := fmt.Sprint(mine()); got != fmt.Sprint([]int{first, second}) {
+		t.Fatal(got)
+	}
+	if len(versions) != cpMost {
+		t.Fatalf("%d versions, there is room for %d", len(versions), cpMost)
+	}
+	later := start.AddDate(0, 1, 0)
+	for minute := range 10 { // a habit: ten saves within ten minutes are one
+		rev = save(later.Add(time.Duration(minute)*time.Minute), true)
+	}
+	if got := fmt.Sprint(mine()); got != fmt.Sprint([]int{first, second, rev}) {
+		t.Fatal(got)
+	}
+	save(later.Add(time.Hour), false)
+	if got := fmt.Sprint(mine()); got != fmt.Sprint([]int{first, second, rev - 1}) {
+		t.Fatal(got)
+	}
+	sizes := map[string]int64{"a": 30 << 20}
+	heavy := []cpVersion{{Rev: 1, Pics: []string{"a"}, Mine: true}, {Rev: 2, Bytes: 20 << 20}, {Rev: 3, Bytes: 1}, {Rev: 4}}
+	if got := cpLighten(heavy, sizes); len(got) != 3 || got[0].Rev != 1 || got[1].Rev != 3 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCyoaProjectsOldWeight(t *testing.T) {
+	sizes := map[string]int64{"now": 90 << 20, "a": 15 << 20, "b": 30 << 20}
+	versions := []cpVersion{{Rev: 1, Bytes: 1, Pics: []string{"b"}}, {Rev: 2, Bytes: 1, Pics: []string{"a", "now"}}, {Rev: 3, Bytes: 1, Pics: []string{"a"}}, {Rev: 4, Bytes: 20 << 20, Pics: []string{"now"}}}
+	if got := cpLighten(versions, sizes); len(got) != 3 || got[0].Rev != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if got := cpLighten(versions[3:], sizes); len(got) != 1 {
+		t.Fatal("the current one went")
 	}
 }
 

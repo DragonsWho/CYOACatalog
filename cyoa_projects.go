@@ -48,9 +48,11 @@ const (
 	cpMaxPics  = 4000
 	cpMaxBatch = 16 << 20 // one request with pictures, either way
 
-	cpVersions = 6               // the current one included
-	cpSpacing  = time.Hour       // versions kept beside the current one are at least this far apart
-	cpMinGap   = 5 * time.Second // between two saves of one project
+	cpMost     = 10               // versions, the current one included: what the field `files` takes
+	cpKeep     = 3                // of them the author's own saves, and of hours, days and weeks each, as far as there is room
+	cpMineStep = 10 * time.Minute // saves by hand closer than this count as one: Ctrl+S is a habit
+	cpOldMax   = 40 << 20         // all earlier versions of a project, with the pictures only they have
+	cpMinGap   = 5 * time.Second  // between two saves of one project
 	cpPicGrace = 24 * time.Hour
 )
 
@@ -69,6 +71,8 @@ type cpVersion struct {
 	Time  int64    `json:"time"` // ms
 	Bytes int64    `json:"bytes"`
 	Pics  []string `json:"pics"`
+	What  string   `json:"what,omitempty"` // what changed in its hour, in the words of the editor
+	Mine  bool     `json:"mine,omitempty"` // saved by the author's hand, not by the clock
 }
 
 type cpMeta struct {
@@ -78,6 +82,8 @@ type cpMeta struct {
 	Cards  int      `json:"cards"`
 	Colors []string `json:"colors"`
 	Pics   []string `json:"pics"`
+	What   string   `json:"what"`
+	Mine   bool     `json:"mine"`
 }
 
 // Where the editor may live: CYOA Brew, a reserved subdomain served outside this site.
@@ -209,7 +215,7 @@ func cpList(app core.App, e *core.RequestEvent, user *core.Record) error {
 		}
 		older := make([]map[string]any, 0, len(versions))
 		for _, v := range versions[:len(versions)-1] {
-			older = append(older, map[string]any{"rev": v.Rev, "time": v.Time})
+			older = append(older, map[string]any{"rev": v.Rev, "time": v.Time, "what": v.What, "mine": v.Mine})
 		}
 		slices.Reverse(older)
 		out = append(out, map[string]any{
@@ -220,6 +226,7 @@ func cpList(app core.App, e *core.RequestEvent, user *core.Record) error {
 	}
 	return e.JSON(http.StatusOK, map[string]any{
 		"projects": out, "name": cpUserName(user), "max_games": getUserGameLimit(user), "max_bytes": getUserMaxZipSize(user),
+		"history": true, // the editor sends `what` and spares the server its minute-by-minute saves
 	})
 }
 
@@ -256,16 +263,74 @@ func cpReadFile(app core.App, rec *core.Record, name string, limit int64) ([]byt
 	return io.ReadAll(io.LimitReader(r, limit))
 }
 
-// Autosave comes every minute, so "the last six" would be six minutes. The newest one is replaced unless
-// it is far enough from the one before it: what stays is the current state and a few earlier hours.
+// Autosave comes every few minutes, so "the last ten" would be half an hour. What stays: the current version, the
+// author's last saves by hand, and the last ones of the last hours, days and weeks that have any, the nearest of each
+// first, until all places are taken. Counted by what is there and not by age, so a project left alone for a year keeps
+// its history. Oldest first, in and out.
 func cpThin(versions []cpVersion, next cpVersion) []cpVersion {
-	n := len(versions)
-	if n >= 2 && versions[n-1].Time-versions[n-2].Time < cpSpacing.Milliseconds() {
-		versions = versions[:n-1]
+	last := func(size time.Duration, from int64, mine bool) []int {
+		var revs []int
+		for i := len(versions) - 1; i >= 0 && len(revs) < cpKeep; i-- {
+			if at := versions[i].Time / size.Milliseconds(); at != from && (versions[i].Mine || !mine) {
+				revs = append(revs, versions[i].Rev)
+				from = at
+			}
+		}
+		return revs
 	}
-	versions = append(slices.Clone(versions), next)
-	if len(versions) > cpVersions {
-		versions = versions[len(versions)-cpVersions:]
+	keep := map[int]bool{next.Rev: true}
+	add := func(revs []int, n int) {
+		if n < len(revs) && len(keep) < cpMost {
+			keep[revs[n]] = true
+		}
+	}
+	from := int64(-1)
+	if next.Mine {
+		from = next.Time / cpMineStep.Milliseconds()
+	}
+	mine := last(cpMineStep, from, true)
+	for n := range mine {
+		add(mine, n)
+	}
+	var clock [][]int
+	for _, size := range []time.Duration{time.Hour, 24 * time.Hour, 7 * 24 * time.Hour} {
+		clock = append(clock, last(size, next.Time/size.Milliseconds(), false))
+	}
+	for n := range cpKeep {
+		for _, revs := range clock {
+			add(revs, n)
+		}
+	}
+	return slices.DeleteFunc(append(slices.Clone(versions), next), func(v cpVersion) bool { return !keep[v.Rev] })
+}
+
+// Earlier versions go until the rest, with the pictures the current one does not have, is light enough: the oldest
+// first, those saved by hand last.
+func cpLighten(versions []cpVersion, sizes map[string]int64) []cpVersion {
+	now := versions[len(versions)-1]
+	seen, keep := map[string]bool{}, map[int]bool{now.Rev: true}
+	for _, h := range now.Pics {
+		seen[h] = true
+	}
+	var total int64
+	for _, mine := range []bool{true, false} {
+		for i := len(versions) - 2; i >= 0; i-- {
+			v := versions[i]
+			if v.Mine != mine {
+				continue
+			}
+			total += v.Bytes
+			for _, h := range v.Pics {
+				if !seen[h] {
+					seen[h] = true
+					total += sizes[h]
+				}
+			}
+			if total > cpOldMax {
+				return slices.DeleteFunc(slices.Clone(versions), func(v cpVersion) bool { return !keep[v.Rev] })
+			}
+			keep[v.Rev] = true
+		}
 	}
 	return versions
 }
@@ -337,7 +402,12 @@ func cpSave(app core.App, e *core.RequestEvent, user *core.Record) error {
 		}
 	}
 
-	stored, err := cpSizes(app, user.Id, meta.Pics)
+	hashes := slices.Clone(meta.Pics)
+	for _, v := range versions {
+		hashes = append(hashes, v.Pics...)
+	}
+	slices.Sort(hashes)
+	stored, err := cpSizes(app, user.Id, slices.Compact(hashes))
 	if err != nil {
 		return cpFail(e, http.StatusInternalServerError, "failed", nil)
 	}
@@ -362,7 +432,8 @@ func cpSave(app core.App, e *core.RequestEvent, user *core.Record) error {
 	if err != nil {
 		return cpFail(e, http.StatusInternalServerError, "failed", nil)
 	}
-	versions = cpThin(versions, cpVersion{Rev: rev, File: file.Name, Time: now.UnixMilli(), Bytes: int64(len(doc)), Pics: meta.Pics})
+	versions = cpLighten(cpThin(versions, cpVersion{Rev: rev, File: file.Name, Time: now.UnixMilli(), Bytes: int64(len(doc)), Pics: meta.Pics,
+		What: cutRunes(strings.TrimSpace(meta.What), 120), Mine: meta.Mine}), stored)
 	files := make([]any, 0, len(versions))
 	for _, v := range versions[:len(versions)-1] {
 		files = append(files, v.File)

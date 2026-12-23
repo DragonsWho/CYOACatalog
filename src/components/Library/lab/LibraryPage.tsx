@@ -330,7 +330,9 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
   const gridRef = useRef<HTMLDivElement | null>(null);
   const view = (S.st.view === 'small' && on('cardSize')) || (S.st.view === 'tiers' && tiersOn) ? S.st.view : 'grid';
   const size = prefs.sizes?.tiers ?? 1;
-  const width = view === 'small' ? on('compactTitles') && narrow ? 132 : 168 : 300;
+  // Foldables: 300px leaves one huge column between `fold` and ~664px; 240 fits two, like the catalog.
+  const foldTwo = useMediaQuery('(min-width: 540px) and (max-width: 663.95px)');
+  const width = view === 'small' ? on('compactTitles') && narrow ? 132 : 168 : foldTwo ? 240 : 300;
   const phoneSearch = on('phoneSearch') && narrow;
   const [showFilters, setShowFilters] = useState(false);
   const phone = useMediaQuery('(max-width: 599.95px)');
@@ -1038,7 +1040,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
           ) : (
             <Grid2 container spacing={{ xs: 1, sm: 2 }} justifyContent="center" sx={{ mt: 1 }}>
               {gr.rows.map((r) => (
-                <Grid2 key={r.id} size={{ xs: 12, sm: 6, md: 3, lg: 3 }}>
+                <Grid2 key={r.id} size={{ xs: 12, fold: 6, md: 3, lg: 3 }}>
                   <CardItem r={r} rank={ranked ? rankOf.get(r.id) : undefined} sort={sort} updates={updates} ordered={ordered} small scale={scale} showNotes={prefs.showNotes} onMove={move} html5={html5} />
                 </Grid2>
               ))}

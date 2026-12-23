@@ -85,7 +85,7 @@ export function CatalogCards({ filter }: { filter?: (games: Game[]) => Game[] })
     <Grid2 container spacing={{ xs: 1, sm: 2 }} justifyContent="center">
       {list.length === 0 && <Typography sx={{ color: 'text.secondary', py: 4 }}>Nothing matches these conditions – drop one of the filters.</Typography>}
       {list.map((g) => (
-        <Grid2 key={g.id} size={{ xs: 12, sm: 6, md: 4, lg: 2.4 }}>
+        <Grid2 key={g.id} size={{ xs: 12, fold: 6, md: 4, lg: 2.4 }}>
           <Box sx={{ position: 'relative', '& .lib-quick': { opacity: { xs: 1, md: 0 }, transition: 'opacity .15s' }, '&:hover .lib-quick': { opacity: 1 } }}>
             <GameCard game={g} variant="standard" bylineExtra={marks && bottom ? <Overlay g={g} inline /> : undefined} />
             {marks && !bottom && <Overlay g={g} />}

@@ -198,7 +198,7 @@ const SemanticSearchPage: React.FC = () => {
           >
             {games.map((game) => (
               <Grid2
-                size={{ xs: 12, sm: 6, md: 4, lg: 2.4 }}
+                size={{ xs: 12, fold: 6, md: 4, lg: 2.4 }}
                 key={game.id}
               >
                 <GameCard 

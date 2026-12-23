@@ -25,15 +25,15 @@ const GameGrid: React.FC<GameGridProps> = ({ games, scores, lastElementRef, rele
     return localizedGames.filter((g) => !seen.has(g.id) && seen.add(g.id));
   }, [localizedGames]);
 
-  // Cards per row at the current breakpoint (size={{ xs:12, sm:6, md:4, lg:2.4 }}). noSsr:
+  // Cards per row at the current breakpoint (size={{ xs:12, fold:6, md:4, lg:2.4 }}). noSsr:
   // matchMedia computed immediately on mount, no extra render with the default.
   const theme = useTheme();
   const isLg = useMediaQuery(theme.breakpoints.up('lg'), { noSsr: true });
   const isMd = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
-  const isSm = useMediaQuery(theme.breakpoints.up('sm'), { noSsr: true });
-  const columns = isLg ? 5 : isMd ? 3 : isSm ? 2 : 1;
+  const isFold = useMediaQuery(theme.breakpoints.up('fold'), { noSsr: true });
+  const columns = isLg ? 5 : isMd ? 3 : isFold ? 2 : 1;
   // A phone card is nearly a screen tall. GameCard observes the rest 200px ahead.
-  const eagerCount = isSm ? columns * 3 : 1;
+  const eagerCount = isFold ? columns * 3 : 1;
   const highCount = columns;
 
   return (
@@ -49,7 +49,7 @@ const GameGrid: React.FC<GameGridProps> = ({ games, scores, lastElementRef, rele
         return (
           <Grid2
             // Shared sizing for all modes; lg={2.4} = 5 per row (12 / 2.4).
-            size={{ xs: 12, sm: 6, md: 4, lg: 2.4 }}
+            size={{ xs: 12, fold: 6, md: 4, lg: 2.4 }}
             key={game.id}
             ref={isLast && lastElementRef ? lastElementRef : null}
           >

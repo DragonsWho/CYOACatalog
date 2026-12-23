@@ -16,7 +16,7 @@ import {
   CARD_ASPECT_RATIO, CARD_PAD, CARD_TITLE_FONT, CARD_TEXT_FONT, CARD_META_FONT, CARD_META_ICON,
   CARD_CHIP_FONT, CARD_CHIP_HEIGHT, TAG_SECTION_HEIGHT, TITLE_MARGIN_BOTTOM, DESC_BOX_TOP,
   DESC_BOX_BOTTOM, TAG_BOX_BOTTOM, META_BOX_BOTTOM, OVERLAY_OPACITY, sortCardTags, isFreshOriginal,
-  isFreshBump, isFreshUpdate,
+  isFreshBump, isFreshUpdate, BP_FOLD, BADGE_BOX_BOTTOM,
 } from '../components/cardGeometry';
 import { getTagColor, GOLD_ACCENT } from '../utils/tagColors';
 import { pickFeedSeed, type FeedMode, type SeedGame } from './feedSeed';
@@ -26,7 +26,7 @@ import { ICONS } from './icons';
 import { TRANSLATE_VIEWBOX, TRANSLATE_TEXT_PATH, TRANSLATE_ARROW_PATH } from '../components/Header/translateIconPaths';
 import { webpAspect } from '../utils/webpSize';
 
-type Responsive = { xs: string; sm?: string; md?: string };
+type Responsive = { xs: string; fold?: string; md?: string };
 
 const SM = 600;
 const MD = 900;
@@ -34,15 +34,15 @@ const LG = 1200;
 
 // "prop: value" per MUI breakpoint → base rule + min-width overrides.
 function rcss(sel: string, props: Record<string, Responsive | string>): string {
-  const at: Record<'xs' | 'sm' | 'md', string[]> = { xs: [], sm: [], md: [] };
+  const at: Record<'xs' | 'fold' | 'md', string[]> = { xs: [], fold: [], md: [] };
   for (const [prop, v] of Object.entries(props)) {
     const val: Responsive = typeof v === 'string' ? { xs: v } : v;
     at.xs.push(`${prop}:${val.xs}`);
-    if (val.sm) at.sm.push(`${prop}:${val.sm}`);
+    if (val.fold) at.fold.push(`${prop}:${val.fold}`);
     if (val.md) at.md.push(`${prop}:${val.md}`);
   }
   let out = `${sel}{${at.xs.join(';')}}`;
-  if (at.sm.length) out += `@media(min-width:${SM}px){${sel}{${at.sm.join(';')}}}`;
+  if (at.fold.length) out += `@media(min-width:${BP_FOLD}px){${sel}{${at.fold.join(';')}}}`;
   if (at.md.length) out += `@media(min-width:${MD}px){${sel}{${at.md.join(';')}}}`;
   return out;
 }
@@ -110,7 +110,7 @@ const CSS = [
   `@media(min-width:${MD}px){.pp-mc{gap:8px}.pp-b{padding:4px 12px}.pp-dv{display:block}}`,
   // Grid (GameGrid: Grid2 spacing xs 1 / sm 2; 1/2/3/5 columns).
   `.pp-grid{display:grid;grid-template-columns:1fr;gap:8px}`,
-  `@media(min-width:${SM}px){.pp-grid{grid-template-columns:repeat(2,1fr);gap:16px}}`,
+  `@media(min-width:${BP_FOLD}px){.pp-grid{grid-template-columns:repeat(2,1fr)}}@media(min-width:${SM}px){.pp-grid{gap:16px}}`,
   `@media(min-width:${MD}px){.pp-grid{grid-template-columns:repeat(3,1fr)}}`,
   `@media(min-width:${LG}px){.pp-grid{grid-template-columns:repeat(5,1fr)}}`,
   // Card (GameCard.tsx).
@@ -139,7 +139,8 @@ const CSS = [
   rcss('.pp-cn svg', { color: PINK, 'margin-right': '4px', width: CARD_META_ICON, height: CARD_META_ICON }),
   rcss('.pp-cn b', { color: '#fff', 'text-shadow': '1px 1px 2px #030303', 'line-height': '1.43', 'font-size': CARD_META_FONT }),
   `.pp-cn b:first-of-type{margin-right:8px}`,
-  `.pp-bd{top:10px;right:10px;z-index:20;height:24px;padding:0 8px;border-radius:4px;display:flex;align-items:center;font-size:.8125rem;font-weight:700}`,
+  rcss('.pp-bd', { bottom: BADGE_BOX_BOTTOM, right: CARD_PAD }),
+  `.pp-bd{z-index:20;height:24px;box-sizing:border-box;padding:0 8px;border-radius:4px;display:flex;align-items:center;font-size:.8125rem;font-weight:700}`,
   `.pp-fresh{background:rgba(113,206,109,.95);color:#0b3d12;box-shadow:0 2px 4px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.25)}`,
   `.pp-bump.updated{background:rgba(25,103,178,.9)}`,
   `.pp-bump{background:rgba(0,0,0,.4);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8)}`,

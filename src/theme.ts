@@ -1,7 +1,13 @@
 import { createTheme, ThemeOptions } from '@mui/material/styles';
 import { CSSProperties } from 'react';
+import { BP_FOLD } from './components/cardGeometry';
 
 declare module '@mui/material/styles' {
+  // Unfolded foldables (Z Fold inner screen = 589px): catalog cards go two-up here, the rest of the
+  // UI stays on the phone layout until `sm`.
+  interface BreakpointOverrides {
+    fold: true;
+  }
   interface Theme {
     discord: {
       main: string;
@@ -103,6 +109,7 @@ const generateCardNoiseBackground = () => {
 };
 
 const themeOptions: ThemeOptions = {
+  breakpoints: { values: { xs: 0, fold: BP_FOLD, sm: 600, md: 900, lg: 1200, xl: 1536 } },
   palette: {
     mode: 'dark',
     primary: {

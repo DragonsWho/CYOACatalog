@@ -14,7 +14,7 @@ import {
   CARD_ASPECT_RATIO, CARD_IMG_WIDTHS, CARD_IMG_QUALITY, CARD_IMG_WIDTH, CARD_IMG_SIZES, OVERLAY_OPACITY,
   CARD_PAD, CARD_TITLE_FONT, CARD_TEXT_FONT, CARD_META_FONT, CARD_META_ICON, CARD_CHIP_FONT,
   CARD_CHIP_HEIGHT, TAG_SECTION_HEIGHT, TITLE_MARGIN_BOTTOM, DESC_BOX_TOP, DESC_BOX_BOTTOM,
-  TAG_BOX_BOTTOM, META_BOX_BOTTOM, sortCardTags,
+  TAG_BOX_BOTTOM, META_BOX_BOTTOM, BADGE_BOX_BOTTOM, sortCardTags,
 } from './cardGeometry';
 
 
@@ -149,7 +149,7 @@ function GameCard({ game, variant = 'standard', compactTitle, compactByline, hid
   const gameCommentCount = game.comments_count ?? 0;
   const metaFont = compactByline ? '0.75rem' : CARD_META_FONT;
   const metaIcon = compactByline ? 13 : CARD_META_ICON;
-  const badgePosition = compactTitle ? { bottom: 38, right: 8 } : { top: 10, right: 10 };
+  const badgePosition = compactTitle ? { bottom: 38, right: 8 } : { bottom: BADGE_BOX_BOTTOM, right: CARD_PAD, display: 'flex' };
   const sanitizedDescription = useMemo(
     () => (variant === 'standard' ? cardDescriptionHtml(game.description ?? '') : ''),
     [game.description, variant],
@@ -280,8 +280,7 @@ function GameCard({ game, variant = 'standard', compactTitle, compactByline, hid
              <Box
                sx={{
                  position: 'absolute',
-                 top: 10,
-                 right: 10,
+                 ...badgePosition,
                  zIndex: 20,
                }}
              >
@@ -301,7 +300,7 @@ function GameCard({ game, variant = 'standard', compactTitle, compactByline, hid
           )}
 
           {/*
-            "Original release" badge shares the top-right slot with the relevance chip; relevance
+            "Original release" badge shares the slot with the relevance chip; relevance
             wins on search pages.
           */}
           {releaseLabel && relevanceScore === undefined && (
@@ -343,7 +342,7 @@ function GameCard({ game, variant = 'standard', compactTitle, compactByline, hid
           )}
 
           {/*
-            "Bump!" shares the top-right slot; Fresh takes priority (a game can't be both:
+            "Bump!" shares the same slot; Fresh takes priority (a game can't be both:
             isFreshBump requires bumped_at past created).
           */}
           {isBumped && !isOriginal && relevanceScore === undefined && !releaseLabel && (

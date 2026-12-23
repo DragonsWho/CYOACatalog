@@ -54,7 +54,7 @@ function CatalogPreview({ it, cover }: { it: ReviewItem; cover: string | null })
     expand: { tags: it.tags, authors: it.authors },
   } as unknown as Game;
   return (
-    <Box sx={{ width: { xs: '100%', sm: 300 }, flexShrink: 0 }}>
+    <Box sx={{ width: { xs: '100%', fold: 300 }, flexShrink: 0 }}>
       <GameCard game={game} imageSrc={cover || undefined} eager preview />
       {cover && (
         <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>

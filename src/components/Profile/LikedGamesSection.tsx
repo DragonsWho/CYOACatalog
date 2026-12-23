@@ -109,7 +109,7 @@ export default function LikedGamesSection() {
           <>
             <Grid2 container spacing={2} justifyContent="center" sx={{ mt: 1 }}>
               {likedGames.map((game) => (
-                <Grid2 size={{ xs: 12, sm: 6, md: 3, lg: 3 }} key={game.id}>
+                <Grid2 size={{ xs: 12, fold: 6, md: 3, lg: 3 }} key={game.id}>
                   <GameCard game={game} variant="simplified" />
                 </Grid2>
               ))}

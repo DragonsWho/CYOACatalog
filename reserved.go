@@ -48,6 +48,7 @@ var reservedSubdomains = map[string]bool{
 	"forum":       true,
 	"forums":      true,
 	"brew":        true,
+	"brew-static": true,
 	"chat":        true,
 	"studio":      true,
 	"create":      true,

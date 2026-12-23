@@ -64,8 +64,8 @@ const darkInputSx = {
 // /hosting renders without the prop.
 const HostedFiles = lazy(() => import('./HostedFiles'))
 
-export default function Hosting({ embedded = false, gamesOnly, onHost, onCreateCard, onOptimize, onEditor }: {
-  embedded?: boolean; gamesOnly?: boolean; onHost?: () => void; onCreateCard?: (game: HostedGame) => void; onOptimize?: () => void; onEditor?: () => void;
+export default function Hosting({ embedded = false, gamesOnly, onHost, onCreateCard, onOptimize }: {
+  embedded?: boolean; gamesOnly?: boolean; onHost?: () => void; onCreateCard?: (game: HostedGame) => void; onOptimize?: () => void;
 }) {
   const [actions, setActions] = useState<{anchor:HTMLElement;game:HostedGame} | null>(null)
   const [dragging,setDragging] = useState(false)
@@ -848,7 +848,6 @@ export default function Hosting({ embedded = false, gamesOnly, onHost, onCreateC
               Take a screenshot
             </MenuItem>
           )}
-          {onEditor && <MenuItem onClick={onEditor}>Open in ICC2+</MenuItem>}
           <Divider />
           <MenuItem
             onClick={() =>

@@ -2,14 +2,9 @@
 import { lazy, Suspense, useContext, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Alert,
   Box,
   Button,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Link,
   Paper,
   Stack,
@@ -72,7 +67,6 @@ function CreatorHome() {
   const tool = params.get('tool') || '';
   const view = Object.hasOwnProperty.call(TITLES, tool) ? tool : '';
   const [visited, setVisited] = useState<Set<string>>(() => new Set(view ? [view] : []));
-  const [editor, setEditor] = useState(false);
   const [seed, setSeed] = useState<HostedGame | undefined>();
   // /create?tool=card&hosted=<id>: a card for a game that has just been published (PublishFromEditor).
   const hosted = params.get('hosted');
@@ -222,10 +216,10 @@ function CreatorHome() {
                 action: () => open('images'),
               },
               {
-                title: 'Open in ICC2+',
-                text: 'Edit and save on cyoa.cafe. Coming soon.',
+                title: 'CYOA Brew',
+                text: 'Make an interactive CYOA in the browser and publish it here.',
                 icon: <CodeIcon />,
-                action: () => setEditor(true),
+                action: () => window.open('https://brew.cyoa.cafe/', '_blank', 'noopener'),
               },
             ].map((t) => (
               <Paper
@@ -280,11 +274,11 @@ function CreatorHome() {
               },
             }}
           >
-            <Link href="https://brew.cyoa.cafe/" target="_blank" rel="noopener noreferrer">
-              Brew converter ↗
+            <Link href="https://brew-static.cyoa.cafe/" target="_blank" rel="noopener noreferrer">
+              Brew Static, the old converter ↗
             </Link>
             <Link href="https://youtu.be/HKLyF1No9E0" target="_blank" rel="noopener noreferrer">
-              Brew walkthrough ↗
+              Brew Static walkthrough ↗
             </Link>
             <Link href="https://imgchest.com/p/ej7mkx9qydl" target="_blank" rel="noopener noreferrer">
               Beginner’s guide ↗
@@ -306,7 +300,6 @@ function CreatorHome() {
               onHost={() => open('host')}
               onCreateCard={createCard}
               onOptimize={() => open('images')}
-              onEditor={() => setEditor(true)}
             />
           </Box>
         )}
@@ -319,24 +312,6 @@ function CreatorHome() {
         {view === 'screenshots' && <ScreenshotStudio embedded />}
         {view === 'images' && <ImageOptimizer />}
       </Suspense>
-      <Dialog open={editor} onClose={() => setEditor(false)} fullWidth maxWidth="sm">
-        <DialogTitle>ICC2+ for cyoa.cafe</DialogTitle>
-        <DialogContent>
-          <Alert severity="info" sx={{ mb: 2 }}>
-            The integrated editor is not available yet.
-          </Alert>
-          <Typography>
-            You’ll be able to open a saved project, edit it and save it straight to cyoa.cafe. For now, use the
-            current ICC+2 editor and upload the exported game here.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setEditor(false)}>Close</Button>
-          <Button href="https://hikawasisters.neocities.org/ICCPlus2/" target="_blank" rel="noopener noreferrer">
-            Open current ICC+2 ↗
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 }

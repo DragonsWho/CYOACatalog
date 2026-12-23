@@ -80,12 +80,12 @@ type cpMeta struct {
 	Pics   []string `json:"pics"`
 }
 
-// Where the editor may live. The subdomains belong to accounts of the maintainer.
+// Where the editor may live: CYOA Brew, a reserved subdomain served outside this site.
 func cpOrigins() []string {
 	if v := os.Getenv("CYOA_EDITOR_ORIGINS"); v != "" {
 		return strings.Split(v, ",")
 	}
-	return []string{"https://cafeinn.cyoa.cafe", "https://cafeicc.cyoa.cafe", "https://caffeine.cyoa.cafe"}
+	return []string{"https://brew.cyoa.cafe"}
 }
 
 // Tied to the user's tokenKey: changing the password revokes it like any other session.

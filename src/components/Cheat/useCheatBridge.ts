@@ -6,10 +6,10 @@
 // postMessage, origin-locked to the iframe's origin. Protocol:
 // shim → parent: {source:'cyoacafe-cheat', kind:'ready'} | 'fullscreen' (iOS fallback only) |
 // 'expand' (immersive toggle) | 'barTakeover' {active} | 'postBuild' {build:{code,summary},
-// isPublic? (default true), newBuild?}
+// isPublic? (default true), newBuild?} | 'listBuilds' (sent by the builds window of CYOA Brew games)
 // parent → shim: {source:'cyoacafe-cheat-host', kind:'hello'} (immediate) | 'gate' {gameId,
 // unlocked} | 'mode' {mode:'save'|'cheat'} | 'viewState' {immersive, fullscreen} | 'buildResult'
-// {ok, isPublic, error?, note?}
+// {ok, isPublic, error?, note?} | 'builds' {builds:[{code,count,points,time,isPublic}]}, the player's own for this game
 // The shim starts in the mode its inject flag implies (?__save=1 → saver, ?__cheat=1 → cheat); the
 // parent switches live via 'mode' (Cheats toggle upgrades the saver sheet without reloading;
 // selections survive).
@@ -19,7 +19,7 @@
 import { useEffect, useRef, RefObject } from 'react';
 import { pb, gamesCollectionPublic } from '../../pocketbase/pocketbase';
 import { type CheatBuild } from '../CyoaPage/Comments/buildComment';
-import { hasAnyBuild, saveBuild } from '../CyoaPage/Comments/buildsApi';
+import { fetchMyBuilds, hasAnyBuild, saveBuild } from '../CyoaPage/Comments/buildsApi';
 import { resolveBuildImages } from '../CyoaPage/Comments/buildImagesApi';
 import { announceBuildPosted } from '../../utils/cheat';
 import { analytics } from '../../utils/analytics';
@@ -223,6 +223,23 @@ export function useCheatBridge(
         sendMode();
         sendViewState();
         trySendLoad();  // flush a build queued before the shim came up
+        return;
+      }
+
+      if (d.kind === 'listBuilds') {
+        await waitResolved();
+        const gid = gameIdRef.current;
+        if (!gid || !pb.authStore.isValid) return;
+        try {
+          const mine = await fetchMyBuilds(gid);
+          send({
+            kind: 'builds',
+            builds: mine.map((b) => ({
+              code: b.code, count: b.summary?.count ?? 0, points: b.summary?.points ?? [],
+              time: Date.parse(b.updated.replace(' ', 'T')), isPublic: b.public,
+            })),
+          });
+        } catch { /* the game shows its local builds only */ }
         return;
       }
 

@@ -1375,13 +1375,20 @@
   function postBuild(forceNew, isPublic) {
     var b = dwMode ? dwSerializeBuild() : serializeBuild();
     if (!b.count) { toast('Select at least one card first.'); return; }
-    var msg = { kind: 'postBuild', build: { code: b.code, summary: b.summary }, newBuild: !!forceNew };
-    if (isPublic !== undefined) msg.isPublic = !!isPublic;
-    if (!sendToHost(msg)) {
-      toast('Open this game through cyoa.cafe to save a build.');
-      return;
+    function send(code) {
+      var msg = { kind: 'postBuild', build: { code: code || b.code, summary: b.summary }, newBuild: !!forceNew };
+      if (isPublic !== undefined) msg.isPublic = !!isPublic;
+      if (!sendToHost(msg)) {
+        toast('Open this game through cyoa.cafe to save a build.');
+        return;
+      }
+      toast('Saving your build…');
     }
-    toast('Saving your build…');
+    // CYOA Brew adds the exact state of play to the code (an id list has no order of clicks). Room: a public
+    // build is also a comment (MAX_BUILD_COMMENT_LEN), a private one only builds.code.
+    if (dwMode || typeof window.brewBuildCode !== 'function') { send(); return; }
+    var room = isPublic === false ? 95000 : 28000 - JSON.stringify(b.summary).length;
+    Promise.resolve(window.brewBuildCode(room)).then(send, function () { send(); });
   }
 
   // Loading drives ICC's own Build Form import (stock feature, not gated). Native

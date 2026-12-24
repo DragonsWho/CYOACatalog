@@ -1435,7 +1435,8 @@
           opened = true;
         }
       } else {
-        var ta = findFieldByLabel('Area To Import');
+        // ICC Plus 2.11.4 and CYOA Brew renamed the field.
+        var ta = findFieldByLabel('Area To Import') || findFieldByLabel('Paste Choice IDs');
         var btn = findButtonByText('Import Choices');
         if (ta && btn) {
           clearInterval(iv);

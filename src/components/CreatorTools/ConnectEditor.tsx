@@ -1,7 +1,8 @@
 // Opened in a popup by the CYOA editor, which lives on its own subdomain: gives it a key that opens the
-// author's editor drafts and nothing else (server: cyoa_projects.go). Never by itself, only after a click:
-// any page can open this popup. The key goes to the origin the server approved, nowhere else.
-import { useContext, useState } from 'react';
+// author's editor drafts and nothing else (server: cyoa_projects.go). Whoever is signed in is connected at
+// once: any page can open this popup, but the key goes to the origin the server approved, nowhere else.
+// Needed only by those who are not signed in yet; the others are connected without it (cpSilentKey).
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, Container, Paper, Stack, Typography } from '@mui/material';
 import { AuthContext, authedFetch, pb } from '../../pocketbase/pocketbase';
@@ -22,14 +23,21 @@ export default function ConnectEditor({ onLogin }: { onLogin: () => void }) {
         setState(res.status === 403 ? 'refused' : 'failed');
         return;
       }
-      const { key, name, origin: to } = (await res.json()) as { key: string; name: string; origin: string };
-      editor?.postMessage({ type: 'cyoa-projects-key', key, name, state: params.get('state') }, to);
+      const { key, name, user: id, origin: to } = (await res.json()) as { key: string; name: string; user: string; origin: string };
+      editor?.postMessage({ type: 'cyoa-projects-key', key, name, user: id, state: params.get('state') }, to);
       setState('done');
       window.close();
     } catch {
       setState('failed');
     }
   };
+
+  const isAsked = useRef(false);
+  useEffect(() => {
+    if (!signedIn || !editor || !origin || isAsked.current) return;
+    isAsked.current = true;
+    void allow();
+  });
 
   return (
     <Container maxWidth="sm" sx={{ py: { xs: 4, md: 8 } }}>
@@ -54,12 +62,9 @@ export default function ConnectEditor({ onLogin }: { onLogin: () => void }) {
               </Typography>
               {state === 'failed' && <Alert severity="error">That did not work. Please try again.</Alert>}
               {signedIn ? (
-                <Stack direction="row" spacing={1.5} alignItems="center">
-                  <Button variant="contained" disabled={state === 'busy'} onClick={() => void allow()}>
-                    Connect as {String(user?.name || user?.username || 'me')}
-                  </Button>
-                  <Button color="inherit" onClick={() => window.close()}>Cancel</Button>
-                </Stack>
+                <Button variant="contained" disabled={state !== 'failed'} onClick={() => void allow()} sx={{ alignSelf: 'flex-start' }}>
+                  {state === 'failed' ? 'Try again' : `Connecting ${String(user?.name || user?.username || '')}…`}
+                </Button>
               ) : (
                 <Button variant="contained" onClick={onLogin} sx={{ alignSelf: 'flex-start' }}>Log in first</Button>
               )}

@@ -153,6 +153,56 @@ func cpKeyFor(t *testing.T, u *core.Record) string {
 	return key
 }
 
+// The editor is connected by the cookie of the forum sign-in, and only the editor is.
+func TestCyoaProjectsSilentKey(t *testing.T) {
+	b, ann, _ := cpTestApp(t)
+	site, _ := ann.NewAuthToken()
+	ask := func(origin string, cookies ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/oauth2/editor-key", nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		for _, c := range cookies {
+			req.Header.Add("Cookie", c)
+		}
+		rec := httptest.NewRecorder()
+		b.mux.ServeHTTP(rec, req)
+		return rec
+	}
+	brew := cpOrigins()[0]
+	for _, from := range []string{"", "https://evil.cyoa.cafe", "https://cyoa.cafe.evil.com", "null"} {
+		if rec := ask(from, "pb_auth="+site); rec.Code != 403 || strings.Contains(rec.Body.String(), "key") || rec.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Fatalf("%q: %d %s %v", from, rec.Code, rec.Body, rec.Header())
+		}
+	}
+	rec := ask(brew, "pb_auth="+site)
+	var got struct{ Key, Name, User string }
+	if json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != 200 || got.Name != "ann" || got.User != ann.Id {
+		t.Fatalf("signed in: %d %s", rec.Code, rec.Body)
+	}
+	if o := rec.Header().Values("Access-Control-Allow-Origin"); len(o) != 1 || o[0] != brew || rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("the browser would not show the answer: %v", rec.Header())
+	}
+	if c := rec.Header().Get("Set-Cookie"); !strings.HasPrefix(c, "pb_auth=") || !strings.Contains(c, "Path=/oauth2;") || !strings.Contains(c, "Secure") {
+		t.Fatalf("cookie: %q", c)
+	}
+	if code, _ := b.do("GET", "", got.Key, "", nil); code != 200 {
+		t.Fatalf("list with the key: %d", code)
+	}
+	for want, cookies := range map[string][]string{"sign_in": {"pb_auth=" + got.Key}, "signed_out": {"pb_out=1"}} {
+		if rec := ask(brew, cookies...); rec.Code != 401 || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s: %d %s", want, rec.Code, rec.Body)
+		}
+	}
+	ann.RefreshTokenKey()
+	if err := b.app.Save(ann); err != nil {
+		t.Fatal(err)
+	}
+	if rec := ask(brew, "pb_auth="+site); rec.Code != 401 {
+		t.Fatalf("after a password change: %d", rec.Code)
+	}
+}
+
 func TestCyoaProjectsKey(t *testing.T) {
 	b, ann, _ := cpTestApp(t)
 	site, _ := ann.NewAuthToken()

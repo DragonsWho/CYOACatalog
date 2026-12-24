@@ -132,8 +132,11 @@ function syncSsoCookie(): void {
     // Max-Age matches the 30d prod token duration; the server re-validates the token every time
     // anyway.
     document.cookie = `pb_auth=${pb.authStore.token}; Path=/oauth2; Max-Age=2592000; Secure; SameSite=Lax`;
+    document.cookie = 'pb_out=; Path=/oauth2/editor-key; Max-Age=0; Secure; SameSite=Lax';
   } else {
     document.cookie = `${base}; Max-Age=0`;
+    // Tells CYOA Brew to let go of the account too (cyoa_projects.go, cpSilentKey).
+    document.cookie = 'pb_out=1; Path=/oauth2/editor-key; Max-Age=2592000; Secure; SameSite=Lax';
   }
 }
 pb.authStore.onChange(syncSsoCookie);

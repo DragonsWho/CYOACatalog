@@ -144,8 +144,10 @@ func registerCyoaProjects(app core.App) {
 			if err != nil {
 				return cpFail(e, http.StatusInternalServerError, "failed", nil)
 			}
-			return e.JSON(http.StatusOK, map[string]any{"key": key, "origin": body.Origin, "name": cpUserName(e.Auth)})
+			return e.JSON(http.StatusOK, map[string]any{"key": key, "origin": body.Origin, "name": cpUserName(e.Auth), "user": e.Auth.Id})
 		}).Bind(apis.RequireAuth("users"))
+
+		se.Router.POST("/oauth2/editor-key", func(e *core.RequestEvent) error { return cpSilentKey(app, e) })
 
 		// Before a page of the site takes anything from the window that opened it (/publish-from-editor).
 		g.GET("/editor", func(e *core.RequestEvent) error {
@@ -179,6 +181,49 @@ func registerCyoaProjects(app core.App) {
 		g.POST("/pics/get", with(func(e *core.RequestEvent, user *core.Record) error { return cpGetPics(app, e, user) }))
 		return se.Next()
 	})
+}
+
+// Connects the editor without a window or a question, the way the forum signs in: by the pb_auth cookie of
+// /oauth2 (pocketbase.ts, syncSsoCookie). A browser sends that cookie from every subdomain, games of authors
+// included, so the Origin decides who gets an answer.
+func cpSilentKey(app core.App, e *core.RequestEvent) error {
+	origin := e.Request.Header.Get("Origin")
+	if !slices.Contains(cpOrigins(), origin) {
+		return cpFail(e, http.StatusForbidden, "unknown_editor", nil)
+	}
+	h := e.Response.Header()
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Set("Access-Control-Allow-Credentials", "true")
+	h.Add("Vary", "Origin")
+	h.Set("Cache-Control", "no-store")
+	var user *core.Record
+	if ck, err := e.Request.Cookie("pb_auth"); err == nil && ck.Value != "" {
+		if rec, err := app.FindAuthRecordByToken(ck.Value, core.TokenTypeAuth); err == nil && rec.Collection().Name == "users" {
+			user = rec
+		}
+	}
+	if user == nil {
+		// Signed out on the site is not the same as a cookie the browser has dropped by itself.
+		if _, err := e.Request.Cookie("pb_out"); err == nil {
+			return cpFail(e, http.StatusUnauthorized, "signed_out", nil)
+		}
+		return cpFail(e, http.StatusUnauthorized, "sign_in", nil)
+	}
+	key, err := cpNewKey(user)
+	if err != nil {
+		return cpFail(e, http.StatusInternalServerError, "failed", nil)
+	}
+	setSsoCookie(e, user)
+	return e.JSON(http.StatusOK, map[string]any{"key": key, "name": cpUserName(user), "user": user.Id})
+}
+
+// Reissues the 30-day cookie, with the attributes pocketbase.ts gives it, so that it is overwritten in place.
+func setSsoCookie(e *core.RequestEvent, user *core.Record) {
+	if fresh, err := user.NewAuthToken(); err == nil {
+		http.SetCookie(e.Response, &http.Cookie{
+			Name: "pb_auth", Value: fresh, Path: "/oauth2", MaxAge: 2592000, Secure: true, SameSite: http.SameSiteLaxMode,
+		})
+	}
 }
 
 func cpUserName(user *core.Record) string {

@@ -1158,16 +1158,7 @@ func main() {
 			if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/oauth2/auth" {
 				if ck, cerr := c.Request.Cookie("pb_auth"); cerr == nil && ck.Value != "" {
 					if rec, rerr := app.FindAuthRecordByToken(ck.Value, core.TokenTypeAuth); rerr == nil && rec != nil {
-						if fresh, terr := rec.NewAuthToken(); terr == nil {
-							http.SetCookie(c.Response, &http.Cookie{
-								Name:     "pb_auth",
-								Value:    fresh,
-								Path:     "/oauth2",
-								MaxAge:   2592000,
-								Secure:   true,
-								SameSite: http.SameSiteLaxMode,
-							})
-						}
+						setSsoCookie(c, rec)
 					}
 				}
 			}

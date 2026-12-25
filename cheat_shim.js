@@ -36,6 +36,7 @@
   // → unlock locally.
   var gateUnlocked = null;
   var hostOrigin = null;
+  var hostFullBuilds = false; // the host shortens the code for a comment by itself
   var hostPresent = false;
   var currentGameId = null;
   var standaloneTimer = null;
@@ -1384,10 +1385,10 @@
       }
       toast('Saving your build…');
     }
-    // CYOA Brew adds the exact state of play to the code (an id list has no order of clicks). Room: a public
-    // build is also a comment (MAX_BUILD_COMMENT_LEN), a private one only builds.code.
+    // CYOA Brew adds the exact state of play to the code (an id list has no order of clicks). Room: builds.code;
+    // a host without fullBuilds puts the same code into the comment of a public build (MAX_BUILD_COMMENT_LEN).
     if (dwMode || typeof window.brewBuildCode !== 'function') { send(); return; }
-    var room = isPublic === false ? 95000 : 28000 - JSON.stringify(b.summary).length;
+    var room = isPublic === false || hostFullBuilds ? 95000 : 28000 - JSON.stringify(b.summary).length;
     Promise.resolve(window.brewBuildCode(room)).then(send, function () { send(); });
   }
 
@@ -1602,6 +1603,7 @@
     // (including "no"), else the page keeps its buttons over ours or hides them wrongly.
     if (firstContact) sendToHost({ kind: 'barTakeover', active: barActive() });
     if (d.kind === 'hello') {
+      hostFullBuilds = !!d.fullBuilds;
       if (d.gameId) currentGameId = d.gameId;
     } else if (d.kind === 'gate') {
       if (d.gameId) currentGameId = d.gameId;

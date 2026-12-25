@@ -7,7 +7,8 @@
 // shim → parent: {source:'cyoacafe-cheat', kind:'ready'} | 'fullscreen' (iOS fallback only) |
 // 'expand' (immersive toggle) | 'barTakeover' {active} | 'postBuild' {build:{code,summary},
 // isPublic? (default true), newBuild?} | 'listBuilds' (sent by the builds window of CYOA Brew games)
-// parent → shim: {source:'cyoacafe-cheat-host', kind:'hello'} (immediate) | 'gate' {gameId,
+// parent → shim: {source:'cyoacafe-cheat-host', kind:'hello',
+// fullBuilds: saveBuild shortens the code for the comment itself} (immediate) | 'gate' {gameId,
 // unlocked} | 'mode' {mode:'save'|'cheat'} | 'viewState' {immersive, fullscreen} | 'buildResult'
 // {ok, isPublic, error?, note?} | 'builds' {builds:[{code,count,points,time,isPublic}]}, the player's own for this game
 // The shim starts in the mode its inject flag implies (?__save=1 → saver, ?__cheat=1 → cheat); the
@@ -212,7 +213,7 @@ export function useCheatBridge(
       }
 
       if (d.kind === 'ready') {
-        send({ kind: 'hello' });  // immediate: stops the shim's standalone-unlock timer
+        send({ kind: 'hello', fullBuilds: true });  // immediate: stops the shim's standalone-unlock timer
         onReadyRef.current?.();  // the shim only announces on a supported engine
         await waitResolved();
         const gid = gameIdRef.current;

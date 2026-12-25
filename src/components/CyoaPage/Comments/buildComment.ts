@@ -71,6 +71,12 @@ export function groupBuildChoices(summary: BuildSummary): BuildGroup[] {
   return groups;
 }
 
+// CYOA Brew adds the exact state of play to a code as one more entry; without it the engine takes the
+// cards anew, which can come out differently (rolls, prices that depend on the order of clicks).
+export function withoutExactState(code: string): string {
+  return code.split(',').filter((entry) => !entry.startsWith('BREW-STATE/')).join(',');
+}
+
 const FENCE_RE = /```cyoa-build\s*\n([\s\S]*?)\n```/;
 
 export function encodeBuildComment(build: CheatBuild): string {

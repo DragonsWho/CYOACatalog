@@ -7,13 +7,17 @@
 
 import { Build, buildsCollection, pb } from '../../../pocketbase/pocketbase';
 import { deleteComment, editComment, postComment } from './commentsApi';
-import { BUILD_MARKER, MAX_BUILD_COMMENT_LEN, encodeBuildComment, type CheatBuild } from './buildComment';
+import { BUILD_MARKER, MAX_BUILD_COMMENT_LEN, encodeBuildComment, withoutExactState, type CheatBuild } from './buildComment';
 
 // Fail early with a readable message if the body exceeds the server content limit; otherwise
 // `comments.content` maxLength trips and returns an opaque 500. Thrown here, the message reaches
 // the shim's error toast (useCheatBridge postBuild).
 function encodeBuildCommentChecked(build: CheatBuild): string {
-  const body = encodeBuildComment(build);
+  let body = encodeBuildComment(build);
+  // The registry record keeps the exact state; the comment goes without it where it has no room.
+  if (body.length > MAX_BUILD_COMMENT_LEN) {
+    body = encodeBuildComment({ ...build, code: withoutExactState(build.code) });
+  }
   if (body.length > MAX_BUILD_COMMENT_LEN) {
     throw new Error(
       'This build is too large to post publicly (too many cards or very long '

@@ -19,7 +19,8 @@ export interface Entry {
   wait?: number;      // waitFolder: waiting for an update since (ms) – the bell
 }
 export interface Folder { id: string; name: string; color: string }
-export interface Prefs { sizes?: { tiers?: number }; moveOnBuild: boolean; showNotes: boolean; catalogMarks: boolean; folderLetters?: boolean }
+// homeNotes false: no Folders & notes over the catalog on the home page (set in the profile).
+export interface Prefs { homeNotes?: boolean; sizes?: { tiers?: number }; moveOnBuild: boolean; showNotes: boolean; catalogMarks: boolean; folderLetters?: boolean }
 export interface LibState {
   v: 1;
   entries: Record<string, Entry>;

@@ -17,6 +17,8 @@ import AccountSettings from './AccountSettings';
 import AvatarSettings from './AvatarSettings';
 import ChatSettings from './ChatSettings';
 import NotificationSettings from './NotificationSettings';
+import NotebookSettings from './NotebookSettings';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone';
 
 const StyledAccordion = styled(Accordion)(({ theme }) => ({
@@ -129,6 +131,16 @@ export default function Profile({
           )}
         </AccordionDetails>
       </StyledAccordion>
+
+      {user && (
+        <StyledPaper elevation={3}>
+          <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <HomeOutlinedIcon /> Home Page
+          </Typography>
+          <Divider sx={{ my: 2, borderColor: 'rgba(224, 224, 224, 0.2)' }} />
+          <NotebookSettings />
+        </StyledPaper>
+      )}
 
       {/*
         Chat visibility is not under "Account Management" (locked behind a confirmation phrase):

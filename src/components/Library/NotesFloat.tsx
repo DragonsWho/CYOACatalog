@@ -1,5 +1,5 @@
 // Lazy: Folders & notes over the plain catalog (heart off) – the floating window on a PC, a bottom sheet on a phone, and a
-// round button to bring it back. A folder picked here opens Favorites with that folder.
+// round button to bring it back (its zIndex stays below the quick chat, 1199: over it the button covered Send). A folder picked here opens Favorites with that folder.
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { IconButton, Tooltip, useMediaQuery } from '@mui/material';
@@ -28,6 +28,7 @@ function Float({ pool }: { pool: Game[] }) {
     A.setShelf(s);
     setSp((prev) => { const n = new URLSearchParams(prev); n.set('library', '1'); return n; }, { replace: !!window.history.state?.favSheet });  // the phone sheet's own entry
   };
+  if (S.st.prefs.homeNotes === false) return null;  // switched off in the profile (Profile/NotebookSettings)
   const props = { folders: true, desk: true, pool, shelf: 'all', counts, onShelf };
   return (
     <>
@@ -36,7 +37,7 @@ function Float({ pool }: { pool: Game[] }) {
       {(narrow ? !drawer : !open) && (
         <Tooltip title="Folders & notes" placement="left">
           <IconButton aria-label="Folders & notes" onClick={() => (narrow ? setDrawer('desk') : setOpen(true))}
-            sx={{ position: 'fixed', right: 20, bottom: 'max(20px, env(safe-area-inset-bottom))', zIndex: 1250, width: 48, height: 48,
+            sx={{ position: 'fixed', right: 20, bottom: 'max(20px, env(safe-area-inset-bottom))', zIndex: 1150, width: 48, height: 48,
               bgcolor: '#2b2b2b', color: 'primary.main', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 4px 14px rgba(0,0,0,.6)',
               '&:hover': { bgcolor: '#383838' } }}>
             <EditNoteIcon />

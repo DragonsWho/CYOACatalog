@@ -1119,7 +1119,7 @@ export default function LibraryPage({ embedded = false }: { embedded?: boolean }
         <Tooltip title="Folders & notes" placement="left">
           <IconButton aria-label="Folders & notes" data-lab="notesEverywhere"
             onClick={() => (panelMode === 'float' ? setWinOpen(true) : setDrawer('desk'))}
-            sx={{ position: 'fixed', right: 20, bottom: 'max(20px, env(safe-area-inset-bottom))', zIndex: 1250, width: 48, height: 48,
+            sx={{ position: 'fixed', right: 20, bottom: 'max(20px, env(safe-area-inset-bottom))', zIndex: 1150, width: 48, height: 48,
               bgcolor: '#2b2b2b', color: 'primary.main', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 4px 14px rgba(0,0,0,.6)',
               '&:hover': { bgcolor: '#383838' } }}>
             <EditNoteIcon />

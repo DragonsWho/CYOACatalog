@@ -19,6 +19,7 @@ import AuthorSelector from '../Add/AuthorSelector';
 import TagSelector from '../Add/TagSelector';
 import CustomTagSelector from '../Add/CustomTagSelector';
 import CardImageCropper from '../Add/CardImageCropper';
+import { takeEditorCover } from '../../utils/editorCover';
 import {
   AuthContext, type Author, type Tag, type TagCategory,
   authorsCollection, gamesCollection, gamesCollectionPublic, tagCategoriesCollection, tagsCollection,
@@ -305,6 +306,8 @@ export default function DraftCreate({ lab, initialGame, onSeedUsed }: { lab: Add
     setTitle(initialGame.title); setDescription(initialGame.description || '');
     setImgOrLink('link'); setSource('link'); setIframeUrl(initialGame.url);
     queueSave({ title: initialGame.title, description: initialGame.description || '', img_or_link: 'link', iframe_url: initialGame.url });
+    const cover = takeEditorCover(initialGame.id);
+    if (cover) void onCover(cover);
     setView('edit');
     onSeedUsed?.();
   };

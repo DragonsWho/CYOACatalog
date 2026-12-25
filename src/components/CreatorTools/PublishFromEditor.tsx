@@ -8,6 +8,7 @@ import {
 } from '@mui/material';
 import { AuthContext, authedFetch, pb } from '../../pocketbase/pocketbase';
 import { useReloadHold } from '../../utils/appReload';
+import { isCover, keepEditorCover } from '../../utils/editorCover';
 import type { HostedGame } from '../Hosting/Hosting';
 import { hostingErrorText } from '../Hosting/hostingErrors';
 
@@ -29,6 +30,7 @@ export default function PublishFromEditor({ onLogin }: { onLogin: () => void }) 
   const [trust, setTrust] = useState<'asking' | 'ours' | 'foreign' | 'failed'>('asking');
   const [step, setStep] = useState('');
   const [file, setFile] = useState<Blob | null>(null);
+  const [cover, setCover] = useState<Blob | null>(null);
   const [title, setTitle] = useState('');
   const [typedSlug, setTypedSlug] = useState<string | null>(null);
   const [mine, setMine] = useState<Mine | null>(null);
@@ -48,6 +50,7 @@ export default function PublishFromEditor({ onLogin }: { onLogin: () => void }) 
       if (data.type === 'cyoa-publish-step') setStep(String(data.step));
       if (data.type === 'cyoa-publish-game' && data.file instanceof Blob) {
         setFile(data.file);
+        setCover(isCover(data.cover) ? data.cover : null);
         setBefore(String(data.hosted || ''));
         if (!named.current) setTitle(String(data.title || '').slice(0, 200));
       }
@@ -117,6 +120,7 @@ export default function PublishFromEditor({ onLogin }: { onLogin: () => void }) 
       const card = await pb.collection('games')
         .getList(1, 1, { filter: pb.filter('iframe_url = {:url}', { url }), fields: 'id' })
         .then(({ items }) => items[0]?.id ?? '', () => '');
+      if (!card && cover) await keepEditorCover(id, cover);
       setDone({ id, url: url ?? '', card });
     } catch {
       setError('Could not reach the hosting. Please try again.');

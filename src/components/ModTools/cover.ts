@@ -27,7 +27,8 @@ export interface PreparedCover {
 }
 
 // Scale to cover 3:4, keep the TOP of tall screenshots (the title/intro is what the card should show).
-export async function prepareCover(file: Blob): Promise<PreparedCover> {
+// `top` (0..1) slides the crop window down.
+export async function prepareCover(file: Blob, top = 0): Promise<PreparedCover> {
   const img = await loadImage(file);
   const canvas = document.createElement('canvas');
   canvas.width = OUT_W;
@@ -38,7 +39,7 @@ export async function prepareCover(file: Blob): Promise<PreparedCover> {
   const scale = Math.max(OUT_W / img.naturalWidth, OUT_H / img.naturalHeight);
   const w = img.naturalWidth * scale;
   const h = img.naturalHeight * scale;
-  ctx.drawImage(img, (OUT_W - w) / 2, 0, w, h);
+  ctx.drawImage(img, (OUT_W - w) / 2, (OUT_H - h) * top, w, h);
   const blob = await toBlob(canvas, 0.8);
 
   const tiny = document.createElement('canvas');

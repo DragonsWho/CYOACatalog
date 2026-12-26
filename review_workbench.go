@@ -42,6 +42,7 @@ const (
 var modNoteKinds = map[string]string{"review": permReview, "ticket": permTickets}
 
 func registerReviewWorkbench(app core.App) {
+	registerReviewTriage(app)
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		g := e.Router.Group("/api/review")
 		g.Bind(apis.RequireAuth())

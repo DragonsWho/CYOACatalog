@@ -73,8 +73,10 @@ const ReleaseLab = import.meta.env.DEV ? lazy(() => import('./components/Release
 // Library lab (favorites 2.0): dev server only.
 const LibraryLab = import.meta.env.DEV ? lazy(() => import('./components/Library/lab/LibraryLab')) : null;
 const MarkupDesk = lazy(() => import('./components/Markup/Desk')); // /markup (old /markup-lab): the crowd's card edits
-import { agentFocusOn, isAgentDesk } from './components/ModeratorPanel/agentFocus';
+import { agentFocusOn, isAgentDesk, isTriageSheet } from './components/ModeratorPanel/agentFocus';
 const AgentDesk = lazy(() => import('./components/ModeratorPanel/AgentDesk')); // /moderator/agent: one item per screen for the cloud moderator
+const TriagePage = lazy(() => import('./components/ModeratorPanel/TriagePage')); // /moderator/triage: one game per screen
+const TriageOwner = lazy(() => import('./components/ModeratorPanel/TriageOwner')); // /moderator/triage/results: the owner sorts the verdicts
 const MarkupBench = lazy(() => import('./components/ModeratorPanel/MarkupBench')); // /moderator/agent/markup: markup by typed commands (#12 price 3 CP)
 
 import {
@@ -216,7 +218,8 @@ export default function App() {
   // the feed scrolls.
   const chatFullBleed = /^\/chat(\/|$)/.test(location.pathname);
   // the agent desk's focus mode: the sheet alone, no header or footer (agentFocus.ts)
-  const agentFocus = isAgentDesk(location.pathname) && agentFocusOn(new URLSearchParams(location.search));
+  const agentFocus = isTriageSheet(location.pathname)
+    || (isAgentDesk(location.pathname) && agentFocusOn(new URLSearchParams(location.search)));
   // One element for all chat routes (ChatPage reads the URL itself). The adult flag comes from the
   // SITE header toggle, so every chat route gets it.
   const chatScreen = <ChatPage rating={filterMode} />;
@@ -745,6 +748,8 @@ export default function App() {
                     </ModeratorRoute>
                   }
                 />
+                <Route path="/moderator/triage" element={<ModeratorRoute perm="review"><TriagePage /></ModeratorRoute>} />
+                <Route path="/moderator/triage/results" element={<ModeratorRoute perm="perms"><TriageOwner /></ModeratorRoute>} />
                 <Route path="/moderator/agent" element={<ModeratorRoute perm="markup"><AgentDesk /></ModeratorRoute>} />
                 <Route path="/moderator/agent/markup" element={<ModeratorRoute perm="markup"><MarkupBench /></ModeratorRoute>} />
                 <Route path="/moderator/dupes" element={<ModeratorRoute perm="review"><DupesPanel /></ModeratorRoute>} />

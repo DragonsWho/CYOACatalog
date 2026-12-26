@@ -10,3 +10,6 @@ export function agentFocusOn(params: URLSearchParams): boolean {
 }
 
 export const isAgentDesk = (path: string) => /^\/moderator\/agent\/?$/.test(path);
+
+// the triage sheet always runs without header and footer (TriagePage.tsx)
+export const isTriageSheet = (path: string) => /^\/moderator\/triage\/?$/.test(path);

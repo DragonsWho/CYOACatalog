@@ -131,6 +131,9 @@ const UserMenu: React.FC<UserMenuProps> = ({ currentUser, isMobile, isBelow400px
               <MenuItem component={RouterLink} to="/moderator/review" onClick={() => setAnchorEl(null)}>Review queue</MenuItem>
             )}
             {hasModPerm('review') && (
+              <MenuItem component={RouterLink} to="/moderator/triage" onClick={() => setAnchorEl(null)}>Triage</MenuItem>
+            )}
+            {hasModPerm('review') && (
               <MenuItem component={RouterLink} to="/moderator/dupes" onClick={() => setAnchorEl(null)}>Duplicates</MenuItem>
             )}
             {hasModPerm('mod_upload') && (

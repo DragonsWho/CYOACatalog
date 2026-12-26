@@ -5,12 +5,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { prepareCover } from '../ModTools/cover';
+import { PreparedCover, prepareCover } from '../ModTools/cover';
 import {
   TriageItem, TriageKind, TriageQueue, errorText, reviewFile, triageSend, useReviewFile,
 } from './triageApi';
 
 const KEEP = '';
+const UPLOAD_MAX = 10 << 20;
+const UPLOAD_TYPES = ['image/png', 'image/webp', 'image/jpeg'];
 const REASONS = ['duplicate', 'not a game', 'broken', 'empty', 'other'];
 
 const CSS = `
@@ -44,6 +46,9 @@ export default function TriagePage() {
   const [reason, setReason] = useState('');
   const [page, setPage] = useState(KEEP);
   const [top, setTop] = useState(0);
+  // A ready-made cover chosen from disk; wins over the page picker.
+  const [upload, setUpload] = useState<(PreparedCover & { url: string }) | null>(null);
+  useEffect(() => () => { if (upload) URL.revokeObjectURL(upload.url); }, [upload]);
   const history = useRef<string[]>([]);
   const skipped = useRef<string[]>([]);
 
@@ -90,6 +95,7 @@ export default function TriagePage() {
     setPlaying(false);
     setError('');
     setStale(false);
+    setUpload(null);
     setNote('');
     setReason('');
     if (wanted) load(wanted).catch((e) => setError(errorText(e)));
@@ -98,6 +104,23 @@ export default function TriagePage() {
   const chosen = item?.pages.find((p) => p.name === page);
   const shownName = item ? (chosen ? chosen.preview || chosen.name : item.image) : '';
   const cover = useReviewFile(item?.id ?? '', shownName);
+
+  const chooseFile = async (file?: File) => {
+    setUpload(null);
+    if (!file) return;
+    if (!UPLOAD_TYPES.includes(file.type) || file.size > UPLOAD_MAX) { setError('PNG, WebP or JPEG up to 10 MB.'); return; }
+    setError('');
+    const forId = openRef.current;
+    try {
+      // same 960×1280 encoder as every cover: a 3:4 picture is only resized, never cropped
+      const made = await prepareCover(file);
+      if (openRef.current !== forId) return;
+      setUpload({ ...made, url: URL.createObjectURL(made.blob) });
+      setPlaying(false);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   const go = (id: string) => {
     if (item) history.current.push(item.id);
@@ -117,7 +140,11 @@ export default function TriagePage() {
       form.set('updated', item.updated);
       form.set('note', note.trim());
       form.set('reason', reason);
-      if (chosen && kind !== 'junk') {
+      if (upload) {
+        form.set('image', upload.blob, 'cover.webp');
+        form.set('image_base64', upload.placeholder);
+        form.set('page', 'upload');
+      } else if (chosen && kind !== 'junk') {
         const made = await prepareCover(await reviewFile(item.id, chosen.name), top / 100);
         form.set('image', made.blob, 'cover.webp');
         form.set('image_base64', made.placeholder);
@@ -177,6 +204,8 @@ export default function TriagePage() {
       <div className={playing ? 'tg-left play' : 'tg-left'}>
         {playing ? (
           <iframe key={item.id} src={item.play} title="game" sandbox="allow-scripts allow-same-origin allow-popups" />
+        ) : upload ? (
+          <img className="tg-cover" src={upload.url} alt="new cover" />
         ) : cover ? (
           <img className="tg-cover" src={cover} alt="cover" style={{ objectPosition: `50% ${chosen ? top : 0}%` }} />
         ) : (
@@ -186,13 +215,19 @@ export default function TriagePage() {
           {!item.static && item.play && (
             <button type="button" onClick={() => setPlaying(!playing)}>{playing ? 'Close' : 'Play'}</button>
           )}
+          {item.play && <a href={item.play} target="_blank" rel="noopener noreferrer">Open</a>}
+          <label>
+            Cover{' '}
+            <input key={item.id} type="file" accept={UPLOAD_TYPES.join(',')} disabled={busy}
+              onChange={(e) => chooseFile(e.target.files?.[0])} />
+          </label>
           {item.static && item.pages.length > 0 && (
             <>
-              <select aria-label="page" value={page} onChange={(e) => { setPage(e.target.value); setTop(0); }}>
+              <select aria-label="page" value={page} onChange={(e) => { setPage(e.target.value); setTop(0); setUpload(null); }}>
                 {item.image && <option value={KEEP}>current cover</option>}
                 {item.pages.map((p, i) => <option key={p.name} value={p.name}>page {i + 1}</option>)}
               </select>
-              {chosen && (
+              {chosen && !upload && (
                 <input type="range" aria-label="shift" min={0} max={100} value={top}
                   onChange={(e) => setTop(Number(e.target.value))} />
               )}

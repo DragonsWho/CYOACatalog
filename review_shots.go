@@ -252,31 +252,6 @@ func shotPoll(c *core.RequestEvent) error {
 	}
 }
 
-// GET ?limit=N → interactive games waiting for a verdict that have no frame yet (prebake).
-func shotMissing(app core.App, c *core.RequestEvent) error {
-	recs, err := triageRecords(app)
-	if err != nil {
-		return c.InternalServerError("list failed", err)
-	}
-	limit := 10
-	if n := c.Request.URL.Query().Get("limit"); n != "" {
-		_ = json.Unmarshal([]byte(n), &limit)
-	}
-	out := []map[string]string{}
-	for _, r := range recs {
-		if len(out) >= limit {
-			break
-		}
-		data, _ := rwData(r)
-		u := r.GetString("hosted_url")
-		if triageStatic(r, data) || !shotURLAllowed(u) || data["review_flag"] != nil || shotReadMeta(app, r.Id).Frame != "" {
-			continue
-		}
-		out = append(out, map[string]string{"id": r.Id, "url": u})
-	}
-	return c.JSON(http.StatusOK, map[string]any{"items": out})
-}
-
 // POST multipart: frame, sig, error?, clean?, marked?
 func shotResult(app core.App, c *core.RequestEvent) error {
 	c.Request.Body = http.MaxBytesReader(c.Response, c.Request.Body, 2*shotMaxBytes)
@@ -331,6 +306,5 @@ func registerShotRoutes(app core.App, se *core.ServeEvent, mods *router.RouterGr
 
 	w := se.Router.Group("/api/triage-worker")
 	w.GET("/job", shotWorker(shotPoll))
-	w.GET("/missing", shotWorker(func(c *core.RequestEvent) error { return shotMissing(app, c) }))
 	w.POST("/job/{id}", shotWorker(func(c *core.RequestEvent) error { return shotResult(app, c) }))
 }

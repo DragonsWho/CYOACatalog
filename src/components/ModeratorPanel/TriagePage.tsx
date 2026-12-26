@@ -86,7 +86,8 @@ export default function TriagePage() {
     const it = await triageSend<TriageItem>(`/api/triage/item/${id}`);
     if (openRef.current !== id) return;
     setItem(it);
-    setPage(it.static && !it.cover_edited ? it.pages[0]?.name ?? KEEP : KEEP);
+    // the cover a game already has stays; the first page only fills an empty one
+    setPage(it.static && !it.image ? it.pages[0]?.name ?? KEEP : KEEP);
     setTop(0);
     setNote(it.flag?.note ?? '');
     setReason(it.flag?.reason ?? '');

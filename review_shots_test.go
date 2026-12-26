@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -62,9 +63,7 @@ func TestReviewShots(t *testing.T) {
 		if c, _ := command("", ""); c != 503 {
 			t.Fatalf("no worker: %d", c)
 		}
-		if _, s := do(http.MethodGet, "/api/triage-worker/missing", "Bearer wt", "", nil); !strings.Contains(s, id) {
-			t.Fatalf("missing: %s", s)
-		}
+		shots.seen = time.Now() // as after a worker poll
 		if c, s := command("", ""); c != 200 {
 			t.Fatalf("shot: %d %s", c, s)
 		}

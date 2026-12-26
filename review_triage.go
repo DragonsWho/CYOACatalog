@@ -29,6 +29,7 @@ func registerReviewTriage(app core.App) {
 		g.GET("/item/{id}", requirePerm(permReview, func(c *core.RequestEvent) error { return triageItem(app, c) }))
 		g.POST("/item/{id}", requirePerm(permReview, func(c *core.RequestEvent) error { return triageVerdict(app, c) }))
 		g.GET("/flagged", requirePerm(permPerms, func(c *core.RequestEvent) error { return triageFlagged(app, c) }))
+		registerShotRoutes(app, e, g)
 		return e.Next()
 	})
 }
@@ -258,6 +259,7 @@ func triageVerdict(app core.App, c *core.RequestEvent) error {
 	if err != nil {
 		return c.InternalServerError("save failed", err)
 	}
+	shotDrop(app, id)
 	text := rwFlagKinds[kind]
 	if reason != "" {
 		text += " (" + reason + ")"

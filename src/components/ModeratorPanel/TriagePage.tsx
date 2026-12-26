@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PreparedCover, prepareCover } from '../ModTools/cover';
+import ShotPanel from './ShotPanel';
 import {
   TriageItem, TriageKind, TriageQueue, errorText, reviewFile, triageSend, useReviewFile,
 } from './triageApi';
@@ -22,6 +23,8 @@ const CSS = `
 .tg a{color:#90caf9;word-break:break-all}
 .tg-cover{width:min(525px,calc((100vh - 110px) * .75));aspect-ratio:3/4;background:#222;object-fit:cover;display:block}
 .tg-left{display:flex;flex-direction:column;gap:8px}.tg-left.play{flex:1}
+.tg-frame{width:min(525px,calc((100vh - 110px) * .75));aspect-ratio:3/4;display:block}
+.tg-left.beside{width:330px}.tg-left.beside .tg-cover{width:100%}
 .tg-left iframe{flex:1;width:100%;border:0}
 .tg-side{width:420px;display:flex;flex-direction:column;gap:10px;align-items:flex-start;overflow:auto}
 .tg-side h1{font-size:20px;margin:0}.tg-side p{margin:0}
@@ -198,10 +201,13 @@ export default function TriagePage() {
     );
   }
 
+  const shoots = !item.static && !!item.play && item.state === 'awaiting_review';
+
   return (
     <div className="tg">
       <style>{CSS}</style>
-      <div className={playing ? 'tg-left play' : 'tg-left'}>
+      {shoots && !playing && <ShotPanel key={item.id} id={item.id} onUse={chooseFile} />}
+      <div className={playing ? 'tg-left play' : shoots ? 'tg-left beside' : 'tg-left'}>
         {playing ? (
           <iframe key={item.id} src={item.play} title="game" sandbox="allow-scripts allow-same-origin allow-popups" />
         ) : upload ? (
